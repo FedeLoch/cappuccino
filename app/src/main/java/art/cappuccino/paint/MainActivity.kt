@@ -97,11 +97,25 @@ private val PANEL_BUTTONS = mapOf(
     "study" to "study", "artwork" to "artwork", "history" to "artwork", "versions" to "artwork",
     "export" to "export", "settings" to "settings", "gestures" to "settings",
 )
+// The bar button to light for a panel: its own, or the one whose panel opened it.
+private val PANEL_MARKS = PANEL_BUTTONS + mapOf(
+    "filter" to "layers", "adjust" to "layers", "figure" to "study", "model" to "study",
+)
 private const val BARS_KEY = "bars"
+private const val QUICK_KEY = "quickMenu"
+// The Curves line's color for each channel: value, red, green, blue.
+private val CURVE_COLORS = listOf(TEXT_COLOR, 0xFFE0604A.toInt(), 0xFF6BBF6A.toInt(), 0xFF5B8FE0.toInt())
+private const val ASSIST_KEY = "drawingAssist"
+private const val TWO_FINGER_TAP_MS = 350L
+private const val QUICK_SIZE = 200
+private const val QUICK_RING = 68
 private const val LIFT_MS = 380L
 private const val DROP_WIDTH = 56
 private const val DROP_HEIGHT = 70
 private const val PICK_TIP = 45
+private const val CLONE_START_DP = 140
+private const val SAVE_BRUSH = 50
+private const val PICK_BRUSH_FILE = 51
 private const val PICK_LAYER_IMAGE = 46
 private const val PICK_FLASH_MS = 700L
 private const val QUICK_COLORS = 4
@@ -129,6 +143,9 @@ private const val PICK_FONT = 48
 private const val PICK_MODEL = 49
 private const val MODEL_FILE_LIMIT = 40 * 1024 * 1024
 private const val SOFT_LIGHT_BLEND = 6
+// The color variety preview: a fixed seed, so the strip doesn't flicker as you slide.
+private const val VARIETY_PREVIEW_SEED = 5L
+private const val VARIETY_PREVIEW_TONES = 9
 // Whether the figure guide stays over the canvas after its panel closes.
 private const val FIGURE_KEEP = "figureKeep"
 // The 3D preview's longest side, so turning the model stays smooth, and lighter while dragging.
@@ -137,7 +154,7 @@ private const val MODEL_DRAG_PREVIEW_SIZE = 480
 // How long a slider rests before the model is drawn into its layer.
 private const val MODEL_SETTLE_MS = 300L
 private const val TEXT_FIND_WIDTH = 512
-private const val BRUSH_TIP_SIZE = 128
+const val BRUSH_TIP_SIZE = 128
 
 class MainActivity : Activity(), ReferenceHost {
     private lateinit var canvas: CanvasView
@@ -173,6 +190,7 @@ class MainActivity : Activity(), ReferenceHost {
     private val savedFiles = HashMap<Int, String>()
     private val recentColors = ArrayList<Int>()
     private val chrome = ArrayList<PopupWindow>()
+    private val layerRowIds = HashMap<View, Int>()
     private var bars = DEFAULT_BARS.map { it.toMutableList() }.toMutableList()
     private val barButtons = HashMap<String, View>()
     private val barViews = arrayOfNulls<LinearLayout>(3)
@@ -212,12 +230,24 @@ class MainActivity : Activity(), ReferenceHost {
     private fun sunLine(exercise: Warmup) = singleSun(exercise.kind, warmupLayout)?.let { tr("The sun is at the %1.", tr(it.name)) }
     private var onionSkin = true
     private var playingFrame = -1
+    private var playStep = 0
     private var animationBar: PopupWindow? = null
     private var animationContent: FrameLayout? = null
     private val nextFrame = object : Runnable {
         override fun run() {
             if (playingFrame < 0 || isDestroyed) return
-            playingFrame = (playingFrame + 1) % max(1, document.layers.size)
+            val order = playOrder(document.layers.map { it.hold }, document.playMode)
+            playStep += 1
+            if (playStep >= order.size) {
+                if (document.playMode == PlayMode.ONCE) {
+                    stopPlaying()
+                    syncLayers(structural = false)
+                    refreshAnimationBar()
+                    return
+                }
+                playStep = 0
+            }
+            playingFrame = order.getOrElse(playStep) { 0 }
             syncLayers(structural = false)
             handler.postDelayed(this, 1000L / document.fps)
         }
@@ -292,6 +322,8 @@ class MainActivity : Activity(), ReferenceHost {
     private val journalWriter = Executors.newSingleThreadExecutor()
     private var filter = FILTERS.first()
     private var filterValues = FloatArray(4)
+    private var curves = List(CURVE_CHANNELS.size) { straightCurve() }
+    private var curveChannel = 0
     private var layersButton: View? = null
     private var symmetryHandle: PopupWindow? = null
     private var liquifyControls: PopupWindow? = null
@@ -405,14 +437,19 @@ class MainActivity : Activity(), ReferenceHost {
             printOverlay?.invalidate()
             figureOverlay?.invalidate()
             modelPreview?.invalidate()
+            warpOverlay?.invalidate()
+            cloneRing?.invalidate()
             canvas.redrawLassoShape()
         }
         canvas.onFillTap = { x, y -> fillAt(x, y) }
+        canvas.onQuickMenu = { x, y -> showQuickMenu(x, y) }
+        applyAssist()
         canvas.onStrokeCommitted = { history.record(Edit.Stroke) }
         canvas.onStrokeRecord = { brush, samples -> journalStroke(brush, samples) }
         canvas.onPenNear = { holdSaveForPen() }
         canvas.onUndoGesture = { undoEdit() }
         canvas.onRedoGesture = { redoEdit() }
+        canvas.onCopyMenu = ::showCopyMenu
         canvas.penButtonAction = preferences.getInt("penButton", 0)
         warmup?.let { exercise ->
             canvas.post { if (!isDestroyed) showWarmupBar(exercise) }
@@ -549,7 +586,7 @@ class MainActivity : Activity(), ReferenceHost {
             entries.forEach { entry ->
                 when (entry) {
                     is JournalEntry.Stroke -> if (entry.target in known) {
-                        val kind = brushes.firstOrNull { it.id == entry.brushId } ?: BrushKind.INK
+                        val kind = BrushKind.find(entry.brushId, brushes) ?: BrushKind.INK
                         NativeEngine.setActiveLayer(engine, entry.target)
                         beginEngineStroke(
                             engine,
@@ -790,6 +827,11 @@ class MainActivity : Activity(), ReferenceHost {
         if (canvas.brushKind.isEraser) selectTool(lastBrush)
     }
 
+    /** A brush's pressure curve; one never changed starts from its old soft-to-firm setting. */
+    private fun pressurePoints(kind: BrushKind): MutableList<FloatArray> =
+        curveFromText(preferences.getString("pcurve-${kind.id}", null))
+            ?: gammaCurve(preferences.getFloat("pressure-${kind.id}", preferences.getFloat("pressureGamma", 0.75f)))
+
     private fun toolFor(kind: BrushKind) = tools.getOrPut(kind.id) { ToolSettings(kind.defaultSize) }
 
     internal fun selectTool(kind: BrushKind) {
@@ -798,7 +840,14 @@ class MainActivity : Activity(), ReferenceHost {
         canvas.brushDiameter = settings.diameter
         canvas.brushOpacity = settings.opacity
         canvas.stabilizerStrength = settings.stabilizer
-        canvas.pressureGamma = preferences.getFloat("pressure-${kind.id}", preferences.getFloat("pressureGamma", 0.75f))
+        canvas.colorVariety = preferences.getFloat("variety-${kind.id}", 0f)
+        canvas.brushTaper = preferences.getFloat("taper-${kind.id}", kind.taper)
+        // The pressure curve does what the engine's soft-to-firm setting did, so that stays straight.
+        canvas.pressureCurve = curveTable(pressurePoints(kind))
+        canvas.pressureGamma = 1f
+        if (kind.mode == BrushMode.CLONE) showCloneRing() else hideCloneRing()
+        canvas.speedDynamics = preferences.getFloat("speed-${kind.id}", 0f)
+        canvas.tiltAmount = preferences.getFloat("tilt-${kind.id}", 1f)
         if (kind.isEraser) {
             lastEraser = kind
             canvas.eraserKind = kind
@@ -808,18 +857,41 @@ class MainActivity : Activity(), ReferenceHost {
         }
         sizeBar?.progress = sizeProgress()
         opacityBar?.progress = (settings.opacity * 1000f).roundToInt()
-        brushButton?.background = if (kind.isEraser || kind.isTool) null else rounded(SURFACE_RAISED, 18)
-        eraserButton?.background = if (kind.isEraser) rounded(SURFACE_RAISED, 18) else null
         markTools()
     }
 
+    /**
+     * Lights each bar button that's in use: the tool you paint with, the button whose panel is
+     * open, More while its bar shows, and Layers in the accent while you paint on a mask.
+     */
+    private fun markBars() {
+        val kind = canvas.brushKind
+        val open = PANEL_MARKS[panelKey].takeIf { panel?.isShowing == true }
+        barButtons.forEach { (key, button) ->
+            val inUse = key == open || when (key) {
+                "brushes" -> !kind.isEraser && !kind.isTool
+                "eraser" -> kind.isEraser
+                "tools" -> hasSelection || kind.isTool
+                // More stays lit while a panel from its bar is open, since that button is tucked away.
+                "more" -> moreWindow?.isShowing == true || (open != null && open in bars[MORE_BAR])
+                else -> false
+            }
+            button.background = when {
+                key == "layers" && editingMask -> rounded(ACCENT, 18)
+                inUse -> rounded(SURFACE_RAISED, 18)
+                else -> null
+            }
+        }
+    }
+
     private fun markTools() {
-        toolsButton?.background = if (hasSelection || canvas.brushKind.isTool) rounded(SURFACE_RAISED, 18) else null
+        markBars()
         toolsButton?.setImageResource(
             when {
                 canvas.selectionTool == SelectionTool.WAND -> R.drawable.ic_wand
                 canvas.selectionTool == SelectionTool.LASSO -> R.drawable.ic_select
-                canvas.brushKind === BrushKind.SMUDGE -> R.drawable.ic_smudge
+                canvas.brushKind.mode == BrushMode.SMUDGE -> R.drawable.ic_smudge
+                canvas.brushKind === BrushKind.CLONE -> R.drawable.ic_clone
                 canvas.brushKind === BrushKind.FILL -> R.drawable.ic_fill
                 canvas.brushKind === BrushKind.GRADIENT -> R.drawable.ic_gradient
                 canvas.brushKind === BrushKind.LASSO_FILL -> R.drawable.ic_lasso_fill
@@ -984,6 +1056,11 @@ class MainActivity : Activity(), ReferenceHost {
             "study" -> Triple(R.drawable.ic_figure, "Study", group("study", ::studyPanel))
             "artwork" -> Triple(R.drawable.ic_rename, "Artwork", group("artwork", ::artworkPanel))
             "export" -> Triple(R.drawable.ic_export, "Export", group("export", ::exportPanel))
+            "quick" -> Triple(R.drawable.ic_quick, "QuickMenu") {
+                hideMoreBar()
+                closePanel()
+                showQuickMenu(canvas.width / 2f, canvas.height / 2f)
+            }
             else -> Triple(R.drawable.ic_settings, "Settings", group("settings", ::settingsPanel))
         }
         val button = iconButton(icon, tr(title)) { action() }
@@ -1021,6 +1098,7 @@ class MainActivity : Activity(), ReferenceHost {
         barViews[MORE_BAR] = bar
         barWindows[MORE_BAR] = window
         if (interfaceHidden) bar.alpha = 0f
+        markBars()
     }
 
     private fun hideMoreBar() {
@@ -1031,6 +1109,7 @@ class MainActivity : Activity(), ReferenceHost {
         moreWindow = null
         barViews[MORE_BAR] = null
         barWindows[MORE_BAR] = null
+        markBars()
     }
 
     /** Holding a button lifts it as a drop of ink; it can then be carried to any bar. */
@@ -1257,6 +1336,7 @@ class MainActivity : Activity(), ReferenceHost {
             keyCode == KeyEvent.KEYCODE_LEFT_BRACKET -> resizeBrush(1f / KEY_SIZE_STEP)
             keyCode == KeyEvent.KEYCODE_RIGHT_BRACKET -> resizeBrush(KEY_SIZE_STEP)
             keyCode == KeyEvent.KEYCODE_TAB -> canvas.onToggleInterface()
+            keyCode == KeyEvent.KEYCODE_Q -> showQuickMenu(canvas.width / 2f, canvas.height / 2f)
             else -> return super.onKeyDown(keyCode, event)
         }
         return true
@@ -1935,6 +2015,7 @@ class MainActivity : Activity(), ReferenceHost {
         panel = window
         panelKey = key
         if (key == "view") showViewHandles()
+        markBars()
     }
 
     private fun panelHeight(body: View, width: Int): Int {
@@ -1973,6 +2054,7 @@ class MainActivity : Activity(), ReferenceHost {
         panel = null
         panelKey = ""
         showNoteMarks(emptyList())
+        markBars()
     }
 
     private fun mutedNotes() = preferences.getStringSet("mutedNotes", emptySet()).orEmpty()
@@ -2462,6 +2544,17 @@ class MainActivity : Activity(), ReferenceHost {
             },
         )
         val active = canvas.brushKind
+        // Picking a brush and tuning it are side by side, so neither waits at the bottom of a scroll.
+        addView(
+            segmented(listOf(tr("Library"), tr("Feel")), if (brushFeelOpen) 1 else 0) {
+                brushFeelOpen = it == 1
+                rerender("brushes", ::brushPanel)
+            },
+        )
+        if (brushFeelOpen) {
+            brushFeel(active)
+            return@apply
+        }
         val recent = recentBrushes()
         if (recent.size > 1) {
             gapped(
@@ -2479,7 +2572,7 @@ class MainActivity : Activity(), ReferenceHost {
         val family = families.firstOrNull { it.first == brushTab }
             ?: families.firstOrNull { active in it.second }
             ?: families.first()
-        addView(
+        gapped(
             segmented(families.map { it.first }, families.indexOf(family)) {
                 brushTab = families[it].first
                 rerender("brushes", ::brushPanel)
@@ -2487,47 +2580,72 @@ class MainActivity : Activity(), ReferenceHost {
         )
         val color = if (Color.luminance(canvas.brushColor) < 0.08f) TEXT_COLOR else canvas.brushColor
         gapped(toolGrid(family.second, color, favoriteIds()))
+        gapped(label(tr("Hold a brush to add it to ★."), 12f, MUTED_TEXT))
+    }
+
+    /** How the brush you're on responds: its color variety first, then pressure, speed, and tilt. */
+    private fun LinearLayout.brushFeel(active: BrushKind) {
+        gapped(label(tr(active.label), 13f))
+        gapped(varietyRow(active))
+        addView(toolSlider(tr("Stabilizer"), (toolFor(active).stabilizer * 100).roundToInt()) {
+            toolFor(active).stabilizer = it / 100f
+            canvas.stabilizerStrength = it / 100f
+        })
+        addView(toolSlider(tr("Taper"), (canvas.brushTaper * 100).roundToInt()) {
+            canvas.brushTaper = it / 100f
+            preferences.edit().putFloat("taper-${active.id}", canvas.brushTaper).apply()
+        })
+        addView(toolSlider(tr("Speed: faster strokes get thinner"), (canvas.speedDynamics * 100).roundToInt()) {
+            canvas.speedDynamics = it / 100f
+            preferences.edit().putFloat("speed-${active.id}", canvas.speedDynamics).apply()
+        })
+        addView(toolSlider(tr("Tilt: leaning the pen widens the mark"), (canvas.tiltAmount * 100).roundToInt()) {
+            canvas.tiltAmount = it / 100f
+            preferences.edit().putFloat("tilt-${active.id}", canvas.tiltAmount).apply()
+        })
         gapped(
-            label("${if (brushFeelOpen) "▾" else "▸"} ${tr("Brush feel")}", 13f, MUTED_TEXT).apply {
+            LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                minHeight = dp(32)
-                setOnClickListener {
-                    brushFeelOpen = !brushFeelOpen
-                    rerender("brushes", ::brushPanel)
-                }
+                addView(label(tr("Pressure curve"), 12f, MUTED_TEXT), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(
+                    smallChip(tr("Reset")) {
+                        preferences.edit().remove("pcurve-${active.id}").remove("pressure-${active.id}").apply()
+                        canvas.pressureCurve = curveTable(pressurePoints(active))
+                        rerender("brushes", ::brushPanel)
+                    },
+                )
             },
         )
-        if (brushFeelOpen) {
-            addView(toolSlider(tr("Stabilizer"), (toolFor(active).stabilizer * 100).roundToInt()) {
-                toolFor(active).stabilizer = it / 100f
-                canvas.stabilizerStrength = it / 100f
-            })
-            val gamma = ((canvas.pressureGamma - 0.4f) / 1.2f * 100).roundToInt()
-            addView(toolSlider(tr("Pressure: soft to firm"), gamma) {
-                canvas.pressureGamma = 0.4f + it / 100f * 1.2f
-                preferences.edit().putFloat("pressure-${active.id}", canvas.pressureGamma).apply()
-            })
-            gapped(label(tr("Snap shapes"), 12f, MUTED_TEXT))
-            addView(
-                segmented(listOf(tr("Off"), tr("On")), if (canvas.snapShapes) 1 else 0) {
-                    canvas.snapShapes = it == 1
-                    preferences.edit().putBoolean("snapShapes", canvas.snapShapes).apply()
-                    rerender("brushes", ::brushPanel)
+        val points = pressurePoints(active)
+        addView(
+            CurvesEditor(context, points, ACCENT) {
+                canvas.pressureCurve = curveTable(points)
+                preferences.edit().putString("pcurve-${active.id}", curveText(points)).apply()
+            },
+            LinearLayout.LayoutParams(dp(180), -2).apply { gravity = Gravity.CENTER_HORIZONTAL },
+        )
+        gapped(label(tr("Up from the middle: light touches paint fuller. Down: you press harder for the same mark."), 12f, MUTED_TEXT))
+        gapped(label(tr("Snap shapes"), 12f, MUTED_TEXT))
+        addView(
+            segmented(listOf(tr("Off"), tr("On")), if (canvas.snapShapes) 1 else 0) {
+                canvas.snapShapes = it == 1
+                preferences.edit().putBoolean("snapShapes", canvas.snapShapes).apply()
+                rerender("brushes", ::brushPanel)
+            },
+        )
+        gapped(label(tr("Hold at the end of a stroke for a clean line, ellipse, or box."), 12f, MUTED_TEXT))
+        gapped(
+            wrapRow(
+                buildList {
+                    add(smallChip(tr("Export")) { exportBrush(active) })
+                    add(smallChip(tr("Import")) { importBrush() })
+                    if (active.custom) {
+                        add(smallChip(tr("Edit")) { openBrushEditor(active) })
+                        add(smallChip(tr("Delete")) { deleteBrush(active) })
+                    }
                 },
-            )
-            gapped(label(tr("Hold at the end of a stroke for a clean line, ellipse, or box."), 12f, MUTED_TEXT))
-            gapped(label(tr("Hold a brush to add it to ★."), 12f, MUTED_TEXT))
-            if (active.custom) {
-                gapped(
-                    wrapRow(
-                        listOf(
-                            smallChip(tr("Edit")) { openBrushEditor(active) },
-                            smallChip(tr("Delete")) { deleteBrush(active) },
-                        ),
-                    ),
-                )
-            }
-        }
+            ),
+        )
     }
 
     private fun LinearLayout.addTool(kind: BrushKind, icon: Int, detail: String, index: Int) {
@@ -2553,6 +2671,101 @@ class MainActivity : Activity(), ReferenceHost {
                 onChange(change)
             },
         )
+    }
+
+    /**
+     * Color variety: how far each stroke and dab of this brush strays into close tones of your
+     * color, with a strip of the tones it can reach.
+     */
+    private fun varietyRow(kind: BrushKind): View = column().apply {
+        val value = label("${(canvas.colorVariety * 100).roundToInt()}%", 12f)
+        val strip = LinearLayout(context)
+        fun showTones() {
+            strip.removeAllViews()
+            val random = java.util.Random(VARIETY_PREVIEW_SEED)
+            repeat(VARIETY_PREVIEW_TONES) {
+                strip.addView(
+                    View(context).apply { background = rounded(kind.strokeColor(canvas.brushColor, random, canvas.colorVariety), 6) },
+                    LinearLayout.LayoutParams(0, dp(14), 1f).apply { if (it > 0) marginStart = dp(3) },
+                )
+            }
+        }
+        addView(
+            LinearLayout(context).apply {
+                addView(label(tr("Color variety"), 12f, MUTED_TEXT), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(value)
+            },
+        )
+        addView(
+            SeekBar(context).apply {
+                max = 100
+                progress = (canvas.colorVariety * 100).roundToInt()
+                contentDescription = tr("Color variety")
+                progressTintList = ColorStateList.valueOf(ACCENT)
+                thumbTintList = ColorStateList.valueOf(ACCENT)
+                onChange {
+                    canvas.colorVariety = it / 100f
+                    value.text = "$it%"
+                    preferences.edit().putFloat("variety-${kind.id}", canvas.colorVariety).apply()
+                    showTones()
+                }
+            },
+        )
+        showTones()
+        addView(strip, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(4), dp(2), dp(4), 0) })
+    }
+
+    private var exportingBrush: BrushKind? = null
+
+    private fun exportBrush(brush: BrushKind) {
+        exportingBrush = brush
+        startActivityForResult(
+            Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
+                .putExtra(Intent.EXTRA_TITLE, "${tr(brush.label)}.$BRUSH_EXTENSION"),
+            SAVE_BRUSH,
+        )
+    }
+
+    private fun importBrush() {
+        startActivityForResult(
+            Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),
+            PICK_BRUSH_FILE,
+        )
+    }
+
+    /** Adds the brushes in a Cappuccino brush file, or a Procreate .brush or .brushset. */
+    private fun importBrushFile(uri: android.net.Uri) {
+        val bytes = runCatching { contentResolver.openInputStream(uri)!!.use { it.readBytes() } }.getOrNull()
+        val fileName = runCatching {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull().orEmpty().substringBeforeLast('.').ifBlank { tr("Imported brush") }
+        val found = ArrayList<BrushKind>()
+        if (bytes != null) {
+            brushFromJson(String(bytes), UUID.randomUUID().toString())?.let(found::add)
+            if (found.isEmpty()) {
+                val shapes = procreateBrushes(bytes)
+                shapes.forEachIndexed { index, brush ->
+                    val bitmap = BitmapFactory.decodeByteArray(brush.shape, 0, brush.shape.size) ?: return@forEachIndexed
+                    val label = if (shapes.size == 1) fileName else "$fileName ${index + 1}"
+                    found.add(procreateBrush(UUID.randomUUID().toString(), label, tipFrom(bitmap, whitePaints = true), brush.hasGrain))
+                }
+            }
+        }
+        if (found.isEmpty()) {
+            say(tr("Couldn't read this brush. Pick a .cappbrush, .brush, or .brushset file."), long = true)
+            return
+        }
+        found.forEach {
+            store.saveBrush(it)
+            customBrushes.add(it)
+        }
+        selectTool(found.first())
+        brushTab = tr("Mine")
+        brushFeelOpen = false
+        say(if (found.size == 1) tr("Added %1 to Mine", found.first().label) else tr("Added %1 brushes to Mine", found.size))
+        rerender("brushes", ::brushPanel)
     }
 
     private fun deleteBrush(brush: BrushKind) {
@@ -2644,15 +2857,16 @@ class MainActivity : Activity(), ReferenceHost {
         )
     }
 
-    private fun tipFrom(bitmap: Bitmap): ByteArray {
+    /** A tip from an image: dark paints, or with [whitePaints], light paints, as Procreate shapes do. */
+    private fun tipFrom(bitmap: Bitmap, whitePaints: Boolean = false): ByteArray {
         val size = BRUSH_TIP_SIZE
         val scaled = Bitmap.createScaledBitmap(bitmap, size, size, true)
         val pixels = IntArray(size * size)
         scaled.getPixels(pixels, 0, size, 0, 0, size, size)
         return ByteArray(size * size) { index ->
             val pixel = pixels[index]
-            val darkness = 1f - Color.luminance(pixel or Color.BLACK)
-            (darkness * Color.alpha(pixel)).toInt().toByte()
+            val light = Color.luminance(pixel or Color.BLACK)
+            ((if (whitePaints) light else 1f - light) * Color.alpha(pixel)).toInt().toByte()
         }
     }
 
@@ -2704,6 +2918,7 @@ class MainActivity : Activity(), ReferenceHost {
         val selecting = canvas.selectionTool != SelectionTool.NONE
         val paintTools = listOf(
             Triple(BrushKind.SMUDGE, R.drawable.ic_smudge, tr("Blend colors")),
+            Triple(BrushKind.CLONE, R.drawable.ic_clone, tr("Paint with another spot")),
             Triple(BrushKind.FILL, R.drawable.ic_fill, tr("Fill an area")),
             Triple(BrushKind.GRADIENT, R.drawable.ic_gradient, tr("Fade a color")),
             Triple(BrushKind.LASSO_FILL, R.drawable.ic_lasso_fill, tr("Fill a shape you draw")),
@@ -2711,7 +2926,8 @@ class MainActivity : Activity(), ReferenceHost {
         gapped(
             tileGrid(
                 paintTools.map { (kind, icon, _) ->
-                    iconTile(icon, tr(kind.label), !selecting && canvas.brushKind === kind) {
+                    val chosen = canvas.brushKind === kind || (kind === BrushKind.SMUDGE && canvas.brushKind.mode == BrushMode.SMUDGE)
+                    iconTile(icon, tr(kind.label), !selecting && chosen) {
                         canvas.selectionTool = SelectionTool.NONE
                         selectTool(kind)
                         closePanel()
@@ -2727,6 +2943,25 @@ class MainActivity : Activity(), ReferenceHost {
                 columns = 3,
             ),
         )
+        gapped(
+            wrapRow(
+                listOf(
+                    smallChip(
+                        if (canvas.brushKind.mode == BrushMode.SMUDGE && canvas.brushKind !== BrushKind.SMUDGE) {
+                            tr("Smudging with %1", tr(canvas.brushKind.label))
+                        } else {
+                            tr("Smudge with a brush")
+                        },
+                    ) {
+                        closePanel()
+                        showPanel("tools", brushPicker(tr("Smudge with a brush"), BrushKind::smudging))
+                    },
+                ),
+            ),
+        )
+        if (canvas.brushKind === BrushKind.CLONE) {
+            gapped(label(tr("Drag the ring to where you want to copy from, then paint. It keeps the same distance from your brush."), 12f, MUTED_TEXT))
+        }
         // The outline shape applies to the lasso and the lasso fill.
         gapped(label(tr("Lasso shape"), 12f, MUTED_TEXT))
         addView(
@@ -2981,8 +3216,19 @@ class MainActivity : Activity(), ReferenceHost {
                 }
             },
         )
-        gapped(tileGrid(FILTERS.map { kind -> iconTile(filterIcon(kind), tr(kind.label), kind === filter) { chooseFilter(kind) } }))
+        gapped(tileGrid((FILTERS + CURVES_KIND).map { kind -> iconTile(filterIcon(kind), tr(kind.label), kind === filter) { chooseFilter(kind) } }))
         gapped(label(tr(filter.about), 12f, MUTED_TEXT))
+        if (filter === CURVES_KIND) {
+            gapped(
+                segmented(CURVE_CHANNELS.map { tr(it) }, curveChannel) {
+                    curveChannel = it
+                    rerender("filter", ::filterPanel)
+                },
+            )
+            gapped(
+                CurvesEditor(context, curves[curveChannel], CURVE_COLORS[curveChannel]) { pushFilter() },
+            )
+        }
         filter.sliders.forEachIndexed { index, slider -> addView(filterSlider(slider, index)) }
         if (filter.usesColor) {
             gapped(label(tr("Color"), 12f, MUTED_TEXT))
@@ -3015,7 +3261,15 @@ class MainActivity : Activity(), ReferenceHost {
         5 -> R.drawable.ic_fx_gradient_map
         6 -> R.drawable.ic_fx_levels
         7 -> R.drawable.ic_fx_depth
-        else -> R.drawable.ic_fx_light
+        8 -> R.drawable.ic_fx_light
+        10 -> R.drawable.ic_fx_balance
+        11 -> R.drawable.ic_fx_recolor
+        12 -> R.drawable.ic_fx_bloom
+        13 -> R.drawable.ic_fx_halftone
+        14 -> R.drawable.ic_fx_chromatic
+        15 -> R.drawable.ic_fx_glitch
+        16 -> R.drawable.ic_fx_zoom
+        else -> R.drawable.ic_fx_curves
     }
 
     /** A slider with its name on the left and its value, in pixels, degrees, or percent, on the right. */
@@ -3082,6 +3336,10 @@ class MainActivity : Activity(), ReferenceHost {
     }
 
     private fun chooseFilter(kind: FilterKind) {
+        if (kind === CURVES_KIND) {
+            curves = List(CURVE_CHANNELS.size) { straightCurve() }
+            curveChannel = 0
+        }
         filter = kind
         filterValues = FloatArray(4).also { values -> kind.sliders.forEachIndexed { i, s -> values[i] = s.start } }
         pushFilter()
@@ -3639,6 +3897,410 @@ class MainActivity : Activity(), ReferenceHost {
         }
     }
 
+    // --- Warp ------------------------------------------------------------------------------------
+
+    private var warpOverlay: WarpOverlay? = null
+    private var warpWindow: PopupWindow? = null
+    private var warpBar: PopupWindow? = null
+    private val warpValues = FloatArray(36)  // The box, left, top, right, bottom, then 16 points.
+
+    /** Bends the active layer with a 4 by 4 grid over its drawing. */
+    internal fun startWarp() {
+        val layer = activeLayer() ?: return
+        closePanel()
+        setEditingMask(false)
+        canvas.act { engine ->
+            val box = NativeEngine.layerBounds(engine, layer.id)
+            runOnUiThread { if (box == null) say(tr("This layer is empty")) else beginWarp(layer, box) }
+        }
+    }
+
+    private fun beginWarp(layer: LayerInfo, drawn: IntArray) {
+        // A little room around the drawing, so its edges bend too.
+        val margin = max(16, max(drawn[2] - drawn[0], drawn[3] - drawn[1]) / 25)
+        val left = max(0, drawn[0] - margin).toFloat()
+        val top = max(0, drawn[1] - margin).toFloat()
+        val right = min(document.width, drawn[2] + margin).toFloat()
+        val bottom = min(document.height, drawn[3] + margin).toFloat()
+        warpValues[0] = left
+        warpValues[1] = top
+        warpValues[2] = right
+        warpValues[3] = bottom
+        for (row in 0 until 4) {
+            for (column in 0 until 4) {
+                warpValues[4 + (row * 4 + column) * 2] = left + (right - left) * column / 3f
+                warpValues[4 + (row * 4 + column) * 2 + 1] = top + (bottom - top) * row / 3f
+            }
+        }
+        val values = warpValues.copyOf()
+        canvas.act {
+            NativeEngine.beginLiquify(it, layer.id)
+            NativeEngine.warp(it, values)
+        }
+        val controls = FloatArray(32)
+        val overlay = WarpOverlay(this, canvas::canvasToScreen, controls)
+        warpValues.copyInto(controls, 0, 4, 36)
+        warpOverlay = overlay
+        warpWindow = PopupWindow(overlay, canvas.width, canvas.height).apply {
+            isTouchable = false
+            isClippingEnabled = false
+            showAtLocation(canvas, Gravity.NO_GRAVITY, 0, 0)
+        }
+        val bar = pill().apply {
+            setPadding(dp(14), dp(4), dp(6), dp(4))
+            addView(label(tr("Drag the points to bend the layer"), 13f))
+            addView(chip(tr("Cancel")) { finishWarp(keep = false) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
+            addView(chip(tr("Done"), true) { finishWarp(keep = true) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        }
+        warpBar = PopupWindow(bar, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            showAtLocation(canvas, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, 0, dp(24))
+        }
+        var dragged = -1
+        canvas.guideTouch = { event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> dragged = overlay.pointAt(event.x, event.y)
+                MotionEvent.ACTION_MOVE -> if (dragged >= 0 && event.pointerCount == 1) {
+                    val spot = canvas.screenToCanvas(event.x, event.y)
+                    controls[dragged * 2] = spot[0]
+                    controls[dragged * 2 + 1] = spot[1]
+                    controls.copyInto(warpValues, 4)
+                    val bent = warpValues.copyOf()
+                    canvas.act { NativeEngine.warp(it, bent) }
+                    overlay.invalidate()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragged = -1
+            }
+            // A pen only moves points while warping; fingers away from the points pan and zoom as usual.
+            dragged >= 0 || event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER
+        }
+    }
+
+    internal fun finishWarp(keep: Boolean) {
+        canvas.guideTouch = null
+        canvas.act { if (keep) NativeEngine.commitLiquify(it) else NativeEngine.cancelLiquify(it) }
+        if (keep) {
+            history.record(Edit.Stroke)
+            markUnsaved()
+        }
+        warpWindow?.dismiss()
+        warpBar?.dismiss()
+        warpWindow = null
+        warpBar = null
+        warpOverlay = null
+    }
+
+    // --- Cut, copy, and paste ---------------------------------------------------------------------
+
+    private var copyWindow: PopupWindow? = null
+    private var clipboardFull = false
+
+    /** Cut, copy, and paste, opened by swiping three fingers down. */
+    internal fun showCopyMenu(x: Float, y: Float) {
+        copyWindow?.dismiss()
+        val layer = activeLayer() ?: return
+        fun act(name: String, work: () -> Unit) = chip(tr(name)) {
+            copyWindow?.dismiss()
+            copyWindow = null
+            work()
+        }
+        val bar = pill().apply {
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            val actions = buildList {
+                add(act("Cut") { copyPixels(cut = true, merged = false) })
+                add(act("Copy") { copyPixels(cut = false, merged = false) })
+                add(act("Copy all") { copyPixels(cut = false, merged = true) })
+                add(act("Duplicate") { duplicateLayer(layer) })
+                add(act("Cut & paste") { copyPixels(cut = true, merged = false) { pastePixels() } })
+                if (clipboardFull) add(act("Paste") { pastePixels() })
+            }
+            actions.forEachIndexed { index, view ->
+                addView(view, LinearLayout.LayoutParams(-2, -2).apply { if (index > 0) marginStart = dp(6) })
+            }
+        }
+        val holder = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(bar)
+        }
+        holder.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val width = min(holder.measuredWidth, canvas.width - dp(16))
+        copyWindow = PopupWindow(holder, width, holder.measuredHeight, true).apply {
+            isOutsideTouchable = true
+            val left = (x - width / 2f).toInt().coerceIn(dp(8), max(dp(8), canvas.width - width - dp(8)))
+            val top = (y - holder.measuredHeight - dp(24)).toInt().coerceAtLeast(dp(8))
+            showAtLocation(canvas, Gravity.NO_GRAVITY, left, top)
+        }
+    }
+
+    /** Copies the selection, or the whole layer, into the clipboard, then runs [then] if it held anything. */
+    private fun copyPixels(cut: Boolean, merged: Boolean, then: () -> Unit = {}) {
+        canvas.act { engine ->
+            val copied = NativeEngine.copyToClipboard(engine, cut, merged)
+            runOnUiThread {
+                if (!copied) {
+                    say(tr("There's nothing here to copy"))
+                    return@runOnUiThread
+                }
+                clipboardFull = true
+                if (cut) {
+                    history.record(Edit.Stroke)
+                    markUnsaved()
+                }
+                say(tr(if (cut) "Cut" else "Copied"))
+                then()
+            }
+        }
+    }
+
+    /** Puts what was copied on a new layer above this one, where it was. */
+    private fun pastePixels() {
+        if (layerSlots >= maxLayers) {
+            say(tr("This canvas can hold %1 layers", maxLayers), long = true)
+            return
+        }
+        setEditingMask(false)
+        val id = document.nextLayerId++
+        engineLayers.add(id)
+        canvas.act { NativeEngine.pasteClipboard(it, id) }
+        editLayers {
+            val index = document.layers.indexOfFirst { it.id == document.activeLayer } + 1
+            document.layers.add(index, LayerInfo(id, tr("Pasted %1", id)))
+            document.activeLayer = id
+        }
+        refreshLayers()
+    }
+
+    // --- Clone ---------------------------------------------------------------------------------
+
+    private var cloneWindow: PopupWindow? = null
+    private var cloneRing: CloneRing? = null
+
+    /** Shows where the clone tool copies from; drag the ring to move it. */
+    private fun showCloneRing() {
+        if (cloneWindow != null) return
+        if (canvas.width == 0 || canvas.windowToken == null) {
+            canvas.post { if (canvas.brushKind.mode == BrushMode.CLONE) showCloneRing() }
+            return
+        }
+        if (canvas.cloneSource == null) {
+            val middle = canvas.screenToCanvas(canvas.width / 2f - dp(CLONE_START_DP), canvas.height / 2f)
+            canvas.cloneSource = middle
+        }
+        val ring = CloneRing(this, canvas::canvasToScreen) { canvas.cloneSource }
+        cloneRing = ring
+        cloneWindow = PopupWindow(ring, canvas.width, canvas.height).apply {
+            isTouchable = false
+            isClippingEnabled = false
+            showAtLocation(canvas, Gravity.NO_GRAVITY, 0, 0)
+        }
+        canvas.onCloneMoved = { x, y ->
+            runOnUiThread {
+                // The source keeps its distance from the brush, so it travels with each stroke.
+                val offsetKept = canvas.cloneSource
+                if (offsetKept != null) {
+                    offsetKept[0] = x
+                    offsetKept[1] = y
+                }
+                ring.invalidate()
+            }
+        }
+        var dragging = false
+        canvas.guideTouch = { event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> dragging = ring.near(event.x, event.y)
+                MotionEvent.ACTION_MOVE -> if (dragging) {
+                    canvas.cloneSource = canvas.screenToCanvas(event.x, event.y)
+                    ring.invalidate()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
+            }
+            dragging
+        }
+    }
+
+    private fun hideCloneRing() {
+        val window = cloneWindow ?: return
+        window.dismiss()
+        cloneWindow = null
+        cloneRing = null
+        canvas.onCloneMoved = null
+        canvas.guideTouch = null
+    }
+
+    // --- QuickMenu and quick opacity ----------------------------------------------------------
+
+    private var quickWindow: PopupWindow? = null
+    private var opacityWindow: PopupWindow? = null
+
+    private fun quickIcon(key: String) = when (key) {
+        "undo" -> R.drawable.ic_undo
+        "redo" -> R.drawable.ic_redo
+        "brush" -> R.drawable.ic_brush
+        "eraser" -> R.drawable.ic_eraser
+        "layer" -> R.drawable.ic_add
+        "merge" -> R.drawable.ic_merge
+        "flip" -> R.drawable.ic_flip
+        "fit" -> R.drawable.ic_fit
+        "hide" -> R.drawable.ic_view
+        "select" -> R.drawable.ic_select
+        else -> R.drawable.ic_opacity
+    }
+
+    private fun quickTitle(key: String) = tr(
+        when (key) {
+            "undo" -> "Undo"
+            "redo" -> "Redo"
+            "brush" -> "Brush"
+            "eraser" -> "Eraser"
+            "layer" -> "New layer"
+            "merge" -> "Merge down"
+            "flip" -> "Flip canvas"
+            "fit" -> "Fit canvas"
+            "hide" -> "Hide tools"
+            "select" -> "Select layer"
+            else -> "Layer opacity"
+        },
+    )
+
+    private fun runQuick(key: String) {
+        val layer = activeLayer()
+        when (key) {
+            "undo" -> undoEdit()
+            "redo" -> redoEdit()
+            "brush" -> selectTool(lastBrush)
+            "eraser" -> selectTool(lastEraser)
+            "layer" -> addLayer()
+            "merge" -> layer?.let(::mergeDown)
+            "flip" -> canvas.flip()
+            "fit" -> canvas.fitView()
+            "hide" -> setFocusMode(true)
+            "select" -> layer?.let(::selectWholeLayer)
+            else -> layer?.let(::quickOpacity)
+        }
+    }
+
+    /**
+     * Six shortcuts in a ring around [x], [y] on the canvas. Tap one to use it; hold one to choose
+     * what it does.
+     */
+    internal fun showQuickMenu(x: Float, y: Float, choosing: Int = -1) {
+        quickWindow?.dismiss()
+        val slots = readQuickMenu(preferences.getString(QUICK_KEY, null)).toMutableList()
+        val size = dp(QUICK_SIZE)
+        val ring = FrameLayout(this)
+        if (choosing >= 0) {
+            // Choosing a shortcut for a slot: every shortcut, in a small grid where the ring was.
+            val grid = tileGrid(
+                QUICK_ACTIONS.map { key ->
+                    iconTile(quickIcon(key), quickTitle(key), key == slots[choosing]) {
+                        slots[choosing] = key
+                        preferences.edit().putString(QUICK_KEY, slots.joinToString(",")).apply()
+                        showQuickMenu(x, y)
+                    }
+                },
+                columns = 4,
+            ).apply {
+                background = rounded(SURFACE, 16)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+            }
+            ring.addView(grid, FrameLayout.LayoutParams(size + dp(60), -2, Gravity.CENTER))
+        } else {
+            ring.addView(
+                View(this).apply { background = rounded(SURFACE, 10) },
+                FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER),
+            )
+            slots.forEachIndexed { index, key ->
+                val angle = -Math.PI / 2 + index * 2 * Math.PI / slots.size
+                val radius = dp(QUICK_RING)
+                val button = FrameLayout(this).apply {
+                    background = rounded(SURFACE, 26)
+                    elevation = dp(4).toFloat()
+                    contentDescription = quickTitle(key)
+                    addView(ImageView(context).apply { setImageResource(quickIcon(key)) }, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+                    setOnClickListener {
+                        quickWindow?.dismiss()
+                        runQuick(key)
+                    }
+                    setOnLongClickListener {
+                        showQuickMenu(x, y, index)
+                        true
+                    }
+                }
+                ring.addView(
+                    button,
+                    FrameLayout.LayoutParams(dp(52), dp(52)).apply {
+                        leftMargin = (size / 2 + radius * kotlin.math.cos(angle) - dp(26)).roundToInt()
+                        topMargin = (size / 2 + radius * kotlin.math.sin(angle) - dp(26)).roundToInt()
+                    },
+                )
+            }
+        }
+        val width = if (choosing >= 0) size + dp(60) else size
+        val window = PopupWindow(ring, width, if (choosing >= 0) ViewGroup.LayoutParams.WRAP_CONTENT else size, true).apply {
+            isOutsideTouchable = true
+            isClippingEnabled = true
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val left = (x - width / 2f).roundToInt().coerceIn(0, max(0, canvas.width - width))
+        val top = (y - size / 2f).roundToInt().coerceIn(0, max(0, canvas.height - size))
+        window.showAtLocation(canvas, Gravity.NO_GRAVITY, left, top)
+        ring.scaleX = 0.7f
+        ring.scaleY = 0.7f
+        ring.alpha = 0f
+        ring.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(140).start()
+        quickWindow = window
+    }
+
+    /**
+     * Changes a layer's opacity by sliding anywhere on the canvas, as a two-finger tap on its row
+     * starts it. A tap ends it.
+     */
+    internal fun quickOpacity(layer: LayerInfo) {
+        closePanel()
+        hideMoreBar()
+        opacityWindow?.dismiss()
+        val text = label("", 14f)
+        fun show() {
+            text.text = tr("%1 · %2%", layer.name, (layer.opacity * 100).roundToInt())
+        }
+        show()
+        val pill = column().apply {
+            background = rounded(SURFACE, 18)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(text)
+            addView(label(tr("Slide left or right. Tap to finish."), 11f, MUTED_TEXT))
+        }
+        val window = PopupWindow(pill, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            isTouchable = false
+            showAtLocation(canvas, Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, dp(72))
+        }
+        opacityWindow = window
+        var startX = 0f
+        var startOpacity = layer.opacity
+        var travelled = 0f
+        canvas.guideTouch = { event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.x
+                    startOpacity = layer.opacity
+                    travelled = 0f
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    travelled = max(travelled, abs(event.x - startX))
+                    val opacity = (startOpacity + (event.x - startX) / (canvas.width * 0.6f)).coerceIn(0f, 1f)
+                    editLayers(mergeKey = "opacity-${layer.id}", structural = false) { layer.opacity = opacity }
+                    show()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (travelled < dp(8)) {
+                    canvas.guideTouch = null
+                    opacityWindow?.dismiss()
+                    opacityWindow = null
+                }
+            }
+            true
+        }
+    }
+
     private fun openFilters() {
         setEditingMask(false)
         closePanel()
@@ -3658,7 +4320,11 @@ class MainActivity : Activity(), ReferenceHost {
         } else {
             floatArrayOf(Color.red(color) / 255f, Color.green(color) / 255f, Color.blue(color) / 255f)
         }
-        canvas.act { NativeEngine.setFilter(it, shown, id, values, rgb) }
+        val table = if (filter === CURVES_KIND) curvesBytes(curves) else null
+        canvas.act {
+            table?.let { bytes -> NativeEngine.setCurves(it, bytes) }
+            NativeEngine.setFilter(it, shown, id, values, rgb)
+        }
     }
 
     /** Light lands on a copy of the layer, clipped to it in Soft light, so it stays editable. */
@@ -3920,6 +4586,13 @@ class MainActivity : Activity(), ReferenceHost {
                 say(if (distorting) tr("Drag a corner to bend the layer into perspective.") else tr("Drag a corner to resize."))
             }
             addView(distort)
+            addView(
+                chip(tr("Warp")) {
+                    finishTransform(keep = false)
+                    startWarp()
+                },
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) },
+            )
             addView(chip(tr("Cancel")) { finishTransform(keep = false) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
             addView(
                 chip(tr("Done"), true) { finishTransform(keep = true) },
@@ -4036,6 +4709,35 @@ class MainActivity : Activity(), ReferenceHost {
         addView(label(tr("Erasers"), 16f))
         gapped(toolGrid(BrushKind.entries.filter { it.isEraser }, TEXT_COLOR))
         gapped(label(tr("Every brush shape can erase, and each one remembers its own size and opacity."), 13f, MUTED_TEXT))
+        gapped(
+            wrapRow(
+                listOf(
+                    smallChip(tr("Erase with any brush")) {
+                        closePanel()
+                        showPanel("eraser", brushPicker(tr("Erase with any brush"), BrushKind::erasing))
+                    },
+                ),
+            ),
+        )
+    }
+
+    private var pickerTab = ""
+
+    /** Every brush, by family, to use as something else: an eraser or a smudge, with its texture. */
+    private fun brushPicker(title: String, derive: (BrushKind) -> BrushKind): View = column().apply {
+        addView(label(title, 16f))
+        val families = BrushKind.BRUSH_FAMILIES.map { tr(it.first) to it.second } +
+            if (customBrushes.isEmpty()) emptyList() else listOf(tr("Mine") to customBrushes.toList())
+        val index = families.indexOfFirst { it.first == pickerTab }.coerceAtLeast(0)
+        val grid = FrameLayout(context)
+        fun show(at: Int) {
+            pickerTab = families[at].first
+            grid.removeAllViews()
+            grid.addView(toolGrid(families[at].second.map(derive), TEXT_COLOR))
+        }
+        gapped(segmented(families.map { it.first }, index) { show(it) })
+        gapped(grid)
+        show(index)
     }
 
     private fun swatchRow(colors: List<Int>, size: Int = 34, onLongPress: (() -> Unit)? = null) =
@@ -4289,6 +4991,15 @@ class MainActivity : Activity(), ReferenceHost {
         })
         gapped(label(tr("Symmetry"), 12f, MUTED_TEXT))
         addView(segmented(listOf(tr("Off"), "↔", "↕", "✛", "✺"), document.symmetry) { setSymmetry(it) })
+        gapped(label(tr("Drawing assist"), 12f, MUTED_TEXT))
+        addView(
+            segmented(listOf(tr("Off"), tr("On")), if (preferences.getBoolean(ASSIST_KEY, false)) 1 else 0) {
+                preferences.edit().putBoolean(ASSIST_KEY, it == 1).apply()
+                applyAssist()
+                rerender("view", ::viewPanel)
+            },
+        )
+        gapped(label(tr("Strokes follow the perspective, grid, or isometric guide."), 12f, MUTED_TEXT))
         gapped(label(tr("Light direction"), 12f, MUTED_TEXT))
         addView(segmented(Light.entries.map { tr(it.label) }, document.light.ordinal) {
             document.light = Light.entries[it]
@@ -4482,6 +5193,25 @@ class MainActivity : Activity(), ReferenceHost {
         }
     }
 
+    /** Drawing Assist follows whichever guides are on: perspective, the grid, or the isometric guide. */
+    internal fun applyAssist() {
+        canvas.assistDirections = if (preferences.getBoolean(ASSIST_KEY, false)) ::assistDirections else null
+    }
+
+    private fun assistDirections(x: Float, y: Float): FloatArray {
+        val directions = ArrayList<Float>()
+        val points = document.perspective
+        for (index in 0 until points.size / 2) directions += kotlin.math.atan2(points[index * 2 + 1] - y, points[index * 2] - x)
+        // One point perspective also draws flat across and straight up; two point, straight up.
+        if (points.size == 2) directions += listOf(0f, (PI / 2).toFloat())
+        if (points.size == 4) directions += (PI / 2).toFloat()
+        when (GUIDES.getOrNull(guide)) {
+            "Grid" -> directions += listOf(0f, (PI / 2).toFloat())
+            "Isometric" -> directions += listOf((PI / 6).toFloat(), (5 * PI / 6).toFloat(), (PI / 2).toFloat())
+        }
+        return directions.distinct().toFloatArray()
+    }
+
     private fun applyViewOptions() {
         val mode = viewMode
         val lines = guide
@@ -4516,9 +5246,7 @@ class MainActivity : Activity(), ReferenceHost {
     /** The engine layer that strokes land on: the layer itself, or its mask. */
     private fun paintTarget() = activeLayer()?.maskId?.takeIf { it != 0 && editingMask } ?: document.activeLayer
 
-    private fun markMaskEditing() {
-        layersButton?.background = if (editingMask) rounded(ACCENT, 18) else null
-    }
+    private fun markMaskEditing() = markBars()
 
     internal fun setEditingMask(editing: Boolean) {
         if (editingMask == editing) return
@@ -4575,10 +5303,12 @@ class MainActivity : Activity(), ReferenceHost {
         val active = paintTarget()
         val shares = animationShares()
         if (document.animation) refreshAnimationBar()
+        val reference = layers.firstOrNull { it.reference }?.id ?: 0
         canvas.act { engine ->
             if (structural) NativeEngine.setLayerOrder(engine, layers.map { it.id }.toIntArray())
             layers.forEach { applyLayerProperties(engine, it, shares[it.id] ?: 1f) }
             if (structural) NativeEngine.setActiveLayer(engine, active)
+            NativeEngine.setReferenceLayer(engine, reference)
         }
         syncAlphaLock()
     }
@@ -4660,6 +5390,9 @@ class MainActivity : Activity(), ReferenceHost {
     internal val layerCount get() = document.layers.size
     internal val layerOrder get() = document.layers.map { it.id }
     internal val guideBody get() = document.body
+    internal fun hideLayerForTest(index: Int) {
+        editLayers(structural = false) { document.layers[index].visible = false }
+    }
     internal val artworkId get() = document.id
 
     internal fun openActionsAndVariants() {
@@ -4836,7 +5569,10 @@ class MainActivity : Activity(), ReferenceHost {
     private fun animationShares(): Map<Int, Float> {
         if (!document.animation) return emptyMap()
         val current = if (playingFrame >= 0) playingFrame else document.layers.indexOfFirst { it.id == document.activeLayer }
-        val shares = frameShares(document.layers.size, current, onionSkin && playingFrame < 0)
+        val shares = frameShares(
+            document.layers.size, current, onionSkin && playingFrame < 0,
+            preferences.getInt("onionDepth", 1), preferences.getFloat("onionStrength", ONION_SHARE),
+        )
         return document.layers.withIndex().associate { (index, layer) -> layer.id to shares[index] }
     }
 
@@ -4884,12 +5620,12 @@ class MainActivity : Activity(), ReferenceHost {
                 val frames = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
                 document.layers.forEachIndexed { index, layer ->
                     frames.addView(
-                        smallChip("${index + 1}", index == current) {
+                        smallChip(if (layer.hold > 1) "${index + 1}·${layer.hold}" else "${index + 1}", index == current) {
                             stopPlaying()
                             selectLayer(layer)
                             refreshLayers()
                         },
-                        LinearLayout.LayoutParams(dp(32), -2).apply { marginStart = dp(4) },
+                        LinearLayout.LayoutParams(if (layer.hold > 1) dp(44) else dp(32), -2).apply { marginStart = dp(4) },
                     )
                 }
                 frames.addView(smallChip("+") { addLayer() }, LinearLayout.LayoutParams(dp(32), -2).apply { marginStart = dp(4) })
@@ -4899,6 +5635,47 @@ class MainActivity : Activity(), ReferenceHost {
                     chip(tr("Onion skin"), onionSkin) {
                         onionSkin = !onionSkin
                         syncLayers(structural = false)
+                        refreshAnimationBar()
+                    },
+                    gap(),
+                )
+                if (onionSkin) {
+                    val depth = preferences.getInt("onionDepth", 1)
+                    addView(
+                        chip(tr("±%1", depth)) {
+                            preferences.edit().putInt("onionDepth", ONION_DEPTHS[(ONION_DEPTHS.indexOf(depth) + 1).mod(ONION_DEPTHS.size)]).apply()
+                            syncLayers(structural = false)
+                            refreshAnimationBar()
+                        }.apply { contentDescription = tr("Frames onion skin shows") },
+                        gap(),
+                    )
+                    val strength = preferences.getFloat("onionStrength", ONION_SHARE)
+                    val strengthIndex = ONION_STRENGTHS.indexOfFirst { kotlin.math.abs(it - strength) < 0.01f }.coerceAtLeast(0)
+                    addView(
+                        chip("${(strength * 100).roundToInt()}%") {
+                            preferences.edit().putFloat("onionStrength", ONION_STRENGTHS[(strengthIndex + 1).mod(ONION_STRENGTHS.size)]).apply()
+                            syncLayers(structural = false)
+                            refreshAnimationBar()
+                        }.apply { contentDescription = tr("Onion skin strength") },
+                        gap(),
+                    )
+                }
+                val frame = document.layers.getOrNull(current)
+                if (frame != null) {
+                    addView(
+                        chip(tr("Hold ×%1", frame.hold), frame.hold > 1) {
+                            frame.hold = frame.hold % MOST_HOLD + 1
+                            markUnsaved()
+                            refreshAnimationBar()
+                        }.apply { contentDescription = tr("How long this frame stays") },
+                        gap(),
+                    )
+                }
+                addView(
+                    chip(tr(document.playMode.label)) {
+                        document.playMode = PlayMode.entries[(document.playMode.ordinal + 1) % PlayMode.entries.size]
+                        markUnsaved()
+                        refreshAnimationBar()
                     },
                     gap(),
                 )
@@ -4910,7 +5687,8 @@ class MainActivity : Activity(), ReferenceHost {
                     },
                     gap(),
                 )
-                addView(chip(tr("Export")) { exportAnimation() }, gap())
+                addView(chip(tr("Video")) { exportAnimation(gif = false) }, gap())
+                addView(chip(tr("GIF")) { exportAnimation(gif = true) }, gap())
             }
         // On a narrow screen the bar scrolls sideways instead of squeezing its buttons.
         holder.addView(
@@ -4933,8 +5711,12 @@ class MainActivity : Activity(), ReferenceHost {
             say(tr("Add a second frame to make an animation"))
             return
         }
-        playingFrame = document.layers.indexOfFirst { it.id == document.activeLayer }.coerceAtLeast(0)
-        handler.post(nextFrame)
+        val start = document.layers.indexOfFirst { it.id == document.activeLayer }.coerceAtLeast(0)
+        val order = playOrder(document.layers.map { it.hold }, document.playMode)
+        playStep = order.indexOf(start).coerceAtLeast(0)
+        playingFrame = start
+        syncLayers(structural = false)
+        handler.postDelayed(nextFrame, 1000L / document.fps)
     }
 
     private fun stopPlaying() {
@@ -4943,7 +5725,7 @@ class MainActivity : Activity(), ReferenceHost {
     }
 
     /** Renders each frame alone and plays them a few times in a video. */
-    private fun exportAnimation() {
+    private fun exportAnimation(gif: Boolean) {
         stopPlaying()
         val layers = document.layers.map { it.copy() }
         if (layers.size < 2) {
@@ -4977,12 +5759,26 @@ class MainActivity : Activity(), ReferenceHost {
                 }
             }
             layers.forEach { applyLayerProperties(engine, it, restore[it.id] ?: 1f) }
+            val holds = layers.map { it.hold }
+            val mode = document.playMode
+            if (gif) {
+                saver.execute {
+                    val saved = runCatching { saveGif(files, width, height, holds, mode, fps, name) }.isSuccess
+                    dir.deleteRecursively()
+                    runOnUiThread {
+                        syncLayers(structural = false)
+                        say(if (saved) tr("Saved to Pictures/Cappuccino") else tr("Couldn't export this animation"), long = true)
+                    }
+                }
+                return@snapshot
+            }
             saver.execute {
-                val loops = max(1, (ANIMATION_SECONDS * fps + files.size - 1) / files.size)
+                val pass = playOrder(holds, mode).size
+                val loops = max(1, (ANIMATION_SECONDS * fps + pass - 1) / pass)
                 val saved = runCatching {
                     val target = store.exportVideoTarget(tr("%1 animation", name))!!
                     contentResolver.openFileDescriptor(target, "w")!!.use {
-                        TimelapseEncoder.encodeFrames(files, width, height, animationTimeline(files.size, loops), fps, it.fileDescriptor)
+                        TimelapseEncoder.encodeFrames(files, width, height, animationTimeline(holds, mode, loops), fps, it.fileDescriptor)
                     }
                 }.isSuccess
                 dir.deleteRecursively()
@@ -4994,8 +5790,30 @@ class MainActivity : Activity(), ReferenceHost {
         }
     }
 
+    /** Writes the frames as a GIF that plays as the animation does, holds and all. */
+    private fun saveGif(files: List<File>, width: Int, height: Int, holds: List<Int>, mode: PlayMode, fps: Int, name: String) {
+        val order = animationTimeline(holds, mode, 1)
+        // Frames that hold become one longer frame, so the file stays small.
+        val runs = ArrayList<Pair<Int, Int>>()
+        order.forEach { frame ->
+            if (runs.lastOrNull()?.first == frame) runs[runs.size - 1] = frame to runs.last().second + 1 else runs.add(frame to 1)
+        }
+        val pixels = files.map { file ->
+            val bitmap = BitmapFactory.decodeFile(file.path)
+            IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height); bitmap.recycle() }
+        }
+        val target = store.exportImageTarget(tr("%1 animation", name), "image/gif", "gif")!!
+        contentResolver.openOutputStream(target)!!.use { out ->
+            GifEncoder.encode(
+                runs.map { pixels[it.first] }, width, height,
+                runs.map { (it.second * 100f / fps).roundToInt() }, loop = mode != PlayMode.ONCE, out.buffered(),
+            )
+        }
+    }
+
     private fun layersPanel(): View = column().apply {
         layerThumbnails.clear()
+        layerRowIds.clear()
         val active = activeLayer()
         val header = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -5023,8 +5841,9 @@ class MainActivity : Activity(), ReferenceHost {
             }
             shownGroup = group?.id ?: 0
             if (group?.collapsed == true) return@forEach
-            val row = layerRow(layer, rows)
+            val row = layerRow(layer, rows, list)
             row.tag = if (group != null) "g${group.id}" else "l${layer.id}"
+            layerRowIds[row] = layer.id
             rows.add(row)
             list.addView(
                 row,
@@ -5139,8 +5958,20 @@ class MainActivity : Activity(), ReferenceHost {
         }
         if (active.text != null) extras += smallChip(tr("Edit text")) { askForText(active) }
         if (document.layers.count { it.visible } >= 2) extras += smallChip(tr("Merge visible")) { mergeVisible() }
+        extras += smallChip(tr("Reference"), active.reference) { toggleReference(active) }
         if (extras.isNotEmpty()) gapped(wrapRow(extras))
         if (editingMask) gapped(label(tr("Painting on the mask. Tap Mask to return to the layer."), 12f, ACCENT))
+    }
+
+    /**
+     * Makes a layer the reference: fill and the magic wand find edges on it alone, so you can
+     * fill on any layer using your line art. Only one layer is the reference at a time.
+     */
+    internal fun toggleReference(layer: LayerInfo) {
+        val on = !layer.reference
+        editLayers(structural = false) { document.layers.forEach { it.reference = on && it.id == layer.id } }
+        if (on) say(tr("Fill and the magic wand now follow this layer's lines."))
+        refreshLayers()
     }
 
     private fun layerPickActions(): List<View> {
@@ -5204,17 +6035,26 @@ class MainActivity : Activity(), ReferenceHost {
         val key = "g${group.id}"
         fun block() = (0 until list.childCount).map(list::getChildAt).filter { it.tag == key }
         var startY = 0f
+        var scrolled = 0
         handle.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startY = event.rawY
+                    scrolled = 0
                     parent.requestDisallowInterceptTouchEvent(true)
                     block().forEach { it.alpha = 0.8f; it.elevation = dp(4).toFloat() }
                 }
-                MotionEvent.ACTION_MOVE -> block().forEach { it.translationY = event.rawY - startY }
+                MotionEvent.ACTION_MOVE -> {
+                    scrolled += scrollWhileCarrying(list, event.rawY)
+                    val shift = event.rawY - startY + scrolled
+                    val carried = block()
+                    carried.forEach { it.translationY = shift }
+                    makeRoom(list, carried, shift)
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    block().forEach { it.translationY = 0f; it.alpha = 1f; it.elevation = 0f }
-                    if (event.actionMasked == MotionEvent.ACTION_UP) dropBlock(list, key, event.rawY - startY)
+                    val shift = event.rawY - startY + scrolled
+                    if (event.actionMasked == MotionEvent.ACTION_UP) dropBlock(list, key, shift)
+                    refreshLayers()
                 }
             }
             true
@@ -5352,7 +6192,7 @@ class MainActivity : Activity(), ReferenceHost {
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun layerRow(layer: LayerInfo, rows: List<View>): View {
+    private fun layerRow(layer: LayerInfo, rows: List<View>, list: LinearLayout): View {
         val selected = layer.id == document.activeLayer
         val thumbnail = ImageView(this).apply {
             background = rounded(Color.WHITE, 4)
@@ -5388,6 +6228,21 @@ class MainActivity : Activity(), ReferenceHost {
                 startRename(layer)
                 true
             }
+            // A two-finger tap on the row changes its opacity by sliding on the canvas.
+            var twoFingers = 0L
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount == 2) twoFingers = event.eventTime
+                    MotionEvent.ACTION_POINTER_UP -> if (twoFingers != 0L && event.eventTime - twoFingers < TWO_FINGER_TAP_MS) {
+                        twoFingers = 0L
+                        selectLayer(layer)
+                        quickOpacity(layer)
+                        return@setOnTouchListener true
+                    }
+                    MotionEvent.ACTION_DOWN -> twoFingers = 0L
+                }
+                false
+            }
             addView(handle, LinearLayout.LayoutParams(dp(32), -1))
             addView(thumbnail, LinearLayout.LayoutParams(dp(THUMBNAIL_WIDTH), dp(THUMBNAIL_HEIGHT)))
             addView(
@@ -5409,24 +6264,24 @@ class MainActivity : Activity(), ReferenceHost {
             )
         }
         var startY = 0f
+        var scrolled = 0
         handle.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startY = event.rawY
+                    scrolled = 0
                     row.parent.requestDisallowInterceptTouchEvent(true)
                     row.alpha = 0.8f
                     row.elevation = dp(4).toFloat()
                 }
-                MotionEvent.ACTION_MOVE -> row.translationY = event.rawY - startY
+                MotionEvent.ACTION_MOVE -> {
+                    scrolled += scrollWhileCarrying(list, event.rawY)
+                    row.translationY = event.rawY - startY + scrolled
+                    makeRoom(list, listOf(row), row.translationY)
+                }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val step = dp(LAYER_ROW + LAYER_GAP).toFloat()
-                    val moved = ((event.rawY - startY) / step).roundToInt()
-                    row.translationY = 0f
-                    row.alpha = 1f
-                    row.elevation = 0f
-                    if (moved != 0 && event.actionMasked == MotionEvent.ACTION_UP) {
-                        moveLayerTo(layer.id, document.layers.indexOf(layer) - moved)
-                    }
+                    val shift = event.rawY - startY + scrolled
+                    if (event.actionMasked == MotionEvent.ACTION_UP) dropLayerRow(list, layer, row, shift) else refreshLayers()
                 }
             }
             true
@@ -5434,12 +6289,76 @@ class MainActivity : Activity(), ReferenceHost {
         return row
     }
 
+    /** While a row or a group is carried, the rows it passes slide aside to show where it will land. */
+    private fun makeRoom(list: LinearLayout, carried: List<View>, shift: Float) {
+        val first = carried.minOf { it.top }
+        val last = carried.maxOf { it.bottom }
+        val room = (last - first + dp(LAYER_GAP)).toFloat()
+        val middle = (first + last) / 2f + shift
+        for (index in 0 until list.childCount) {
+            val row = list.getChildAt(index)
+            if (row in carried) continue
+            val center = (row.top + row.bottom) / 2f
+            val target = when {
+                row.top >= last && center < middle -> -room
+                row.bottom <= first && center > middle -> room
+                else -> 0f
+            }
+            if (row.translationY != target) row.animate().translationY(target).setDuration(120).start()
+        }
+    }
+
+    /** Scrolls the list when a carried row nears its top or bottom, and returns how far it went. */
+    private fun scrollWhileCarrying(list: LinearLayout, rawY: Float): Int {
+        val scroller = list.parent as? ScrollView ?: return 0
+        val at = IntArray(2).also(scroller::getLocationOnScreen)
+        val edge = dp(36)
+        val step = when {
+            rawY < at[1] + edge -> -dp(10)
+            rawY > at[1] + scroller.height - edge -> dp(10)
+            else -> 0
+        }
+        val before = scroller.scrollY
+        if (step != 0) scroller.scrollBy(0, step)
+        return scroller.scrollY - before
+    }
+
+    /** Puts a carried layer where its middle landed, joining or leaving groups as dropLayer() decides. */
+    private fun dropLayerRow(list: LinearLayout, layer: LayerInfo, row: View, shift: Float) {
+        val middle = (row.top + row.bottom) / 2f + shift
+        val others = (0 until list.childCount).map(list::getChildAt).filter { it !== row }
+        val shown = others.mapNotNull { view ->
+            layerRowIds[view]?.let { id -> ShownRow.Layer(id, layerById(id)?.groupId ?: 0) }
+                ?: (view.tag as? String)?.takeIf { it.startsWith("g") }?.let { tag ->
+                    val id = tag.drop(1).toInt()
+                    ShownRow.Header(id, document.groups.firstOrNull { it.id == id }?.collapsed == true)
+                }
+        }
+        val slot = others.count { (it.top + it.bottom) / 2f < middle }
+        val before = document.layers.map { it.id }
+        val (bottomFirst, group) = dropLayer(before, document.layers.associate { it.id to it.groupId }, layer.id, shown, slot)
+        if (bottomFirst == before && group == layer.groupId) {
+            refreshLayers()
+            return
+        }
+        editLayers {
+            val byId = document.layers.associateBy { it.id }
+            document.layers.clear()
+            document.layers.addAll(bottomFirst.mapNotNull(byId::get))
+            layer.groupId = group
+            // A group its last layer left goes too.
+            document.groups.removeAll { candidate -> document.layers.none { it.groupId == candidate.id } }
+        }
+        refreshLayers()
+    }
+
     /** Tapping the name of the layer you're on renames it right there; other taps pick the layer. */
     private fun layerName(layer: LayerInfo, selected: Boolean): View =
         label(if (layer.maskId != 0) "◐ ${layer.name}" else layer.name).let { name ->
             name.maxLines = 1
             name.ellipsize = android.text.TextUtils.TruncateAt.END
-            if (layer.blend == 0) {
+            val detail = listOfNotNull(BLEND_MODES[layer.blend].takeIf { layer.blend != 0 }?.let { tr(it) }, tr("Reference").takeIf { layer.reference })
+            if (detail.isEmpty()) {
                 name.setPadding(0, dp(12), 0, dp(12))
                 return@let name
             }
@@ -5449,7 +6368,7 @@ class MainActivity : Activity(), ReferenceHost {
                 setPadding(0, dp(6), 0, dp(6))
                 addView(name)
                 addView(
-                    label(tr(BLEND_MODES[layer.blend]), 11f, name.currentTextColor).apply {
+                    label(detail.joinToString(" · "), 11f, name.currentTextColor).apply {
                         alpha = 0.7f
                         maxLines = 1
                     },
@@ -5847,7 +6766,7 @@ class MainActivity : Activity(), ReferenceHost {
         )
         gapped(label(tr("Pen button"), 13f, MUTED_TEXT))
         gapped(
-            segmented(listOf(tr("Pick color"), tr("Eraser"), tr("Undo")), canvas.penButtonAction) { action ->
+            segmented(listOf(tr("Pick color"), tr("Eraser"), tr("Undo"), tr("QuickMenu")), canvas.penButtonAction) { action ->
                 canvas.penButtonAction = action
                 preferences.edit().putInt("penButton", action).apply()
                 rerender("settings", ::settingsPanel)
@@ -7136,6 +8055,21 @@ class MainActivity : Activity(), ReferenceHost {
                 if (key == null) say(tr("Couldn't read this font. Pick a .ttf or .otf file.")) else draft.style = draft.style.copy(font = key)
             }
             showTextSheet(draft)
+            return
+        }
+        if (requestCode == SAVE_BRUSH) {
+            val brush = exportingBrush
+            exportingBrush = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null && brush != null) {
+                val saved = runCatching { contentResolver.openOutputStream(uri)!!.use { it.write(brushJson(brush).toByteArray()) } }.isSuccess
+                say(if (saved) tr("Brush saved") else tr("Couldn't save this brush"))
+            }
+            return
+        }
+        if (requestCode == PICK_BRUSH_FILE) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) importBrushFile(uri)
             return
         }
         if (requestCode == PICK_TIP && resultCode == RESULT_OK && data?.data != null) {

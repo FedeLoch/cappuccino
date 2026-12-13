@@ -1,5 +1,6 @@
 package art.cappuccino.paint
 
+import kotlin.math.max
 import kotlin.math.pow
 
 const val DEFAULT_CANVAS_WIDTH = 4096
@@ -15,7 +16,7 @@ fun layerLimit(width: Int, height: Int, deviceMemoryBytes: Long): Int {
     return (deviceMemoryBytes / 5 / perLayer).toInt().coerceIn(MIN_LAYERS, MAX_LAYER_LIMIT)
 }
 
-enum class BrushMode { PAINT, FILL, SMUDGE, GRADIENT, LASSO }
+enum class BrushMode { PAINT, FILL, SMUDGE, GRADIENT, LASSO, CLONE }
 
 class BrushKind(
     val id: String,
@@ -37,8 +38,18 @@ class BrushKind(
     val shadeJitter: Float = 0f,
     val hueJitter: Float = 0f,
     val strokeJitter: Float = 0f,
+    /** Turns the tip along the stroke, as a bristle brush drags, instead of with the pen. */
+    val followStroke: Boolean = false,
+    /** How far strokes thin at their ends unless you change it, from 0 to 1. */
+    val taper: Float = 0f,
 ) {
     val isTool get() = !isEraser && mode != BrushMode.PAINT
+
+    /** The same brush with its settings and tip, made to erase or to smudge. */
+    fun derived(prefix: String, eraser: Boolean, as_: BrushMode) = BrushKind(
+        "$prefix$id", label, minScale, spacing, flow, pressureFlow, hardness, grain, defaultSize, eraser, as_, tip, custom,
+        scatter, sizeJitter, angleJitter, if (eraser) 0f else shadeJitter, if (eraser) 0f else hueJitter, 0f, followStroke, taper,
+    )
 
     /** Stamp alpha that builds up to about [opacity] across one stamp width. */
     fun stampFlow(opacity: Float): Float =
@@ -48,7 +59,8 @@ class BrushKind(
      * The color one stroke paints with. [strokeJitter] moves the hue, saturation, and value a little
      * for each stroke, so repeated marks such as leaves don't all match.
      */
-    fun strokeColor(base: Int, random: java.util.Random): Int {
+    fun strokeColor(base: Int, random: java.util.Random, variety: Float = 0f): Int {
+        val strokeJitter = max(strokeJitter, variety)
         if (strokeJitter <= 0f || isEraser) return base
         val hsv = FloatArray(3)
         android.graphics.Color.colorToHSV(base, hsv)
@@ -59,11 +71,19 @@ class BrushKind(
         return android.graphics.Color.HSVToColor(android.graphics.Color.alpha(base), hsv)
     }
 
+    /** Each dab's lightness change, raised by the color variety you set for this brush. */
+    fun stampShade(variety: Float) = if (isEraser) shadeJitter else max(shadeJitter, variety * VARIETY_SHADE)
+
+    /** Each dab's hue change, raised by the color variety you set for this brush. */
+    fun stampHue(variety: Float) = if (isEraser) hueJitter else max(hueJitter, variety * VARIETY_HUE)
+
     companion object {
+        private const val VARIETY_SHADE = 0.1f
+        private const val VARIETY_HUE = 0.25f
         private const val STROKE_HUE_DEGREES = 24f
         private const val STROKE_SPREAD = 0.14f
-        val INK = BrushKind("ink", "Ink", 0.12f, 0.08f, 1f, 0f, 1f, 0f, 24f)
-        private val LINER = BrushKind("liner", "Liner", 0.85f, 0.06f, 1f, 0f, 1f, 0f, 12f)
+        val INK = BrushKind("ink", "Ink", 0.12f, 0.08f, 1f, 0f, 1f, 0f, 24f, taper = 0.35f)
+        private val LINER = BrushKind("liner", "Liner", 0.85f, 0.06f, 1f, 0f, 1f, 0f, 12f, taper = 0.3f)
         private val PENCIL = BrushKind("pencil", "Pencil", 0.5f, 0.1f, 0.35f, 0.8f, 0.7f, 0.8f, 16f)
         private val FINE_PENCIL = BrushKind("fine-pencil", "Fine pencil", 0.35f, 0.05f, 0.55f, 0.95f, 0.8f, 0.65f, 9f)
         private val SOFT_PENCIL = BrushKind("soft-pencil", "Soft pencil", 0.55f, 0.07f, 0.42f, 0.9f, 0.55f, 0.95f, 30f)
@@ -120,7 +140,257 @@ class BrushKind(
         private val DRY_BRUSH = BrushKind(
             "dry-brush", "Dry brush", 0.7f, 0.12f, 0.45f, 0.5f, 0.5f, 0.3f, 110f, tip = dryBrushTip(),
         )
-        val TEXTURE_BRUSHES = listOf(SPONGE, DRY_BRUSH)
+        /**
+         * A loaded flat bristle brush: rows of bristles across a rounded tip, nearly all of them
+         * laying paint, with ragged ends and a few dry bristles that leave thin streaks.
+         */
+        private fun acrylicTip(): ByteArray {
+            val random = java.util.Random(31)
+            val tip = ByteArray(TIP_SIZE * TIP_SIZE)
+            for (y in 0 until TIP_SIZE) {
+                val v = y / (TIP_SIZE - 1f) * 2f - 1f
+                val half = (kotlin.math.sqrt(1f - v * v * 0.85f) * TIP_SIZE / 2f).toInt()
+                val start = TIP_SIZE / 2 - half + random.nextInt(24)
+                val end = TIP_SIZE / 2 + half - random.nextInt(24)
+                // Some bristles carry no paint and some only a little, so streaks show along the stroke.
+                val load = random.nextInt(10)
+                if (load < 2) continue
+                for (x in start until end) {
+                    if (random.nextInt(if (load < 4) 2 else 16) != 0) tip[y * TIP_SIZE + x] = -1
+                }
+            }
+            return tip
+        }
+
+        /** A drier load: bristles that skip over the canvas, leaving broken, scumbled runs. */
+        private fun dryAcrylicTip(): ByteArray {
+            val random = java.util.Random(37)
+            val tip = ByteArray(TIP_SIZE * TIP_SIZE)
+            var y = 0
+            while (y < TIP_SIZE) {
+                val thickness = 2 + random.nextInt(3)
+                var x = random.nextInt(12)
+                val end = TIP_SIZE - random.nextInt(12)
+                while (x < end) {
+                    val run = 4 + random.nextInt(18)
+                    val painted = random.nextInt(10) < 7
+                    for (row in y until minOf(TIP_SIZE, y + thickness)) {
+                        for (column in x until minOf(end, x + run)) {
+                            if (painted && random.nextInt(7) != 0) tip[row * TIP_SIZE + column] = -1
+                        }
+                    }
+                    x += run
+                }
+                y += thickness + random.nextInt(2)
+            }
+            return tip
+        }
+
+        private val ACRYLIC = BrushKind(
+            "acrylic", "Acrylic", 0.65f, 0.05f, 0.8f, 0.3f, 0.75f, 0.12f, 100f, tip = acrylicTip(),
+            shadeJitter = 0.04f, strokeJitter = 0.06f, followStroke = true,
+        )
+        private val DRY_ACRYLIC = BrushKind(
+            "dry-acrylic", "Dry acrylic", 0.6f, 0.1f, 0.75f, 0.5f, 0.6f, 0.55f, 120f, tip = dryAcrylicTip(),
+            shadeJitter = 0.06f, strokeJitter = 0.08f, followStroke = true,
+        )
+        val TEXTURE_BRUSHES = listOf(SPONGE, DRY_BRUSH, ACRYLIC, DRY_ACRYLIC)
+
+        // Tips for the illustrator brushes. Whole-number math only, so web/brushes.js makes the very
+        // same textures. Each pixel is measured from the tip's middle: dx and dy run from -127 to 127.
+        private const val TIP_EDGE = 127 * 127
+
+        private fun roundTip(seed: Long, paint: (java.util.Random, Int, Int, Int) -> Boolean): ByteArray {
+            val random = java.util.Random(seed)
+            val tip = ByteArray(TIP_SIZE * TIP_SIZE)
+            for (y in 0 until TIP_SIZE) {
+                for (x in 0 until TIP_SIZE) {
+                    val dx = x * 2 - 127
+                    val dy = y * 2 - 127
+                    val reach = dx * dx + dy * dy
+                    if (reach < TIP_EDGE && paint(random, dx, dy, reach)) tip[y * TIP_SIZE + x] = -1
+                }
+            }
+            return tip
+        }
+
+        /** Matte and opaque, with a grainy, dry edge. */
+        private fun gouacheTip() = roundTip(41) { random, _, _, reach ->
+            val inner = TIP_EDGE * 90 / 100
+            reach < inner || random.nextInt(100) < (TIP_EDGE - reach) * 100 / (TIP_EDGE - inner)
+        }
+
+        /** Wax dragged over paper: rows of heavy and light pressure. */
+        private fun crayonTip(): ByteArray {
+            val random = java.util.Random(59)
+            val loads = IntArray(TIP_SIZE) { if (random.nextInt(4) == 0) 40 else 85 }
+            return roundTip(60) { pixels, _, dy, _ -> pixels.nextInt(100) < loads[(dy + 127) / 2] }
+        }
+
+        /** Soft and chalky, thick in the middle and powdery toward the edge. */
+        private fun pastelTip() = roundTip(61) { random, _, _, reach ->
+            random.nextInt(100) < minOf(95, (TIP_EDGE - reach) * 100 / TIP_EDGE + 20)
+        }
+
+        /** Ink from a dry brush or a worn nib: solid, with speckled gaps toward the edge. */
+        private fun dryInkTip() = roundTip(47) { random, _, _, reach ->
+            if (reach > TIP_EDGE * 6 / 10) random.nextInt(10) < 7 else random.nextInt(40) != 0
+        }
+
+        /** Scattered pixels, thinning toward the edge so dabs blend without rings, for grain over color. */
+        private fun noiseTip() = roundTip(71) { random, _, _, reach -> random.nextInt(100) < (TIP_EDGE - reach) * 60 / TIP_EDGE }
+
+        /** A flat nib held at a slant, so strokes swell and thin with their direction. */
+        private fun calligraphyTip() = roundTip(0) { _, dx, dy, _ ->
+            val across = dx - dy
+            val along = dx + dy
+            across * across < 800 && along * along < 28800
+        }
+
+        /** Thick bristles in clumps: most carry paint, a few run dry. */
+        private fun oilTip(): ByteArray {
+            val random = java.util.Random(43)
+            val tip = ByteArray(TIP_SIZE * TIP_SIZE)
+            var y = 0
+            while (y < TIP_SIZE) {
+                val clump = 3 + random.nextInt(6)
+                val load = random.nextInt(10)
+                for (row in y until minOf(TIP_SIZE, y + clump)) {
+                    val start = random.nextInt(30)
+                    val end = TIP_SIZE - random.nextInt(30)
+                    for (x in start until end) {
+                        val laid = when {
+                            load < 1 -> false
+                            load < 3 -> random.nextInt(2) == 0
+                            else -> random.nextInt(16) != 0
+                        }
+                        if (laid) tip[row * TIP_SIZE + x] = -1
+                    }
+                }
+                y += clump
+            }
+            return tip
+        }
+
+        private fun dots(seed: Long, count: Int, smallest: Int, spread: Int): ByteArray {
+            val random = java.util.Random(seed)
+            val tip = ByteArray(TIP_SIZE * TIP_SIZE)
+            repeat(count) {
+                val cx = random.nextInt(TIP_SIZE)
+                val cy = random.nextInt(TIP_SIZE)
+                val radius = smallest + random.nextInt(spread)
+                val fromMiddle = (cx * 2 - 127) * (cx * 2 - 127) + (cy * 2 - 127) * (cy * 2 - 127)
+                if (fromMiddle > TIP_EDGE) return@repeat
+                for (dy in -radius..radius) {
+                    for (dx in -radius..radius) {
+                        val px = cx + dx
+                        val py = cy + dy
+                        if (px in 0 until TIP_SIZE && py in 0 until TIP_SIZE && dx * dx + dy * dy <= radius * radius) {
+                            tip[py * TIP_SIZE + px] = -1
+                        }
+                    }
+                }
+            }
+            return tip
+        }
+
+        /** A cluster of small, separate dots, for shading in points. */
+        private fun stippleTip() = dots(53, 16, 3, 5)
+
+        /** Flicked paint: a few big drops and many small ones. */
+        private fun spatterTip(): ByteArray {
+            val big = dots(67, 8, 4, 11)
+            val small = dots(68, 40, 1, 2)
+            return ByteArray(big.size) { if (big[it] != 0.toByte() || small[it] != 0.toByte()) -1 else 0 }
+        }
+
+        /** Ink pressed through rough paper: solid, with a torn, ragged edge. */
+        private fun roughInkTip() = roundTip(79) { random, _, _, reach ->
+            reach < TIP_EDGE * 7 / 10 || random.nextInt(100) < 55
+        }
+
+        /** A worn round brush: gritty and broken all the way through. */
+        private fun roughRoundTip() = roundTip(83) { random, _, _, _ -> random.nextInt(100) < 70 }
+
+        /** Blotchy patches with holes in them, for weathered and dirty surfaces. */
+        private fun grungeTip(): ByteArray {
+            val blots = dots(89, 12, 6, 16)
+            val random = java.util.Random(90)
+            return ByteArray(blots.size) { if (blots[it] != 0.toByte() && random.nextInt(100) < 75) -1 else 0 }
+        }
+
+        /** A four-point sparkle: thin arms that taper from a bright middle. */
+        private fun starTip() = roundTip(0) { _, dx, dy, _ -> kotlin.math.abs(dx) * kotlin.math.abs(dy) < 260 }
+
+        /**
+         * Soft round puffs, bright in the middle and fading to nothing, painted as gray levels so
+         * overlapping dabs blend without rings. Each puff is x, y, and radius in tip pixels.
+         */
+        private fun puffs(puffs: List<IntArray>): ByteArray = ByteArray(TIP_SIZE * TIP_SIZE) { index ->
+            val x = index % TIP_SIZE
+            val y = index / TIP_SIZE
+            var best = 0L
+            for ((cx, cy, radius) in puffs) {
+                val outside = radius.toLong() * radius - ((x - cx) * (x - cx) + (y - cy) * (y - cy))
+                if (outside <= 0) continue
+                val square = radius.toLong() * radius
+                best = maxOf(best, outside * outside * 255 / (square * square))
+            }
+            best.toInt().toByte()
+        }
+
+        /** A cumulus: lumps heaped on a flatter base. */
+        private fun cloudTip(): ByteArray {
+            val random = java.util.Random(73)
+            val lumps = List(4) { intArrayOf(36 + random.nextInt(56), 46 + random.nextInt(24), 32 + random.nextInt(16)) } +
+                List(3) { intArrayOf(32 + it * 32, 84, 34) }
+            return puffs(lumps)
+        }
+
+        private val GOUACHE = BrushKind(
+            "gouache", "Gouache", 0.7f, 0.05f, 0.9f, 0.35f, 0.6f, 0.3f, 90f, tip = gouacheTip(), strokeJitter = 0.05f,
+        )
+        private val OIL = BrushKind(
+            "oil", "Oil", 0.65f, 0.05f, 0.85f, 0.3f, 0.7f, 0.15f, 120f, tip = oilTip(),
+            shadeJitter = 0.06f, hueJitter = 0.04f, strokeJitter = 0.08f, followStroke = true,
+        )
+        private val CALLIGRAPHY = BrushKind("calligraphy", "Calligraphy", 0.3f, 0.03f, 1f, 0f, 1f, 0f, 30f, tip = calligraphyTip(), taper = 0.3f)
+        private val DRY_INK = BrushKind("dry-ink", "Dry ink", 0.2f, 0.07f, 1f, 0.1f, 0.9f, 0.35f, 26f, tip = dryInkTip(), taper = 0.35f)
+        private val STIPPLE = BrushKind(
+            "stipple", "Stipple", 0.6f, 0.6f, 1f, 0.3f, 0.9f, 0f, 60f, tip = stippleTip(),
+            scatter = 0.25f, sizeJitter = 0.4f, angleJitter = 1f,
+        )
+        private val CRAYON = BrushKind("crayon", "Crayon", 0.7f, 0.08f, 0.7f, 0.5f, 0.8f, 0.85f, 40f, tip = crayonTip(), angleJitter = 0.15f)
+        private val PASTEL = BrushKind("pastel", "Pastel", 0.75f, 0.07f, 0.45f, 0.5f, 0.4f, 0.8f, 80f, tip = pastelTip(), angleJitter = 1f)
+        private val SPATTER = BrushKind(
+            "spatter", "Spatter", 0.8f, 1.2f, 1f, 0.2f, 0.9f, 0f, 140f, tip = spatterTip(),
+            scatter = 0.5f, sizeJitter = 0.7f, angleJitter = 1f,
+        )
+        private val NOISE = BrushKind("noise", "Noise", 0.9f, 0.3f, 0.25f, 0.3f, 0.5f, 0.4f, 200f, tip = noiseTip(), angleJitter = 1f)
+        private val ROUGH_INK = BrushKind("rough-ink", "Rough ink", 0.25f, 0.05f, 1f, 0.1f, 1f, 0.2f, 30f, tip = roughInkTip(), angleJitter = 1f)
+        private val ROUGH_ROUND = BrushKind(
+            "rough-round", "Rough round", 0.6f, 0.08f, 0.6f, 0.4f, 0.7f, 0.6f, 70f, tip = roughRoundTip(), angleJitter = 1f,
+        )
+        private val GRUNGE = BrushKind(
+            "grunge", "Grunge", 0.8f, 0.25f, 0.5f, 0.3f, 0.6f, 0.3f, 160f, tip = grungeTip(),
+            scatter = 0.2f, sizeJitter = 0.4f, angleJitter = 1f, shadeJitter = 0.08f,
+        )
+        private val CLOUDS = BrushKind(
+            "clouds", "Clouds", 0.6f, 0.12f, 0.22f, 0.5f, 0.2f, 0f, 300f, tip = cloudTip(),
+            scatter = 0.2f, sizeJitter = 0.35f, angleJitter = 0.05f, shadeJitter = 0.05f, strokeJitter = 0.05f,
+        )
+        private val STARS = BrushKind(
+            "stars", "Stars", 0.5f, 1.5f, 1f, 0.2f, 0.9f, 0f, 60f, tip = starTip(),
+            scatter = 1.2f, sizeJitter = 0.9f, angleJitter = 0.2f, shadeJitter = 0.2f,
+        )
+        private val SNOW = BrushKind(
+            "snow", "Snow", 0.6f, 1f, 0.9f, 0.2f, 0.5f, 0f, 50f, tip = puffs(listOf(intArrayOf(64, 64, 60))),
+            scatter = 1.4f, sizeJitter = 0.8f, shadeJitter = 0.1f,
+        )
+        val INK_BRUSHES = listOf(CALLIGRAPHY, DRY_INK, STIPPLE)
+        val GRAIN_BRUSHES = listOf(CRAYON, PASTEL, SPATTER, NOISE, ROUGH_INK, ROUGH_ROUND, GRUNGE)
+        val ELEMENT_BRUSHES = listOf(CLOUDS, STARS, SNOW)
+
 
         private fun blobTip(paint: (Float, Float) -> Boolean) = ByteArray(TIP_SIZE * TIP_SIZE) { index ->
             val x = (index % TIP_SIZE) / (TIP_SIZE - 1f) * 2f - 1f
@@ -152,6 +422,23 @@ class BrushKind(
         val SMUDGE = BrushKind(
             "smudge", "Smudge", 0.6f, 0.2f, 0.65f, 0.4f, 0.5f, 0f, 90f, mode = BrushMode.SMUDGE,
         )
+        val CLONE = BrushKind("clone", "Clone", 0.5f, 0.08f, 0.9f, 0.4f, 0.4f, 0f, 70f, mode = BrushMode.CLONE)
+        private const val ERASE_PREFIX = "erase-with:"
+        private const val SMUDGE_PREFIX = "smudge-with:"
+        private val derivedKinds = HashMap<String, BrushKind>()
+
+        /** Any brush as an eraser, the same one each time, so it's selected like the others. */
+        fun erasing(kind: BrushKind) = derivedKinds.getOrPut(ERASE_PREFIX + kind.id) { kind.derived(ERASE_PREFIX, true, BrushMode.PAINT) }
+
+        /** Any brush as a smudge, the same one each time. */
+        fun smudging(kind: BrushKind) = derivedKinds.getOrPut(SMUDGE_PREFIX + kind.id) { kind.derived(SMUDGE_PREFIX, false, BrushMode.SMUDGE) }
+
+        /** The brush with [id] among [all], including brushes made to erase or smudge. */
+        fun find(id: String, all: List<BrushKind>): BrushKind? = when {
+            id.startsWith(ERASE_PREFIX) -> all.firstOrNull { it.id == id.removePrefix(ERASE_PREFIX) }?.let(::erasing)
+            id.startsWith(SMUDGE_PREFIX) -> all.firstOrNull { it.id == id.removePrefix(SMUDGE_PREFIX) }?.let(::smudging)
+            else -> all.firstOrNull { it.id == id }
+        }
         val FILL = BrushKind("fill", "Fill", 1f, 1f, 1f, 0f, 1f, 0f, 40f, mode = BrushMode.FILL)
         val GRADIENT = BrushKind(
             "gradient", "Gradient", 1f, 1f, 1f, 0f, 1f, 0f, 40f, mode = BrushMode.GRADIENT,
@@ -176,26 +463,29 @@ class BrushKind(
         val PAINT_BRUSHES = listOf(INK, LINER, FINE_PENCIL, PENCIL, SOFT_PENCIL, CHARCOAL, CHALK, MARKER, SOFT, WASH)
         val BRUSH_FAMILIES = listOf(
             "Sketch" to PAINT_BRUSHES.take(7),
-            "Paint" to PAINT_BRUSHES.drop(7) + TEXTURE_BRUSHES,
-            "Scatter" to SCATTER_BRUSHES,
+            "Ink" to INK_BRUSHES,
+            "Paint" to PAINT_BRUSHES.drop(7) + TEXTURE_BRUSHES + listOf(GOUACHE, OIL),
+            "Texture" to GRAIN_BRUSHES,
+            "Elements" to ELEMENT_BRUSHES + SCATTER_BRUSHES,
         )
-        val entries = PAINT_BRUSHES + TEXTURE_BRUSHES + SCATTER_BRUSHES + listOf(SMUDGE, FILL, GRADIENT, LASSO_FILL) + ERASERS
+        val entries = PAINT_BRUSHES + TEXTURE_BRUSHES + listOf(GOUACHE, OIL) + INK_BRUSHES + GRAIN_BRUSHES + ELEMENT_BRUSHES + SCATTER_BRUSHES + listOf(SMUDGE, CLONE, FILL, GRADIENT, LASSO_FILL) + ERASERS
     }
 }
 
-/** Blend modes in the engine's order. The last nine read the colors underneath. */
+/** Blend modes in the engine's order. From Overlay on, they read the colors underneath. */
 val BLEND_MODES = listOf(
     "Normal", "Multiply", "Screen", "Additive", "Darken", "Lighten", "Soft light", "Subtract", "Exclusion",
     "Overlay", "Hard light", "Color dodge", "Color burn", "Difference", "Hue", "Saturation", "Color", "Luminosity",
+    "Linear burn", "Darker color", "Lighter color", "Vivid light", "Linear light", "Pin light", "Hard mix", "Divide",
 )
 
 /** How the blend list groups them: darkening, lightening, contrast, difference, and color parts. */
 val BLEND_GROUPS = listOf(
     listOf(0),
-    listOf(1, 4, 12, 7),
-    listOf(2, 5, 11, 3),
-    listOf(9, 6, 10),
-    listOf(13, 8),
+    listOf(1, 4, 12, 18, 19, 7),
+    listOf(2, 5, 11, 3, 20),
+    listOf(9, 6, 10, 21, 22, 23, 24),
+    listOf(13, 8, 25),
     listOf(14, 15, 16, 17),
 )
 
@@ -217,6 +507,10 @@ data class LayerInfo(
     var textColor: Int = 0,
     var sticker: Boolean = false,
     var textStyle: TextStyle = TextStyle(),
+    /** Fill and the magic wand find their edges on this layer, as your line art. */
+    var reference: Boolean = false,
+    /** As an animation frame, how many frames it stays on screen. */
+    var hold: Int = 1,
 )
 
 data class LayerGroup(
@@ -234,7 +528,8 @@ val GUIDES = listOf("None", "Thirds", "Golden", "Grid", "Isometric", "Views", "F
 /**
  * A filter slider and how its value reads: "px" for pixels, "deg" for an angle in radians, "level"
  * for a 0 to 255 tone, "gamma" for a midtone power, "times" for a multiplier shown as a percentage,
- * "dir" for a direction named by where it comes from, and "%" for a share of the slider's range.
+ * "dir" for a direction named by where it comes from, "signed" for a push either way, "tones" for
+ * shadows, midtones, or highlights, "hue" for a spot on the color wheel, and "%" for a share of the slider's range.
  */
 class FilterSlider(val label: String, val low: Float, val high: Float, val start: Float, val unit: String = "%")
 
@@ -274,7 +569,141 @@ val FILTERS = listOf(
             FilterSlider("Strength", 0f, 1f, 0.8f),
         ),
     ),
+    FilterKind(
+        "Color balance", 10, "Pushes the shadows, midtones, or highlights toward a color.",
+        listOf(
+            FilterSlider("Cyan to red", -1f, 1f, 0f, "signed"),
+            FilterSlider("Magenta to green", -1f, 1f, 0f, "signed"),
+            FilterSlider("Yellow to blue", -1f, 1f, 0f, "signed"),
+            FilterSlider("Tones", 0f, 1f, 0.5f, "tones"),
+        ),
+    ),
+    FilterKind(
+        "Recolor", 11, "Swaps one hue in the layer for your color, keeping its light and shade.",
+        listOf(
+            FilterSlider("Hue to change", 0f, 1f, 0f, "hue"),
+            FilterSlider("Range", 0.02f, 0.5f, 0.12f),
+            FilterSlider("Amount", 0f, 1f, 1f),
+        ),
+        usesColor = true,
+    ),
+    FilterKind(
+        "Bloom", 12, "Makes the bright parts glow.",
+        listOf(
+            FilterSlider("Radius", 2f, 120f, 30f, "px"),
+            FilterSlider("Threshold", 0f, 0.95f, 0.6f),
+            FilterSlider("Strength", 0f, 2f, 0.8f, "times"),
+        ),
+    ),
+    FilterKind(
+        "Halftone", 13, "Turns tones into printed dots.",
+        listOf(
+            FilterSlider("Dot size", 3f, 40f, 8f, "px"),
+            FilterSlider("Angle", 0f, 1.5708f, 0.785f, "deg"),
+            FilterSlider("Color", 0f, 1f, 0f),
+        ),
+    ),
+    FilterKind(
+        "Chromatic", 14, "Splits red and blue apart toward the edges, as a cheap lens does.",
+        listOf(FilterSlider("Amount", 0f, 60f, 8f, "px"), FilterSlider("Falloff", 0.5f, 3f, 1.5f, "gamma")),
+    ),
+    FilterKind(
+        "Glitch", 15, "Slips bands of the layer sideways and splits their colors.",
+        listOf(
+            FilterSlider("Amount", 0f, 200f, 40f, "px"),
+            FilterSlider("Band height", 2f, 120f, 18f, "px"),
+            FilterSlider("Bands", 0f, 1f, 0.3f),
+        ),
+    ),
+    FilterKind(
+        "Perspective blur", 16, "Streaks toward a point, as when a camera zooms.",
+        listOf(
+            FilterSlider("Amount", 0f, 300f, 60f, "px"),
+            FilterSlider("Across", 0f, 1f, 0.5f),
+            FilterSlider("Down", 0f, 1f, 0.5f),
+        ),
+    ),
 )
+
+/** Curves has no sliders: you shape it by dragging points on its line. */
+val CURVES_KIND = FilterKind(
+    "Curves", 9, "Drag the line up to brighten, down to darken. Tap it to add a point; drag a point off to remove it.", emptyList(),
+)
+
+/** The curve channels, in the order the editor offers them. */
+val CURVE_CHANNELS = listOf("Value", "Red", "Green", "Blue")
+
+/** A straight curve: two points, x then y, from 0 to 1. */
+fun straightCurve() = mutableListOf(floatArrayOf(0f, 0f), floatArrayOf(1f, 1f))
+
+/**
+ * The curve through [points] at 256 steps, from 0 to 255. It's smooth and never overshoots
+ * between points, so a curve that rises keeps rising (Fritsch-Carlson monotone cubic).
+ */
+fun curveTable(points: List<FloatArray>): IntArray {
+    val sorted = points.sortedBy { it[0] }
+    val x = sorted.map { it[0] }
+    val y = sorted.map { it[1] }
+    val n = x.size
+    if (n < 2) return IntArray(256) { it }
+    val secant = FloatArray(n - 1) { (y[it + 1] - y[it]) / kotlin.math.max(x[it + 1] - x[it], 1e-6f) }
+    val tangent = FloatArray(n) { i ->
+        when (i) {
+            0 -> secant[0]
+            n - 1 -> secant[n - 2]
+            else -> if (secant[i - 1] * secant[i] <= 0f) 0f else (secant[i - 1] + secant[i]) / 2f
+        }
+    }
+    for (i in 0 until n - 1) {
+        if (secant[i] == 0f) {
+            tangent[i] = 0f
+            tangent[i + 1] = 0f
+            continue
+        }
+        val a = tangent[i] / secant[i]
+        val b = tangent[i + 1] / secant[i]
+        val length = a * a + b * b
+        if (length > 9f) {
+            val scale = 3f / kotlin.math.sqrt(length)
+            tangent[i] = scale * a * secant[i]
+            tangent[i + 1] = scale * b * secant[i]
+        }
+    }
+    return IntArray(256) { step ->
+        val at = step / 255f
+        val value = when {
+            at <= x[0] -> y[0]
+            at >= x[n - 1] -> y[n - 1]
+            else -> {
+                var i = 0
+                while (at > x[i + 1]) i++
+                val h = x[i + 1] - x[i]
+                val t = (at - x[i]) / h
+                val t2 = t * t
+                val t3 = t2 * t
+                (2 * t3 - 3 * t2 + 1) * y[i] + (t3 - 2 * t2 + t) * h * tangent[i] +
+                    (-2 * t3 + 3 * t2) * y[i + 1] + (t3 - t2) * h * tangent[i + 1]
+            }
+        }
+        (value.coerceIn(0f, 1f) * 255f).roundToIntSafe()
+    }
+}
+
+private fun Float.roundToIntSafe() = kotlin.math.round(this).toInt()
+
+/** The engine's table for four curves (value, red, green, blue): red, green, blue, then value, per step. */
+fun curvesBytes(curves: List<List<FloatArray>>): ByteArray {
+    val tables = curves.map(::curveTable)
+    return ByteArray(256 * 4) { index ->
+        val step = index / 4
+        when (index % 4) {
+            0 -> tables[1][step]
+            1 -> tables[2][step]
+            2 -> tables[3][step]
+            else -> tables[0][step]
+        }.toByte()
+    }
+}
 
 /** The light filter, whose sliders the engine reads in its own order. */
 const val LIGHT_FILTER = 8
@@ -293,6 +722,9 @@ fun filterValueText(slider: FilterSlider, value: Float): String = when (slider.u
     "level" -> "${Math.round(value * 255)}"
     "gamma" -> String.format(java.util.Locale.US, "%.2f", value)
     "times" -> "${Math.round(value * 100)}%"
+    "signed" -> (if (value > 0.005f) "+" else "") + "${Math.round(value * 100)}"
+    "tones" -> if (value < 0.34f) "shadows" else if (value > 0.66f) "highlights" else "midtones"
+    "hue" -> "${Math.round(value * 360)}°"
     "dir" -> LIGHT_DIRECTIONS[Math.floorMod(Math.round(value / (Math.PI / 4)).toInt(), 8)]
     else -> "${Math.round((value - slider.low) / (slider.high - slider.low) * 100)}%"
 }
@@ -328,15 +760,44 @@ data class ArtworkInfo(
 /** Every button that can live on a bar, by key. */
 val BAR_KEYS = listOf(
     "projects", "more", "references", "view", "tools", "brushes", "eraser", "layers",
-    "create", "study", "artwork", "export", "settings",
+    "create", "study", "artwork", "export", "settings", "quick",
 )
 
 /** The bar the companion holds, the one with the color, and the one that opens under More. */
 val DEFAULT_BARS = listOf(
     listOf("projects", "more", "references", "view", "tools"),
     listOf("brushes", "eraser", "layers"),
-    listOf("create", "study", "artwork", "export", "settings"),
+    listOf("create", "study", "artwork", "export", "settings", "quick"),
 )
+
+/**
+ * Drawing Assist: once a stroke has moved [decide] away from where it began, it picks the guide
+ * direction closest to its heading and stays on that line. Directions are in radians; a line
+ * runs both ways, so 0 covers left and right alike. Returns the angle to keep, or null to draw freely.
+ */
+fun assistAngle(directions: FloatArray, dx: Float, dy: Float): Float? {
+    if (directions.isEmpty()) return null
+    val heading = kotlin.math.atan2(dy, dx)
+    fun apart(angle: Float): Float {
+        val turn = ((heading - angle) % PI_F + PI_F) % PI_F
+        return kotlin.math.min(turn, PI_F - turn)
+    }
+    return directions.minByOrNull(::apart)
+}
+
+private const val PI_F = Math.PI.toFloat()
+
+/** Every shortcut the QuickMenu can hold, by key. */
+val QUICK_ACTIONS = listOf("undo", "redo", "brush", "eraser", "layer", "merge", "flip", "fit", "hide", "select", "opacity")
+
+/** The QuickMenu's six slots until you choose your own. */
+val DEFAULT_QUICK = listOf("undo", "redo", "eraser", "layer", "flip", "opacity")
+
+/** Reads the saved slots, keeping six known shortcuts. */
+fun readQuickMenu(saved: String?): List<String> {
+    val keys = saved?.split(',')?.filter { it in QUICK_ACTIONS }.orEmpty()
+    return if (keys.size == DEFAULT_QUICK.size) keys else DEFAULT_QUICK
+}
 
 const val MORE_BAR = 2
 
@@ -367,3 +828,58 @@ fun moveBarItem(bars: List<List<String>>, key: String, toBar: Int, index: Int): 
     moved[toBar].add(index.coerceIn(0, moved[toBar].size), key)
     return moved
 }
+
+/** A row of the layer list as shown, top first: a group's header, or a layer and the group it's in. */
+sealed class ShownRow {
+    data class Header(val group: Int, val collapsed: Boolean) : ShownRow()
+    data class Layer(val id: Int, val group: Int) : ShownRow()
+}
+
+/**
+ * Where a dragged layer lands. [rows] are the rows shown without it, top first, and [slot] is how
+ * many of them end up above it. Dropped just under an open group's header or between two of its
+ * layers, it joins that group; anywhere else it's on its own. Returns the new order, bottom first,
+ * and the group it's in, 0 for none.
+ */
+fun dropLayer(order: List<Int>, groups: Map<Int, Int>, layerId: Int, rows: List<ShownRow>, slot: Int): Pair<List<Int>, Int> {
+    val topFirst = order.asReversed().filter { it != layerId }.toMutableList()
+    val above = rows.getOrNull(slot - 1)
+    val below = rows.getOrNull(slot)
+    val group = when {
+        above is ShownRow.Header && !above.collapsed -> above.group
+        above is ShownRow.Layer && above.group != 0 && below is ShownRow.Layer && below.group == above.group -> above.group
+        else -> 0
+    }
+    val members = { id: Int -> topFirst.indices.filter { groups[topFirst[it]] == id } }
+    val at = when (above) {
+        null -> 0
+        is ShownRow.Header -> if (above.collapsed) (members(above.group).maxOrNull() ?: -1) + 1 else members(above.group).minOrNull() ?: topFirst.size
+        is ShownRow.Layer -> topFirst.indexOf(above.id) + 1
+    }
+    topFirst.add(at.coerceIn(0, topFirst.size), layerId)
+    return topFirst.asReversed() to group
+}
+
+/** How much speed dynamics can thin a stroke at full speed, as a share of its pressure. */
+const val SPEED_MOST = 0.85f
+
+/**
+ * What a brush feels from the pen: the [raw] pressure through the brush's [curve] (a 256-step
+ * table, or straight when null), then lightened by [speed] from 0 to 1 as far as [dynamics] says.
+ */
+fun feltPressure(raw: Float, curve: IntArray?, dynamics: Float, speed: Float): Float {
+    val clamped = raw.coerceIn(0f, 1f)
+    val curved = if (curve == null) clamped else curve[(clamped * 255f).roundToIntSafe()] / 255f
+    return curved * (1f - dynamics * speed * SPEED_MOST)
+}
+
+/** A pressure curve that feels like the old soft-to-firm setting [gamma]. */
+fun gammaCurve(gamma: Float): MutableList<FloatArray> =
+    (0..4).map { val x = it / 4f; floatArrayOf(x, x.pow(gamma)) }.toMutableList()
+
+/** A curve's points as "x,y;x,y", for saving. */
+fun curveText(points: List<FloatArray>) = points.joinToString(";") { "${it[0]},${it[1]}" }
+
+fun curveFromText(text: String?): MutableList<FloatArray>? = text?.split(";")?.mapNotNull { pair ->
+    pair.split(",").takeIf { it.size == 2 }?.let { (x, y) -> floatArrayOf(x.toFloatOrNull() ?: return@mapNotNull null, y.toFloatOrNull() ?: return@mapNotNull null) }
+}?.takeIf { it.size >= 2 }?.toMutableList()

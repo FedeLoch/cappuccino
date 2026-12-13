@@ -130,7 +130,27 @@ static void testScatter() {
     for (const Stamp& stamp : calm) assert(stamp.y == 100.0f && stamp.shade == 1.0f);
 }
 
+static void strokesThinAtBothEndsWithTaper() {
+    BrushShape shape;
+    shape.minScale = 1.0f;
+    shape.taper = 0.5f;
+    StrokeBuilder builder(20.0f, shape);
+    std::vector<Stamp> stamps;
+    for (int i = 0; i <= 50; ++i) builder.add({i * 8.0f, 0.0f, 1.0f, 0.0f, 0.0f}, stamps);
+    builder.finish(stamps);
+    assert(stamps.size() > 20);
+    const float full = stamps[stamps.size() / 2].radiusX;
+    // The start grows in as the stroke goes.
+    assert(stamps.front().radiusX < full * 0.3f);
+    assert(stamps.back().radiusX > full * 0.9f);
+    taperEnd(stamps, 20.0f, 0.5f);
+    // The end thins to a point once the stroke is finished; the middle keeps its size.
+    assert(stamps.back().radiusX < full * 0.3f);
+    assert(std::fabs(stamps[stamps.size() / 2].radiusX - full) < 1e-3f);
+}
+
 int main() {
+    strokesThinAtBothEndsWithTaper();
     testSymmetry();
     testScatter();
     singleTapLeavesOneDot();

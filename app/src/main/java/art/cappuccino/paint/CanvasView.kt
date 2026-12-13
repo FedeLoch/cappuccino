@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 
 private const val MIN_ZOOM = 0.1f
@@ -52,9 +53,22 @@ class BrushState(
     val opacity: Float,
     val alphaLock: Boolean,
     val pressureGamma: Float,
+    /** How far each stroke and dab strays into close tones, from 0 to 1. */
+    val variety: Float = 0f,
+    /** How far strokes thin at their ends, from 0 to 1. */
+    val taper: Float = 0f,
+    /** For clone strokes: how far from the brush, in canvas pixels, they copy from. */
+    val cloneOffset: FloatArray? = null,
 )
 
 private const val SLOW_MS = 32L
+// Pen speed, in dp per millisecond, at which speed dynamics reach their full effect.
+private const val SPEED_FULL_DP_PER_MS = 3f
+private const val SPEED_SMOOTHING = 0.25f
+// How far three fingers travel down to open cut, copy, and paste.
+private const val THREE_SWIPE_DP = 60f
+// How far a stroke moves before Drawing Assist picks the line it follows.
+private const val ASSIST_DECIDE_DP = 14f
 
 /** Logs work on the drawing thread that's long enough to miss a frame or more. */
 private inline fun <T> timed(name: String, work: () -> T): T {
@@ -71,6 +85,9 @@ private inline fun <T> timed(name: String, work: () -> T): T {
 /** Starts a stroke in the engine with a brush's settings. */
 internal fun beginEngineStroke(engine: Long, brush: BrushState) {
     val kind = brush.kind
+    // A clone stroke with nowhere to copy from copies the layer onto itself, which changes nothing.
+    val offset = brush.cloneOffset ?: floatArrayOf(0f, 0f)
+    NativeEngine.setClone(engine, kind.mode == BrushMode.CLONE, offset[0], offset[1])
     NativeEngine.beginStroke(
         engine, brush.diameter,
         Color.red(brush.color) / 255f,
@@ -79,7 +96,8 @@ internal fun beginEngineStroke(engine: Long, brush: BrushState) {
         kind.stampFlow(brush.opacity), kind.minScale, kind.spacing,
         kind.pressureFlow, kind.hardness, kind.grain, kind.isEraser, brush.alphaLock,
         kind.mode == BrushMode.SMUDGE, brush.pressureGamma,
-        kind.scatter, kind.sizeJitter, kind.angleJitter, kind.shadeJitter, kind.hueJitter, kind.tip,
+        kind.scatter, kind.sizeJitter, kind.angleJitter, kind.stampShade(brush.variety), kind.stampHue(brush.variety),
+        kind.followStroke, if (kind.mode == BrushMode.PAINT) brush.taper else 0f, kind.tip,
     )
 }
 
@@ -106,7 +124,32 @@ class CanvasView(
     var eraserKind = BrushKind.ERASE_INK
     var alphaLock = false
     var stabilizerStrength = 0f
+    /** The brush's color variety: how far strokes and dabs stray into close tones, from 0 to 1. */
+    var colorVariety = 0f
+    /** How far the brush's strokes thin at their ends, from 0 to 1. */
+    var brushTaper = 0f
     var pressureGamma = 0.75f
+    /** This brush's pressure curve: the pen's pressure, 0 to 255, to what the brush feels. */
+    var pressureCurve: IntArray? = null
+    /** Where the clone tool copies from, in canvas pixels, until a stroke fixes its distance. */
+    var cloneSource: FloatArray? = null
+        set(value) {
+            field = value
+            cloneOffset = null
+        }
+    /** How far clone strokes copy from, once the first stroke after placing the source sets it. */
+    private var cloneOffset: FloatArray? = null
+    /** Where clone strokes are copying from now, in canvas pixels, as the brush moves. */
+    var onCloneMoved: ((Float, Float) -> Unit)? = null
+    /** How much faster strokes thin and fade, from 0 to 1. */
+    var speedDynamics = 0f
+    /** How much leaning the pen widens the mark, from 0 to 1. */
+    var tiltAmount = 1f
+    // How fast the pen moves, smoothed, from 0 to 1, and where it was last, on screen.
+    private var speedLevel = 0f
+    private var speedX = 0f
+    private var speedY = 0f
+    private var speedTime = -1L
     var selectionTool = SelectionTool.NONE
         set(value) {
             field = value
@@ -156,9 +199,17 @@ class CanvasView(
     var onStrokeCommitted: () -> Unit = {}
     var onUndoGesture: () -> Unit = {}
     var onRedoGesture: () -> Unit = {}
+    /** Three fingers swiped down, here on screen: show cut, copy, and paste. */
+    var onCopyMenu: (Float, Float) -> Unit = { _, _ -> }
     var onStrokePath: (FloatArray) -> Unit = {}
     var onStrokeRecord: (BrushState, FloatArray) -> Unit = { _, _ -> }
     var onPenNear: () -> Unit = {}
+    /** The pen's button, set to open the QuickMenu, was pressed at this spot on the view. */
+    var onQuickMenu: (Float, Float) -> Unit = { _, _ -> }
+    /** Drawing Assist: the guide directions a stroke may follow from a canvas point, or null when off. */
+    var assistDirections: ((Float, Float) -> FloatArray)? = null
+    private var assistOrigin: FloatArray? = null
+    private var assistLine = Float.NaN
     /**
      * Offered each single touch first while a guide is being edited. Returning true on the first
      * event of a touch keeps the whole touch for the guide instead of drawing.
@@ -609,6 +660,8 @@ class CanvasView(
                 strokePathSize = 0
                 pressureTotal = 0f
                 pressureSamples = 0
+                speedTime = -1L
+                speedLevel = 0f
                 snapAnchorX = event.x
                 snapAnchorY = event.y
                 val buttonPressed = event.buttonState and
@@ -619,8 +672,16 @@ class CanvasView(
                     onUndoGesture()
                     return true
                 }
+                if (buttonPressed && penButtonAction == 3) {
+                    penPointerId = MotionEvent.INVALID_POINTER_ID
+                    ignorePen = true
+                    onQuickMenu(event.x, event.y)
+                    return true
+                }
                 val erasing = tool == MotionEvent.TOOL_TYPE_ERASER || (buttonPressed && penButtonAction == 1)
                 stabilizer.reset(if (erasing) 0f else stabilizerStrength)
+                assistOrigin = null
+                assistLine = Float.NaN
                 strokeKind = if (erasing) eraserKind else brushKind
                 onStrokeStart()
                 predictor.record(event)
@@ -804,7 +865,7 @@ class CanvasView(
     }
 
     private fun drawShape(kind: BrushKind, shape: FloatArray, pressure: Float) {
-        val color = kind.strokeColor(brushColor, colorRandom)
+        val color = kind.strokeColor(brushColor, colorRandom, colorVariety)
         val count = shape.size / 2
         val samples = FloatArray(count * NativeEngine.SAMPLE_STRIDE)
         for (index in 0 until count) {
@@ -816,14 +877,14 @@ class CanvasView(
             RenderOp.Stroke(
                 begin = true,
                 end = true,
-                brush = BrushState(kind, brushDiameter, color, brushOpacity, alphaLock, pressureGamma),
+                brush = BrushState(kind, brushDiameter, color, brushOpacity, alphaLock, pressureGamma, colorVariety, brushTaper),
                 view = viewValues(),
                 samples = samples,
                 predicted = FloatArray(0),
             ),
         )
         renderer.commit()
-        onStrokeRecord(BrushState(kind, brushDiameter, color, brushOpacity, alphaLock, pressureGamma), samples)
+        onStrokeRecord(BrushState(kind, brushDiameter, color, brushOpacity, alphaLock, pressureGamma, colorVariety, brushTaper), samples)
         onStrokeCommitted()
         onStrokeEnd()
         if (!kind.isEraser) onStrokePath(shape)
@@ -871,7 +932,7 @@ class CanvasView(
             filled += it.size
         }
         strokeSamples.clear()
-        onStrokeRecord(BrushState(strokeKind, brushDiameter, strokeColor, brushOpacity, alphaLock, pressureGamma), recorded)
+        onStrokeRecord(BrushState(strokeKind, brushDiameter, strokeColor, brushOpacity, alphaLock, pressureGamma, colorVariety, brushTaper), recorded)
         onStrokeCommitted()
         onStrokeEnd()
         if (!strokeKind.isEraser) onStrokePath(strokePath.copyOf(strokePathSize))
@@ -883,13 +944,20 @@ class CanvasView(
         rememberPath(samples)
         if (begin) {
             strokeSamples.clear()
-            strokeColor = strokeKind.strokeColor(brushColor, colorRandom)
+            strokeColor = strokeKind.strokeColor(brushColor, colorRandom, colorVariety)
+            val source = cloneSource
+            if (strokeKind.mode == BrushMode.CLONE && source != null && cloneOffset == null && samples.size >= 2) {
+                cloneOffset = floatArrayOf(source[0] - samples[0], source[1] - samples[1])
+            }
+        }
+        if (strokeKind.mode == BrushMode.CLONE && samples.size >= 2) {
+            cloneOffset?.let { onCloneMoved?.invoke(samples[samples.size - NativeEngine.SAMPLE_STRIDE] + it[0], samples[samples.size - NativeEngine.SAMPLE_STRIDE + 1] + it[1]) }
         }
         strokeSamples.add(samples)
         val op = RenderOp.Stroke(
             begin = begin,
             end = end,
-            brush = BrushState(strokeKind, brushDiameter, strokeColor, brushOpacity, alphaLock, pressureGamma),
+            brush = BrushState(strokeKind, brushDiameter, strokeColor, brushOpacity, alphaLock, pressureGamma, colorVariety, brushTaper, cloneOffset?.copyOf()),
             view = viewValues(),
             samples = samples,
             predicted = predicted?.let { readSamples(it, stabilize = false) } ?: FloatArray(0),
@@ -929,20 +997,58 @@ class CanvasView(
             }
             point[0] = if (past) event.getHistoricalX(index, position) else event.getX(index)
             point[1] = if (past) event.getHistoricalY(index, position) else event.getY(index)
+            if (stabilize) {
+                val time = if (past) event.getHistoricalEventTime(position) else event.eventTime
+                if (speedTime >= 0 && time > speedTime) {
+                    val dpPerMs = hypot(point[0] - speedX, point[1] - speedY) / resources.displayMetrics.density / (time - speedTime)
+                    speedLevel += (min(dpPerMs / SPEED_FULL_DP_PER_MS, 1f) - speedLevel) * SPEED_SMOOTHING
+                }
+                if (time > speedTime) {
+                    speedX = point[0]
+                    speedY = point[1]
+                    speedTime = time
+                }
+            }
             inverseMatrix.mapPoints(point)
             if (stabilize) stabilizer.next(point)
+            if (stabilize) assist(point)
             var offset = position * NativeEngine.SAMPLE_STRIDE
             values[offset++] = point[0]
             values[offset++] = point[1]
-            values[offset++] = if (past) {
-                event.getHistoricalPressure(index, position)
-            } else {
-                event.getPressure(index)
-            }
-            values[offset++] = tilt
+            val raw = if (past) event.getHistoricalPressure(index, position) else event.getPressure(index)
+            values[offset++] = feltPressure(raw, pressureCurve, speedDynamics, speedLevel)
+            values[offset++] = tilt * tiltAmount
             values[offset] = orientation - PI.toFloat() / 2f + rotation
         }
         return values
+    }
+
+    /**
+     * Keeps a stroke on a guide line while Drawing Assist is on: it waits at its start until it's
+     * clear which way it heads, then follows the nearest guide direction through its start.
+     */
+    private fun assist(point: FloatArray) {
+        val directions = assistDirections ?: return
+        val origin = assistOrigin ?: floatArrayOf(point[0], point[1]).also {
+            assistOrigin = it
+            return
+        }
+        val dx = point[0] - origin[0]
+        val dy = point[1] - origin[1]
+        if (assistLine.isNaN()) {
+            if (hypot(dx, dy) < ASSIST_DECIDE_DP * resources.displayMetrics.density / viewZoom) {
+                point[0] = origin[0]
+                point[1] = origin[1]
+                return
+            }
+            assistLine = assistAngle(directions(origin[0], origin[1]), dx, dy) ?: Float.POSITIVE_INFINITY
+        }
+        if (assistLine.isInfinite()) return
+        val cosine = kotlin.math.cos(assistLine)
+        val sine = kotlin.math.sin(assistLine)
+        val along = dx * cosine + dy * sine
+        point[0] = origin[0] + along * cosine
+        point[1] = origin[1] + along * sine
     }
 
     private fun viewRotation(): Float {
@@ -978,11 +1084,27 @@ class CanvasView(
                 }
                 maxFingers += 1
                 captureGesture(event, skip = -1)
+                if (event.pointerCount == 3) {
+                    threeStartX = averageX(event)
+                    threeStartY = averageY(event)
+                    threeSwiped = false
+                }
                 if (maxFingers == 2 || maxFingers == 3) postDelayed(holdRepeat, HOLD_REPEAT_MS)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (picking) {
                     pickAt(event.x, event.y)
+                } else if (event.pointerCount == 3) {
+                    // Three fingers don't move the canvas: swiped down, they open cut, copy, and paste.
+                    val down = averageY(event) - threeStartY
+                    val across = kotlin.math.abs(averageX(event) - threeStartX)
+                    travel = max(travel, hypot(averageX(event) - threeStartX, down))
+                    if (travel >= tapTravel) removeCallbacks(holdRepeat)
+                    if (!threeSwiped && down > THREE_SWIPE_DP * resources.displayMetrics.density && down > across) {
+                        threeSwiped = true
+                        tapSpent = true
+                        onCopyMenu(averageX(event), averageY(event))
+                    }
                 } else if (event.pointerCount >= 2) {
                     applyGesture(event)
                     if (travel >= tapTravel) removeCallbacks(holdRepeat)
@@ -1016,6 +1138,13 @@ class CanvasView(
         }
         return true
     }
+
+    private var threeStartX = 0f
+    private var threeStartY = 0f
+    private var threeSwiped = false
+
+    private fun averageX(event: MotionEvent) = (0 until event.pointerCount).sumOf { event.getX(it).toDouble() }.toFloat() / event.pointerCount
+    private fun averageY(event: MotionEvent) = (0 until event.pointerCount).sumOf { event.getY(it).toDouble() }.toFloat() / event.pointerCount
 
     private fun endFingerTap(event: MotionEvent) {
         removeCallbacks(holdRepeat)

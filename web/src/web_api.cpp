@@ -192,7 +192,7 @@ EMSCRIPTEN_KEEPALIVE void cap_begin_stroke(float diameter, float red, float gree
                                            int eraser, int smudge, float pressureGamma,
                                            float scatter, float sizeJitter, float angleJitter,
                                            float shadeJitter, float hueJitter, int useTip,
-                                           int alphaLock) {
+                                           int alphaLock, int followStroke, float taper) {
     BrushParams brush;
     brush.diameter = diameter;
     brush.color[0] = red;
@@ -208,6 +208,8 @@ EMSCRIPTEN_KEEPALIVE void cap_begin_stroke(float diameter, float red, float gree
     brush.shape.angleJitter = angleJitter;
     brush.shape.shadeJitter = shadeJitter;
     brush.shape.hueJitter = hueJitter;
+    brush.shape.followStroke = followStroke != 0;
+    brush.shape.taper = taper;
     brush.hardness = hardness;
     brush.grain = grain;
     brush.eraser = eraser != 0;
@@ -270,6 +272,15 @@ EMSCRIPTEN_KEEPALIVE void cap_liquify_dab(float fromX, float fromY, float toX, f
 }
 EMSCRIPTEN_KEEPALIVE void cap_commit_liquify() { renderer->commitLiquify(); }
 EMSCRIPTEN_KEEPALIVE void cap_cancel_liquify() { renderer->cancelLiquify(); }
+// Warps with cap_points(): left, top, right, bottom, then 16 control points as x and y.
+EMSCRIPTEN_KEEPALIVE void cap_warp() { renderer->warp(points, points + 4); }
+// Writes a layer's drawn box to cap_points() and returns 1, or 0 when it's empty.
+EMSCRIPTEN_KEEPALIVE int cap_layer_bounds(int id) {
+    int box[4];
+    if (!renderer->layerBounds(id, box)) return 0;
+    for (int i = 0; i < 4; ++i) points[i] = static_cast<float>(box[i]);
+    return 1;
+}
 
 // Previews hue, saturation, brightness, shadows, midtones, and highlights from cap_points().
 EMSCRIPTEN_KEEPALIVE void cap_set_adjustment(int active) {
@@ -284,6 +295,15 @@ EMSCRIPTEN_KEEPALIVE void cap_set_filter(int active, int kind, float red, float 
     renderer->setFilter(active != 0, kind, points, color);
 }
 EMSCRIPTEN_KEEPALIVE void cap_commit_filter() { renderer->commitFilter(); }
+
+// The Curves table: JavaScript writes 256 entries of red, green, blue, and all into cap_curves().
+uint8_t curvesTable[256 * 4];
+EMSCRIPTEN_KEEPALIVE uint8_t* cap_curves() { return curvesTable; }
+EMSCRIPTEN_KEEPALIVE void cap_set_curves() { renderer->setCurves(curvesTable); }
+EMSCRIPTEN_KEEPALIVE int cap_copy_to_clipboard(int cut, int merged) { return renderer->copyToClipboard(cut != 0, merged != 0); }
+EMSCRIPTEN_KEEPALIVE int cap_paste_clipboard(int newId) { return renderer->pasteClipboard(newId); }
+EMSCRIPTEN_KEEPALIVE void cap_set_clone(int on, float dx, float dy) { renderer->setClone(on != 0, dx, dy); }
+EMSCRIPTEN_KEEPALIVE void cap_set_reference_layer(int id) { renderer->setReferenceLayer(id); }
 
 // Sets the frames guide from cap_points(): left, top, right, bottom for each of count frames.
 EMSCRIPTEN_KEEPALIVE void cap_set_frames(int count) { renderer->setFrames(points, count * 4); }

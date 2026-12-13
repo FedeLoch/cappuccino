@@ -24,6 +24,8 @@ constexpr int kHideUnit = 4;
 constexpr int kClipHideUnit = 5;
 // Holds what's already drawn under a layer whose blend reads it.
 constexpr int kDestUnit = 6;
+constexpr int kCurvesUnit = 7;  // The Curves filter's lookup table.
+constexpr int kCloneUnit = 8;   // The layer as it was before a clone stroke.
 
 constexpr char kStampVertex[] = R"(#version 300 es
 layout(location = 0) in vec2 aPosition;
@@ -58,6 +60,11 @@ uniform float uUseMask;
 uniform sampler2D uTip;
 uniform float uUseTip;
 uniform float uSpacing;
+// Clone paints what was on the layer at an offset, before this stroke, instead of a color.
+uniform sampler2D uClone;
+uniform float uUseClone;
+uniform vec2 uCloneOffset;
+uniform vec2 uCloneSize;
 out vec4 fragColor;
 float noise(vec2 cell) {
     return fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
@@ -86,6 +93,7 @@ void main() {
     }
     vec3 color = vShade < 1.0 ? base * vShade : mix(base, vec3(1.0), vShade - 1.0);
     fragColor = vec4(color * alpha, alpha);
+    if (uUseClone > 0.5) fragColor = texture(uClone, (gl_FragCoord.xy + uCloneOffset) / uCloneSize) * alpha;
 })";
 
 constexpr char kSmudgeFragment[] = R"(#version 300 es
@@ -96,9 +104,13 @@ uniform sampler2D uCarry;
 uniform float uErase;
 uniform sampler2D uMask;
 uniform float uUseMask;
+// Smudging with a brush's tip drags paint in that tip's shape.
+uniform sampler2D uTip;
+uniform float uUseTip;
 out vec4 fragColor;
 void main() {
     float coverage = 1.0 - smoothstep(0.35, 1.0, length(vLocal));
+    if (uUseTip > 0.5) coverage = texture(uTip, vLocal * 0.42 + 0.5).r * step(length(vLocal), 1.2);
     float amount = vAlpha * coverage;
     if (uUseMask > 0.5) amount *= texelFetch(uMask, ivec2(gl_FragCoord.xy), 0).r;
     if (uErase > 0.5) {
@@ -180,7 +192,8 @@ void main() {
     fragColor = mix(source, result, amount) * (1.0 - uUseHide * texture(uHide, vUv).a);
 })";
 
-// Kinds: 1 blur, 2 motion blur, 3 sharpen, 4 noise, 5 gradient map, 6 levels, 7 depth fade, 8 light.
+// Kinds: 1 blur, 2 motion blur, 3 sharpen, 4 noise, 5 gradient map, 6 levels, 7 depth fade, 8 light,
+// 9 curves.
 constexpr char kEffectFragment[] = R"(#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -193,8 +206,14 @@ uniform vec2 uSize;
 uniform int uKind;
 uniform vec4 uValues;
 uniform vec3 uColor;
+// Curves: red, green, and blue each map one channel; alpha maps all three first.
+uniform sampler2D uCurves;
 out vec4 fragColor;
 const int kSamples = 48;
+float curve(sampler2D table, float value, int channel) {
+    vec4 entry = texture(table, vec2((clamp(value, 0.0, 1.0) * 255.0 + 0.5) / 256.0, 0.5));
+    return channel == 0 ? entry.r : channel == 1 ? entry.g : channel == 2 ? entry.b : entry.a;
+}
 vec4 blur(float radius) {
     vec2 texel = radius / uSize;
     vec4 total = texture(uTexture, vUv);
@@ -248,8 +267,94 @@ vec4 light(vec4 source) {
     // As the Soft light blend composites it, so the preview matches the layer it becomes.
     return vec4(clamp(2.0 * source.rgb / source.a * shade, 0.0, 1.0) * source.a, source.a);
 }
+float luma(vec3 color) {
+    return dot(color, vec3(0.2126, 0.7152, 0.0722));
+}
+// Bloom: the bright parts, blurred, added back on top. Values: radius in pixels, the brightness
+// it starts from, and strength.
+vec4 bloom(vec4 source) {
+    vec4 soft = blur(uValues.x);
+    vec3 glow = max(soft.rgb - vec3(uValues.y) * soft.a, 0.0) / max(1.0 - uValues.y, 0.05) * uValues.z;
+    float alpha = clamp(max(source.a, max(glow.r, max(glow.g, glow.b))), 0.0, 1.0);
+    return vec4(min(source.rgb + glow, vec3(alpha)), alpha);
+}
+// Halftone: tone becomes printed dots. Values: dot spacing in pixels, the screen's angle, and how
+// much of the layer's own color the dots keep, from black ink to full color.
+float dots(vec2 at, float angle, float cell, float ink) {
+    mat2 turn = mat2(cos(angle), -sin(angle), sin(angle), cos(angle));
+    vec2 local = turn * at / cell;
+    vec2 center = (floor(local) + 0.5);
+    float radius = sqrt(clamp(ink, 0.0, 1.0)) * 0.72;
+    float distance = length(local - center);
+    float edge = max(fwidth(distance), 0.01);
+    return 1.0 - smoothstep(radius - edge, radius + edge, distance);
+}
+vec4 halftone(vec4 source) {
+    if (source.a <= 0.0) return source;
+    float cell = max(uValues.x, 2.0);
+    vec2 at = vUv * uSize;
+    vec3 color = source.rgb / source.a;
+    vec3 inked = vec3(1.0 - dots(at, uValues.y, cell, 1.0 - luma(color)));
+    vec3 cmy = vec3(
+        1.0 - dots(at, uValues.y + 0.262, cell, 1.0 - color.r),
+        1.0 - dots(at, uValues.y + 1.309, cell, 1.0 - color.g),
+        1.0 - dots(at, uValues.y, cell, 1.0 - color.b));
+    return vec4(mix(inked, cmy, uValues.z) * source.a, source.a);
+}
+// Chromatic aberration: red slips outward from the middle and blue inward, as a cheap lens does.
+// Values: how far, in pixels, at the edge, and how the shift grows toward the edge.
+vec4 chromatic() {
+    vec2 out_ = (vUv - 0.5);
+    float reach = pow(clamp(length(out_) * 2.0, 0.0, 1.0), uValues.y) * uValues.x;
+    vec2 step_ = normalize(out_ + 1e-6) * reach / uSize;
+    vec4 red = texture(uTexture, vUv - step_);
+    vec4 green = texture(uTexture, vUv);
+    vec4 blue = texture(uTexture, vUv + step_);
+    float alpha = max(red.a, max(green.a, blue.a));
+    return vec4(red.r, green.g, blue.b, alpha);
+}
+// Glitch: bands of the layer slip sideways and split their colors. Values: how far in pixels,
+// band height in pixels, and how many bands move.
+vec4 glitch() {
+    float band = floor(vUv.y * uSize.y / max(uValues.y, 1.0));
+    float moves = step(1.0 - uValues.z, noise(vec2(band, 7.0)));
+    float shift = (noise(vec2(band, 3.0)) - 0.5) * 2.0 * uValues.x * moves / uSize.x;
+    float split = abs(shift) * 0.35;
+    vec4 red = texture(uTexture, vUv + vec2(shift + split, 0.0));
+    vec4 green = texture(uTexture, vUv + vec2(shift, 0.0));
+    vec4 blue = texture(uTexture, vUv + vec2(shift - split, 0.0));
+    return vec4(red.r, green.g, blue.b, max(red.a, max(green.a, blue.a)));
+}
+// Perspective blur: streaks toward a point, as when a camera zooms. Values: how far in pixels,
+// and the point across and down the canvas, from 0 to 1.
+vec4 zoom() {
+    // Layer rows run from the top of the canvas, so the texture's y matches "down" directly.
+    vec2 center = vec2(uValues.y, uValues.z);
+    vec2 toward = (center - vUv);
+    float distance = length(toward * uSize);
+    vec2 stride = distance > 0.0 ? toward / distance * min(uValues.x, distance) / float(kSamples) : vec2(0.0);
+    vec4 total = vec4(0.0);
+    for (int i = 0; i < kSamples; ++i) total += texture(uTexture, vUv + stride * float(i));
+    return total / float(kSamples);
+}
+vec3 hsvOf(vec3 c) {
+    vec4 k = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+    vec4 p = mix(vec4(c.bg, k.wz), vec4(c.gb, k.xy), step(c.b, c.g));
+    vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+    float d = q.x - min(q.w, q.y);
+    return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+vec3 rgbOf(vec3 c) {
+    vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+    return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
 vec4 effect(vec4 source) {
     if (uKind == 8) return light(source);
+    if (uKind == 12) return bloom(source);
+    if (uKind == 13) return halftone(source);
+    if (uKind == 14) return chromatic();
+    if (uKind == 15) return glitch();
+    if (uKind == 16) return zoom();
     if (uKind == 1) return blur(uValues.x);
     if (uKind == 2) return motion(uValues.x, uValues.y);
     if (uKind == 3) {
@@ -271,6 +376,24 @@ vec4 effect(vec4 source) {
         color = pow(level, vec3(1.0 / uValues.y));
     } else if (uKind == 7) {
         color = mix(color, uColor, uValues.x);
+    } else if (uKind == 10) {
+        // Color balance: pushes the shadows, midtones, or highlights toward red, green, or blue
+        // (or away, toward cyan, magenta, or yellow). uValues.w picks the tones, 0 the darks.
+        float near = exp(-pow((value - uValues.w) / 0.3, 2.0));
+        color += uValues.xyz * near * 0.5;
+    } else if (uKind == 11) {
+        // Recolor: colors close in hue to uValues.x take your color's hue and saturation, keeping
+        // their own lightness. uValues.y is how wide a range of hues, uValues.z how much.
+        vec3 hsv = hsvOf(color);
+        float apart = abs(hsv.x - uValues.x);
+        apart = min(apart, 1.0 - apart);
+        float picked = (1.0 - smoothstep(uValues.y * 0.5, uValues.y * 0.5 + 0.04, apart)) * smoothstep(0.04, 0.2, hsv.y);
+        vec3 target = hsvOf(uColor);
+        vec3 swapped = rgbOf(vec3(target.x, mix(hsv.y, target.y, 0.7), hsv.z));
+        color = mix(color, swapped, picked * uValues.z);
+    } else if (uKind == 9) {
+        vec3 all = vec3(curve(uCurves, color.r, 3), curve(uCurves, color.g, 3), curve(uCurves, color.b, 3));
+        color = vec3(curve(uCurves, all.r, 0), curve(uCurves, all.g, 1), curve(uCurves, all.b, 2));
     }
     return vec4(clamp(color, 0.0, 1.0) * source.a, source.a);
 }
@@ -369,6 +492,19 @@ vec3 blendColor(vec3 b, vec3 s) {
     if (uMode == 14) return setLum(setSat(s, sat(b)), lum(b));
     if (uMode == 15) return setLum(setSat(b, sat(s)), lum(b));
     if (uMode == 16) return setLum(s, lum(b));
+    if (uMode == 18) return max(b + s - 1.0, vec3(0.0));
+    if (uMode == 19) return lum(s) < lum(b) ? s : b;
+    if (uMode == 20) return lum(s) > lum(b) ? s : b;
+    if (uMode == 21 || uMode == 24) {
+        // Color burn below the middle, color dodge above it, with the layer's color doubled.
+        vec3 burn = 1.0 - min(vec3(1.0), (1.0 - b) / max(2.0 * s, 1e-5));
+        vec3 dodge = min(vec3(1.0), b / max(2.0 - 2.0 * s, 1e-5));
+        vec3 vivid = mix(burn, dodge, step(0.5, s));
+        return uMode == 21 ? vivid : step(0.5, vivid);
+    }
+    if (uMode == 22) return clamp(b + 2.0 * s - 1.0, 0.0, 1.0);
+    if (uMode == 23) return mix(min(b, 2.0 * s), max(b, 2.0 * s - 1.0), step(0.5, s));
+    if (uMode == 25) return min(vec3(1.0), b / max(s, 1e-5));
     return setLum(b, lum(s));
 }
 
@@ -555,6 +691,10 @@ Renderer::Renderer(int canvasWidth, int canvasHeight) : width_(canvasWidth), hei
     stampColor_ = glGetUniformLocation(stampProgram_, "uColor");
     stampHardness_ = glGetUniformLocation(stampProgram_, "uHardness");
     stampGrain_ = glGetUniformLocation(stampProgram_, "uGrain");
+    glUseProgram(stampProgram_);
+    glUniform1i(glGetUniformLocation(stampProgram_, "uClone"), kCloneUnit);
+    glUniform2f(glGetUniformLocation(stampProgram_, "uCloneSize"), static_cast<float>(width_),
+                static_cast<float>(height_));
     canvasProgram_ = link(kCanvasVertex, kCanvasFragment);
     canvasMatrix_ = glGetUniformLocation(canvasProgram_, "uMatrix");
     canvasSize_ = glGetUniformLocation(canvasProgram_, "uSize");
@@ -599,6 +739,7 @@ Renderer::Renderer(int canvasWidth, int canvasHeight) : width_(canvasWidth), hei
     glUseProgram(smudgeProgram_);
     glUniform1i(glGetUniformLocation(smudgeProgram_, "uCarry"), 0);
     glUniform1i(glGetUniformLocation(smudgeProgram_, "uMask"), 2);
+    glUniform1i(glGetUniformLocation(smudgeProgram_, "uTip"), 3);
 
     gradientProgram_ = link(kGradientVertex, kGradientFragment);
     gradientMatrix_ = glGetUniformLocation(gradientProgram_, "uMatrix");
@@ -636,6 +777,21 @@ Renderer::Renderer(int canvasWidth, int canvasHeight) : width_(canvasWidth), hei
     glUseProgram(effectProgram_);
     glUniform1i(glGetUniformLocation(effectProgram_, "uMask"), 2);
     glUniform1i(glGetUniformLocation(effectProgram_, "uHide"), kHideUnit);
+    glUniform1i(glGetUniformLocation(effectProgram_, "uCurves"), kCurvesUnit);
+    {
+        // Starts straight: every value maps to itself.
+        uint8_t straight[256 * 4];
+        for (int i = 0; i < 256; ++i) std::fill(straight + i * 4, straight + i * 4 + 4, static_cast<uint8_t>(i));
+        glGenTextures(1, &curvesTexture_);
+        glActiveTexture(GL_TEXTURE0 + kCurvesUnit);
+        glBindTexture(GL_TEXTURE_2D, curvesTexture_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, straight);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glActiveTexture(GL_TEXTURE0);
+    }
 
     liquifyProgram_ = link(kMeshVertex, kCanvasFragment);
     liquifyMatrix_ = glGetUniformLocation(liquifyProgram_, "uMatrix");
@@ -976,7 +1132,7 @@ bool Renderer::fillAt(int x, int y, const float* color) {
     if (selectionActive_ && selection_[static_cast<size_t>(y) * width_ + x] == 0) return false;
 
     std::vector<uint8_t> reference(size * 4);
-    readComposite(width_, height_, reference.data());
+    readReference(reference);
     std::vector<uint8_t> mask;
     FillBounds box;
     if (!floodMask(reference.data(), width_, height_, x, y, 40, mask, &box)) return false;
@@ -1064,9 +1220,24 @@ void Renderer::setSelectionPolygon(const float* points, int count, int mode) {
     refreshSelection();
 }
 
+void Renderer::readReference(std::vector<uint8_t>& pixels) {
+    const Layer* source = referenceLayer_ != 0 ? findLayer(referenceLayer_) : nullptr;
+    if (!source) {
+        readComposite(width_, height_, pixels.data());
+        return;
+    }
+    readLayer(source->id, pixels.data());
+    // Premultiplied over white, so clear parts read as paper like the rest of the canvas.
+    for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
+        const int clear = 255 - pixels[i + 3];
+        for (int k = 0; k < 3; ++k) pixels[i + k] = static_cast<uint8_t>(std::min(255, pixels[i + k] + clear));
+        pixels[i + 3] = 255;
+    }
+}
+
 void Renderer::selectColorAt(int x, int y, int tolerance, int mode) {
     std::vector<uint8_t> reference(static_cast<size_t>(width_) * height_ * 4);
-    readComposite(width_, height_, reference.data());
+    readReference(reference);
     std::vector<uint8_t> shape;
     if (!floodMask(reference.data(), width_, height_, x, y, tolerance, shape, nullptr)) return;
     for (uint8_t& value : shape) value = value != 0 ? 255 : 0;
@@ -1189,6 +1360,66 @@ void Renderer::copySelectionToLayer(int newId, bool cut) {
     glBindFramebuffer(GL_FRAMEBUFFER, target);
 }
 
+bool Renderer::copyToClipboard(bool cut, bool merged) {
+    Layer* source = findLayer(activeLayer_);
+    if (!source || (cut && merged)) return false;
+    const GLint target = currentFramebuffer();
+    std::vector<uint8_t> pixels(static_cast<size_t>(width_) * height_ * 4);
+    if (merged) {
+        readComposite(width_, height_, pixels.data());
+    } else {
+        readLayer(source->id, pixels.data());
+    }
+    const bool selecting = selectionActive_ && selection_.size() == static_cast<size_t>(width_) * height_;
+    Rect found{width_, height_, 0, 0};
+    std::vector<uint8_t> copy(pixels.size());
+    for (int y = 0; y < height_; ++y) {
+        for (int x = 0; x < width_; ++x) {
+            const size_t index = static_cast<size_t>(y) * width_ + x;
+            const int share = selecting ? selection_[index] : 255;
+            if (share == 0) continue;
+            // Colors are premultiplied, so a soft edge scales all four channels.
+            for (size_t channel = index * 4; channel < index * 4 + 4; ++channel) {
+                copy[channel] = static_cast<uint8_t>((pixels[channel] * share + 127) / 255);
+                if (cut) pixels[channel] = static_cast<uint8_t>(pixels[channel] - copy[channel]);
+            }
+            if (copy[index * 4 + 3] == 0) continue;
+            found.left = std::min(found.left, x);
+            found.top = std::min(found.top, y);
+            found.right = std::max(found.right, x + 1);
+            found.bottom = std::max(found.bottom, y + 1);
+        }
+    }
+    if (found.empty()) {
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        return false;
+    }
+    if (cut) {
+        pushFullHistory(*source);
+        writeLayer(source->id, pixels.data());
+        source->dirtyArea = {0, 0, width_, height_};
+        if (source->id == activeLayer_) setActiveLayer(source->id);
+    }
+    // Keeps only the part that has paint, so a small copy stays small.
+    clipboardRect_ = found;
+    clipboard_.assign(static_cast<size_t>(found.width()) * found.height() * 4, 0);
+    for (int y = found.top; y < found.bottom; ++y) {
+        std::copy_n(copy.begin() + (static_cast<size_t>(y) * width_ + found.left) * 4, found.width() * 4,
+                    clipboard_.begin() + static_cast<size_t>(y - found.top) * found.width() * 4);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    return true;
+}
+
+bool Renderer::pasteClipboard(int newId) {
+    if (clipboard_.empty()) return false;
+    const GLint target = currentFramebuffer();
+    createLayer(newId);
+    placePixels(newId, clipboardRect_, clipboard_.data(), false);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    return true;
+}
+
 void Renderer::setGradientPreview(bool active, const float* points, const float* color) {
     gradientActive_ = active;
     if (active) {
@@ -1268,6 +1499,14 @@ void Renderer::setFilter(bool active, int kind, const float* values, const float
     filterKind_ = kind;
     std::memcpy(filterValues_, values, sizeof(filterValues_));
     std::memcpy(filterColor_, color, sizeof(filterColor_));
+}
+
+void Renderer::setCurves(const uint8_t* table) {
+    glActiveTexture(GL_TEXTURE0 + kCurvesUnit);
+    glBindTexture(GL_TEXTURE_2D, curvesTexture_);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RGBA, GL_UNSIGNED_BYTE, table);
+    glActiveTexture(GL_TEXTURE0);
 }
 
 void Renderer::useFilter(const float* matrix, bool preview, const Layer& layer) {
@@ -1427,6 +1666,35 @@ void Renderer::commitLiquify() {
     warpLayer(*layer, mask != nullptr);
     cancelLiquify();
     glBindFramebuffer(GL_FRAMEBUFFER, target);
+}
+
+void Renderer::warp(const float* box, const float* controls) {
+    if (!liquify_) return;
+    liquify_->warp(box, controls);
+    liquifyDirty_ = true;
+}
+
+bool Renderer::layerBounds(int id, int* box) {
+    if (!findLayer(id)) return false;
+    std::vector<uint8_t> pixels(static_cast<size_t>(width_) * height_ * 4);
+    readLayer(id, pixels.data());
+    int left = width_, top = height_, right = -1, bottom = -1;
+    for (int y = 0; y < height_; ++y) {
+        const uint8_t* row = pixels.data() + static_cast<size_t>(y) * width_ * 4;
+        for (int x = 0; x < width_; ++x) {
+            if (row[x * 4 + 3] == 0) continue;
+            left = std::min(left, x);
+            right = std::max(right, x + 1);
+            top = std::min(top, y);
+            bottom = std::max(bottom, y + 1);
+        }
+    }
+    if (right < 0) return false;
+    box[0] = left;
+    box[1] = top;
+    box[2] = right;
+    box[3] = bottom;
+    return true;
 }
 
 void Renderer::cancelLiquify() {
@@ -1871,6 +2139,14 @@ void Renderer::drawStamps(const std::vector<Stamp>& stamps, const float* matrix)
     glUniform1f(stampUseMask_, maskStamps_ ? 1.0f : 0.0f);
     glUniform1f(stampUseTip_, brush_.tip.empty() ? 0.0f : 1.0f);
     glUniform1f(stampSpacing_, std::clamp(brush_.shape.spacingRatio, 0.01f, 1.0f));
+    const bool cloning = cloning_ && !brush_.eraser;
+    glUniform1f(glGetUniformLocation(stampProgram_, "uUseClone"), cloning ? 1.0f : 0.0f);
+    if (cloning) {
+        glUniform2f(glGetUniformLocation(stampProgram_, "uCloneOffset"), cloneOffset_[0], cloneOffset_[1]);
+        glActiveTexture(GL_TEXTURE0 + kCloneUnit);
+        glBindTexture(GL_TEXTURE_2D, shadowTexture_);
+        glActiveTexture(GL_TEXTURE0);
+    }
     glEnable(GL_BLEND);
     if (brush_.eraser) {
         glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
@@ -1900,6 +2176,7 @@ void Renderer::drawSmudge(const Stamp* stamps, size_t count, const float* matrix
     glUniformMatrix4fv(smudgeMatrix_, 1, GL_FALSE, matrix);
     const GLint erase = glGetUniformLocation(smudgeProgram_, "uErase");
     glUniform1f(glGetUniformLocation(smudgeProgram_, "uUseMask"), selectionActive_ ? 1.0f : 0.0f);
+    glUniform1f(glGetUniformLocation(smudgeProgram_, "uUseTip"), brush_.tip.empty() ? 0.0f : 1.0f);
     glBindVertexArray(vao_);
     glBindBuffer(GL_ARRAY_BUFFER, vbo_);
     glActiveTexture(GL_TEXTURE0);
@@ -2070,6 +2347,12 @@ void Renderer::drawCanvas(const float* matrix) {
     drawSelectionTint(matrix);
 }
 
+void Renderer::setClone(bool on, float offsetX, float offsetY) {
+    cloning_ = on;
+    cloneOffset_[0] = offsetX;
+    cloneOffset_[1] = offsetY;
+}
+
 void Renderer::beginStroke(const BrushParams& brush) {
     if (!findLayer(activeLayer_)) return;
     brush_ = brush;
@@ -2083,6 +2366,7 @@ void Renderer::beginStroke(const BrushParams& brush) {
         glActiveTexture(GL_TEXTURE0);
     }
     stroke_ = std::make_unique<StrokeBuilder>(brush.diameter, brush.shape);
+    strokeStamps_.clear();
     strokeDirty_ = {};
     predictedDirty_ = {};
 }
@@ -2098,9 +2382,12 @@ void Renderer::drawFront(const float* projection, const float* view, int bufferW
     stamps_.clear();
     for (int i = 0; i < sampleCount; ++i) stroke_->add(samples[i], stamps_);
     if (end) stroke_->finish(stamps_);
+    // Smudge carries paint from stamp to stamp, so it can't be drawn again and doesn't taper.
+    const bool tapers = brush_.shape.taper > 0.0f && !brush_.smudge;
+    if (tapers) strokeStamps_.insert(strokeStamps_.end(), stamps_.begin(), stamps_.end());
 
     predictedStamps_.clear();
-    if (!end && predictedCount > 0 && !brush_.eraser && !brush_.smudge && !layer->isMask) {
+    if (!end && predictedCount > 0 && !brush_.eraser && !brush_.smudge && !cloning_ && !layer->isMask) {
         StrokeBuilder prediction = *stroke_;
         for (int i = 0; i < predictedCount; ++i) prediction.add(predicted[i], predictedStamps_);
         prediction.finish(predictedStamps_);
@@ -2132,6 +2419,22 @@ void Renderer::drawFront(const float* projection, const float* view, int bufferW
     const Rect stampDirty = bounds(stamps_);
     layer->dirtyArea = unite(layer->dirtyArea, stampDirty);
     strokeDirty_ = unite(strokeDirty_, stampDirty);
+    if (end && tapers && !strokeDirty_.empty()) {
+        // The stroke's end is known only now: put back what was under it and draw it again, thinning
+        // toward the end. The tapered stamps are smaller, so they stay inside what was drawn.
+        std::vector<Stamp> whole = strokeStamps_;
+        taperEnd(whole, brush_.diameter, brush_.shape.taper);
+        if (!mirrors_.empty()) mirrorStamps(whole, mirrors_);
+        copyRegion(shadowFbo_, layer->fbo, strokeDirty_);
+        const float toCanvas[16] = {2.0f / width_, 0, 0, 0, 0, 2.0f / height_, 0, 0,
+                                    0,             0, 1, 0, -1, -1,            0, 1};
+        glBindFramebuffer(GL_FRAMEBUFFER, layer->fbo);
+        glViewport(0, 0, width_, height_);
+        maskStamps_ = selectionActive_;
+        drawStamps(whole, toCanvas);
+        maskStamps_ = false;
+        strokeStamps_.clear();
+    }
     const Rect predictedBounds = bounds(predictedStamps_);
     const Rect frameDirty = unite(unite(stampDirty, predictedDirty_), predictedBounds);
     predictedDirty_ = predictedBounds;

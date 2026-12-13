@@ -54,6 +54,7 @@ fun psdFolder(name: String, opacity: Float, visible: Boolean) =
 private val BLEND_KEYS = listOf(
     "norm", "mul ", "scrn", "lddg", "dark", "lite", "sLit", "fsub", "smud",
     "over", "hLit", "div ", "idiv", "diff", "hue ", "sat ", "colr", "lum ",
+    "lbrn", "dkCl", "lgCl", "vLit", "lLit", "pLit", "hMix", "fdiv",
 )
 
 /** Writes layered PSD files with PackBits compression. Pixels arrive as premultiplied RGBA. */

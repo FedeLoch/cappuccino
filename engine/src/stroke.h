@@ -37,6 +37,8 @@ struct BrushShape {
     float angleJitter = 0.0f;    // Random turn, where 1 covers the full circle.
     float shadeJitter = 0.0f;    // Random lightness change, from 0 to 1.
     float hueJitter = 0.0f;      // Random hue change, where 1 turns up to kMaxHueTurn either way.
+    bool followStroke = false;   // Turns the tip along the stroke, as bristles drag, instead of with the pen.
+    float taper = 0.0f;          // How far strokes thin at their ends, from 0 to 1.
 };
 
 // Where symmetry copies a mark: x' = a x + b y + c and y' = d x + e y + f.
@@ -51,6 +53,13 @@ void mirrorStamps(std::vector<Stamp>& stamps, const std::vector<Mirror>& mirrors
 float pressureToScale(float pressure, float minScale = BrushShape{}.minScale,
                       float gamma = BrushShape{}.pressureGamma);
 
+// How much a stamp shrinks this far from a stroke's start or end, for a brush's taper: 1 is full
+// size, and it never drops below a thin point.
+float taperScale(float distance, float diameter, float taper);
+
+// Thins the stamps near a stroke's end, once the stroke is finished. Stamps run in stroke order.
+void taperEnd(std::vector<Stamp>& stamps, float diameter, float taper);
+
 // Turns stylus samples into evenly spaced brush stamps along a smoothed path.
 // The object is copyable, so predicted samples can run on a throwaway copy.
 class StrokeBuilder {
@@ -63,7 +72,7 @@ public:
 private:
     void walkQuadratic(const Sample& from, const Sample& control, const Sample& to,
                        std::vector<Stamp>& out);
-    void place(const Sample& sample, std::vector<Stamp>& out);
+    void place(const Sample& sample, std::vector<Stamp>& out, float along = 0.0f);
     float spacingFor(float pressure) const;
     float nextRandom();  // From -1 to 1.
 
@@ -72,6 +81,8 @@ private:
     int count_ = 0;
     Sample previous_{};
     Sample lastMid_{};
+    float heading_ = 0.0f;  // The stroke's direction where it was last walked.
+    float travelled_ = 0.0f;  // How far along the stroke the last stamp sits.
     Sample lastPoint_{};
     float untilNextStamp_ = 0.0f;
     uint32_t random_ = 2463534242u;

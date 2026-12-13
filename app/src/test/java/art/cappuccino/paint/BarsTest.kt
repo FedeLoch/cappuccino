@@ -16,7 +16,7 @@ class BarsTest {
 
     @Test
     fun aMissingButtonReturnsToItsBar() {
-        val saved = "projects,more,references,view,tools|brushes,eraser|create,study,artwork,export,settings"
+        val saved = "projects,more,references,view,tools|brushes,eraser|create,study,artwork,export,settings,quick"
         assertEquals(listOf("brushes", "eraser", "layers"), readBars(saved)[1])
     }
 
@@ -24,7 +24,7 @@ class BarsTest {
     fun aButtonMovesToItsSpot() {
         val moved = moveBarItem(DEFAULT_BARS, "study", 1, 0)!!
         assertEquals(listOf("study", "brushes", "eraser", "layers"), moved[1])
-        assertEquals(listOf("create", "artwork", "export", "settings"), moved[2])
+        assertEquals(listOf("create", "artwork", "export", "settings", "quick"), moved[2])
         val within = moveBarItem(DEFAULT_BARS, "tools", 0, 0)!!
         assertEquals(listOf("tools", "projects", "more", "references", "view"), within[0])
     }

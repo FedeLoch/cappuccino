@@ -988,3 +988,24 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
 .ink-drop .glyph { position: absolute; left: 15px; top: 31px; width: 26px; height: 26px; }
 .ink-drop .glyph svg { width: 100%; height: 100%; }
 @keyframes drop-lift { from { scale: 0.4; } to { scale: 1; } }
+
+.layer-list > * { transition: transform 120ms; }
+.layer-list > .dragging { transition: none; }
+
+.variety-strip { display: flex; gap: 3px; margin: 2px 4px 0; }
+.variety-strip span { flex: 1; height: 14px; border-radius: 6px; }
+
+.quick-menu { position: fixed; z-index: 25; width: 0; height: 0; }
+.quick-center { position: absolute; left: -10px; top: -10px; width: 20px; height: 20px; border-radius: 10px; background: var(--surface); }
+.quick-slot { position: absolute; width: 52px; height: 52px; margin: -26px 0 0 -26px; border: none; border-radius: 26px; background: var(--surface); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35); padding: 14px; cursor: pointer; animation: quick-in 140ms ease-out; }
+.quick-slot svg { width: 24px; height: 24px; }
+.quick-menu.choosing .tile-grid { position: absolute; width: 260px; left: -130px; top: -60px; padding: 8px; border-radius: 16px; background: var(--surface); }
+.opacity-pill { position: fixed; z-index: 25; top: 72px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 18px; background: var(--surface); color: var(--text); text-align: center; pointer-events: none; }
+@keyframes quick-in { from { scale: 0.7; opacity: 0; } to { scale: 1; opacity: 1; } }
+
+.curves { width: 100%; aspect-ratio: 1; touch-action: none; display: block; }
+
+/* The Feel tab: the brush's name, and its pressure curve centered under it. */
+.subtitle { font-size: 13px; color: var(--text); }
+.center { display: flex; justify-content: center; }
+.copy-menu { position: fixed; z-index: 25; transform: translate(-50%, calc(-100% - 24px)); max-width: calc(100vw - 16px); }

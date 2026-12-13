@@ -7,7 +7,30 @@
 
 using namespace cappuccino;
 
+static void warpBendsOnlyWhatItMoves() {
+    LiquifyMesh mesh(100, 100, 10);
+    const float box[4] = {20, 20, 80, 80};
+    float controls[32];
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            controls[(row * 4 + column) * 2] = 20 + column * 20.0f;
+            controls[(row * 4 + column) * 2 + 1] = 20 + row * 20.0f;
+        }
+    }
+    // An even grid changes nothing.
+    mesh.warp(box, controls);
+    assert(std::fabs(mesh.x(5, 5) - 50.0f) < 0.01f && std::fabs(mesh.y(5, 5) - 50.0f) < 0.01f);
+    assert(std::fabs(mesh.x(1, 1) - 10.0f) < 0.01f);
+    // Pulling the top left corner moves the top left of the box, and the far corner stays.
+    controls[0] = 10;
+    controls[1] = 10;
+    mesh.warp(box, controls);
+    assert(std::fabs(mesh.x(2, 2) - 10.0f) < 0.01f && std::fabs(mesh.y(2, 2) - 10.0f) < 0.01f);
+    assert(std::fabs(mesh.x(8, 8) - 80.0f) < 0.01f);
+}
+
 int main() {
+    warpBendsOnlyWhatItMoves();
     LiquifyMesh mesh(100, 100, 10);
     assert(mesh.columns() == 11 && mesh.rows() == 11);
     assert(mesh.indices().size() == 10 * 10 * 6);

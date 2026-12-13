@@ -302,6 +302,48 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setFilter(
     renderer(handle)->setFilter(active, kind, filterValues.get(), filterColor.get());
 }
 
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_warp(JNIEnv* env, jobject, jlong handle,
+                                                                   jfloatArray values) {
+    const FloatArray box(env, values);
+    renderer(handle)->warp(box.get(), box.get() + 4);
+}
+
+JNIEXPORT jintArray JNICALL Java_art_cappuccino_paint_NativeEngine_layerBounds(JNIEnv* env, jobject,
+                                                                               jlong handle, jint id) {
+    jint box[4] = {};
+    if (!renderer(handle)->layerBounds(id, box)) return nullptr;
+    jintArray result = env->NewIntArray(4);
+    env->SetIntArrayRegion(result, 0, 4, box);
+    return result;
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setReferenceLayer(JNIEnv*, jobject,
+                                                                               jlong handle, jint id) {
+    renderer(handle)->setReferenceLayer(id);
+}
+
+JNIEXPORT jboolean JNICALL Java_art_cappuccino_paint_NativeEngine_copyToClipboard(JNIEnv*, jobject, jlong handle,
+                                                                                 jboolean cut, jboolean merged) {
+    return renderer(handle)->copyToClipboard(cut, merged);
+}
+
+JNIEXPORT jboolean JNICALL Java_art_cappuccino_paint_NativeEngine_pasteClipboard(JNIEnv*, jobject, jlong handle,
+                                                                                jint newId) {
+    return renderer(handle)->pasteClipboard(newId);
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setClone(JNIEnv*, jobject, jlong handle,
+                                                                       jboolean on, jfloat dx, jfloat dy) {
+    renderer(handle)->setClone(on, dx, dy);
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setCurves(JNIEnv* env, jobject, jlong handle,
+                                                                        jbyteArray table) {
+    std::vector<uint8_t> bytes(256 * 4);
+    env->GetByteArrayRegion(table, 0, 256 * 4, reinterpret_cast<jbyte*>(bytes.data()));
+    renderer(handle)->setCurves(bytes.data());
+}
+
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_commitFilter(JNIEnv*, jobject,
                                                                            jlong handle) {
     renderer(handle)->commitFilter();
@@ -364,7 +406,8 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_beginStroke(
     JNIEnv* env, jobject, jlong handle, jfloat diameter, jfloat red, jfloat green, jfloat blue,
     jfloat flow, jfloat minScale, jfloat spacingRatio, jfloat pressureFlow, jfloat hardness,
     jfloat grain, jboolean eraser, jboolean alphaLock, jboolean smudge, jfloat pressureGamma,
-    jfloat scatter, jfloat sizeJitter, jfloat angleJitter, jfloat shadeJitter, jfloat hueJitter, jbyteArray tip) {
+    jfloat scatter, jfloat sizeJitter, jfloat angleJitter, jfloat shadeJitter, jfloat hueJitter,
+    jboolean followStroke, jfloat taper, jbyteArray tip) {
     cappuccino::BrushParams brush;
     brush.diameter = diameter;
     brush.color[0] = red;
@@ -385,6 +428,8 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_beginStroke(
     brush.shape.angleJitter = angleJitter;
     brush.shape.shadeJitter = shadeJitter;
     brush.shape.hueJitter = hueJitter;
+    brush.shape.followStroke = followStroke;
+    brush.shape.taper = taper;
     if (tip != nullptr) {
         brush.tip.resize(env->GetArrayLength(tip));
         env->GetByteArrayRegion(tip, 0, static_cast<jsize>(brush.tip.size()),

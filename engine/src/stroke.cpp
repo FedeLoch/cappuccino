@@ -91,8 +91,9 @@ float StrokeBuilder::nextRandom() {
     return static_cast<float>(random_ >> 8) / 8388607.5f - 1.0f;
 }
 
-void StrokeBuilder::place(const Sample& sample, std::vector<Stamp>& out) {
-    const float radius =
+void StrokeBuilder::place(const Sample& sample, std::vector<Stamp>& out, float along) {
+    const float taper = taperScale(along, diameter_, shape_.taper);
+    const float radius = taper *
         diameter_ * pressureToScale(sample.pressure, shape_.minScale, shape_.pressureGamma) * 0.5f *
         (1.0f + shape_.sizeJitter * nextRandom() * 0.8f);
     const float pressure = std::clamp(sample.pressure, 0.0f, 1.0f);
@@ -104,11 +105,42 @@ void StrokeBuilder::place(const Sample& sample, std::vector<Stamp>& out) {
         sample.y + offset * nextRandom(),
         radius * (1.0f + (kMaxTiltWiden - 1.0f) * lean),
         radius,
-        sample.azimuth + kPi * shape_.angleJitter * nextRandom(),
+        (shape_.followStroke ? heading_ : sample.azimuth) + kPi * shape_.angleJitter * nextRandom(),
         alpha,
         1.0f + shape_.shadeJitter * nextRandom(),
         shape_.hueJitter * kMaxHueTurn * nextRandom(),
     });
+}
+
+namespace {
+constexpr float kTaperDiameters = 5.0f;  // A full taper runs this many brush widths.
+constexpr float kTaperPoint = 0.12f;     // The thinnest a tapered end gets, as a share of full size.
+constexpr float kTaperShare = 0.4f;      // A short stroke tapers over at most this share of it.
+}  // namespace
+
+float taperScale(float distance, float diameter, float taper) {
+    if (taper <= 0.0f) return 1.0f;
+    const float length = std::max(diameter * kTaperDiameters * taper, 1.0f);
+    const float t = std::clamp(distance / length, 0.0f, 1.0f);
+    return kTaperPoint + (1.0f - kTaperPoint) * t * t * (3.0f - 2.0f * t);
+}
+
+void taperEnd(std::vector<Stamp>& stamps, float diameter, float taper) {
+    if (taper <= 0.0f || stamps.size() < 2) return;
+    std::vector<float> along(stamps.size(), 0.0f);
+    for (size_t i = 1; i < stamps.size(); ++i) {
+        along[i] = along[i - 1] + std::hypot(stamps[i].x - stamps[i - 1].x, stamps[i].y - stamps[i - 1].y);
+    }
+    const float total = along.back();
+    // A short stroke can't spend more than a share of itself thinning out.
+    const float reach = std::min(diameter * kTaperDiameters * taper, total * kTaperShare);
+    for (size_t i = 0; i < stamps.size(); ++i) {
+        const float left = total - along[i];
+        if (left >= reach) continue;
+        const float scale = taperScale(left, reach / kTaperDiameters, 1.0f);
+        stamps[i].radiusX *= scale;
+        stamps[i].radiusY *= scale;
+    }
 }
 
 void StrokeBuilder::walkQuadratic(const Sample& from, const Sample& control, const Sample& to,
@@ -120,12 +152,15 @@ void StrokeBuilder::walkQuadratic(const Sample& from, const Sample& control, con
         const float length =
             std::hypot(segmentEnd.x - segmentStart.x, segmentEnd.y - segmentStart.y);
         float walked = 0.0f;
+        const float segmentStartsAt = travelled_;
+        if (length > 0.0f) heading_ = std::atan2(segmentEnd.y - segmentStart.y, segmentEnd.x - segmentStart.x);
         while (length > 0.0f && length - walked >= untilNextStamp_) {
             walked += untilNextStamp_;
             const Sample sample = lerp(segmentStart, segmentEnd, walked / length);
-            place(sample, out);
+            place(sample, out, segmentStartsAt + walked);
             untilNextStamp_ = spacingFor(sample.pressure);
         }
+        travelled_ = segmentStartsAt + length;
         untilNextStamp_ -= length - walked;
         segmentStart = segmentEnd;
     }

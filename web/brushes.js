@@ -84,6 +84,187 @@ function dryBrushTip() {
   return tip;
 }
 
+// A loaded flat bristle brush, as acrylicTip() in Model.kt.
+function acrylicTip() {
+  const random = new JavaRandom(31);
+  const tip = new Uint8Array(TIP_SIZE * TIP_SIZE);
+  for (let y = 0; y < TIP_SIZE; y++) {
+    const v = y / (TIP_SIZE - 1) * 2 - 1;
+    const half = Math.trunc(Math.sqrt(1 - v * v * 0.85) * TIP_SIZE / 2);
+    const start = TIP_SIZE / 2 - half + random.nextInt(24);
+    const end = TIP_SIZE / 2 + half - random.nextInt(24);
+    // Some bristles carry no paint and some only a little, so streaks show along the stroke.
+    const load = random.nextInt(10);
+    if (load < 2) continue;
+    for (let x = start; x < end; x++) {
+      if (random.nextInt(load < 4 ? 2 : 16) !== 0) tip[y * TIP_SIZE + x] = 255;
+    }
+  }
+  return tip;
+}
+
+// A drier load that skips over the canvas, as dryAcrylicTip() in Model.kt.
+function dryAcrylicTip() {
+  const random = new JavaRandom(37);
+  const tip = new Uint8Array(TIP_SIZE * TIP_SIZE);
+  let y = 0;
+  while (y < TIP_SIZE) {
+    const thickness = 2 + random.nextInt(3);
+    let x = random.nextInt(12);
+    const end = TIP_SIZE - random.nextInt(12);
+    while (x < end) {
+      const run = 4 + random.nextInt(18);
+      const painted = random.nextInt(10) < 7;
+      for (let row = y; row < Math.min(TIP_SIZE, y + thickness); row++) {
+        for (let column = x; column < Math.min(end, x + run); column++) {
+          if (painted && random.nextInt(7) !== 0) tip[row * TIP_SIZE + column] = 255;
+        }
+      }
+      x += run;
+    }
+    y += thickness + random.nextInt(2);
+  }
+  return tip;
+}
+
+// Tips for the illustrator brushes, as in Model.kt. Whole-number math only, so both make the very
+// same textures. Each pixel is measured from the tip's middle: dx and dy run from -127 to 127.
+const TIP_EDGE = 127 * 127;
+
+function roundTip(seed, paint) {
+  const random = new JavaRandom(seed);
+  const tip = new Uint8Array(TIP_SIZE * TIP_SIZE);
+  for (let y = 0; y < TIP_SIZE; y++) {
+    for (let x = 0; x < TIP_SIZE; x++) {
+      const dx = x * 2 - 127;
+      const dy = y * 2 - 127;
+      const reach = dx * dx + dy * dy;
+      if (reach < TIP_EDGE && paint(random, dx, dy, reach)) tip[y * TIP_SIZE + x] = 255;
+    }
+  }
+  return tip;
+}
+
+// Kotlin divides whole numbers toward zero.
+const div = (a, b) => Math.trunc(a / b);
+
+const gouacheTip = () => roundTip(41, (random, dx, dy, reach) => {
+  const inner = div(TIP_EDGE * 90, 100);
+  return reach < inner || random.nextInt(100) < div((TIP_EDGE - reach) * 100, TIP_EDGE - inner);
+});
+
+function crayonTip() {
+  const random = new JavaRandom(59);
+  const loads = Array.from({ length: TIP_SIZE }, () => (random.nextInt(4) === 0 ? 40 : 85));
+  return roundTip(60, (pixels, dx, dy) => pixels.nextInt(100) < loads[div(dy + 127, 2)]);
+}
+
+const pastelTip = () => roundTip(61, (random, dx, dy, reach) =>
+  random.nextInt(100) < Math.min(95, div((TIP_EDGE - reach) * 100, TIP_EDGE) + 20));
+
+const dryInkTip = () => roundTip(47, (random, dx, dy, reach) =>
+  (reach > div(TIP_EDGE * 6, 10) ? random.nextInt(10) < 7 : random.nextInt(40) !== 0));
+
+const noiseTip = () => roundTip(71, (random, dx, dy, reach) => random.nextInt(100) < div((TIP_EDGE - reach) * 60, TIP_EDGE));
+
+const calligraphyTip = () => roundTip(0, (random, dx, dy) => {
+  const across = dx - dy;
+  const along = dx + dy;
+  return across * across < 800 && along * along < 28800;
+});
+
+function oilTip() {
+  const random = new JavaRandom(43);
+  const tip = new Uint8Array(TIP_SIZE * TIP_SIZE);
+  let y = 0;
+  while (y < TIP_SIZE) {
+    const clump = 3 + random.nextInt(6);
+    const load = random.nextInt(10);
+    for (let row = y; row < Math.min(TIP_SIZE, y + clump); row++) {
+      const start = random.nextInt(30);
+      const end = TIP_SIZE - random.nextInt(30);
+      for (let x = start; x < end; x++) {
+        const laid = load < 1 ? false : load < 3 ? random.nextInt(2) === 0 : random.nextInt(16) !== 0;
+        if (laid) tip[row * TIP_SIZE + x] = 255;
+      }
+    }
+    y += clump;
+  }
+  return tip;
+}
+
+function dots(seed, count, smallest, spread) {
+  const random = new JavaRandom(seed);
+  const tip = new Uint8Array(TIP_SIZE * TIP_SIZE);
+  for (let n = 0; n < count; n++) {
+    const cx = random.nextInt(TIP_SIZE);
+    const cy = random.nextInt(TIP_SIZE);
+    const radius = smallest + random.nextInt(spread);
+    const fromMiddle = (cx * 2 - 127) ** 2 + (cy * 2 - 127) ** 2;
+    if (fromMiddle > TIP_EDGE) continue;
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const px = cx + dx;
+        const py = cy + dy;
+        if (px >= 0 && px < TIP_SIZE && py >= 0 && py < TIP_SIZE && dx * dx + dy * dy <= radius * radius) {
+          tip[py * TIP_SIZE + px] = 255;
+        }
+      }
+    }
+  }
+  return tip;
+}
+
+const stippleTip = () => dots(53, 16, 3, 5);
+
+function spatterTip() {
+  const big = dots(67, 8, 4, 11);
+  const small = dots(68, 40, 1, 2);
+  return big.map((value, index) => (value || small[index] ? 255 : 0));
+}
+
+// Ink pressed through rough paper: solid, with a torn, ragged edge.
+const roughInkTip = () => roundTip(79, (random, dx, dy, reach) => reach < div(TIP_EDGE * 7, 10) || random.nextInt(100) < 55);
+
+// A worn round brush: gritty and broken all the way through.
+const roughRoundTip = () => roundTip(83, (random) => random.nextInt(100) < 70);
+
+// Blotchy patches with holes in them, for weathered and dirty surfaces.
+function grungeTip() {
+  const blots = dots(89, 12, 6, 16);
+  const random = new JavaRandom(90);
+  return blots.map((value) => (value && random.nextInt(100) < 75 ? 255 : 0));
+}
+
+// A four-point sparkle: thin arms that taper from a bright middle.
+const starTip = () => roundTip(0, (random, dx, dy) => Math.abs(dx) * Math.abs(dy) < 260);
+
+// Soft round puffs as gray levels, so overlapping dabs blend without rings: [x, y, radius] each.
+function puffs(list) {
+  const tip = new Uint8Array(TIP_SIZE * TIP_SIZE);
+  for (let index = 0; index < tip.length; index++) {
+    const x = index % TIP_SIZE;
+    const y = Math.trunc(index / TIP_SIZE);
+    let best = 0;
+    for (const [cx, cy, radius] of list) {
+      const outside = radius * radius - ((x - cx) * (x - cx) + (y - cy) * (y - cy));
+      if (outside <= 0) continue;
+      const square = radius * radius;
+      best = Math.max(best, Math.trunc(outside * outside * 255 / (square * square)));
+    }
+    tip[index] = best;
+  }
+  return tip;
+}
+
+// A cumulus: lumps heaped on a flatter base.
+function cloudTip() {
+  const random = new JavaRandom(73);
+  const lumps = Array.from({ length: 4 }, () => [36 + random.nextInt(56), 46 + random.nextInt(24), 32 + random.nextInt(16)]);
+  for (let n = 0; n < 3; n++) lumps.push([32 + n * 32, 84, 34]);
+  return puffs(lumps);
+}
+
 function blobTip(paint) {
   const tip = new Uint8Array(TIP_SIZE * TIP_SIZE);
   for (let index = 0; index < tip.length; index++) {
@@ -99,13 +280,13 @@ function kind(id, label, minScale, spacing, flow, pressureFlow, hardness, grain,
   return {
     id, label, minScale, spacing, flow, pressureFlow, hardness, grain, size,
     eraser: false, mode: "paint", tip: null,
-    scatter: 0, sizeJitter: 0, angleJitter: 0, shadeJitter: 0, hueJitter: 0, strokeJitter: 0,
+    scatter: 0, sizeJitter: 0, angleJitter: 0, shadeJitter: 0, hueJitter: 0, strokeJitter: 0, taper: 0,
     ...extra,
   };
 }
 
-const INK = kind("ink", "Ink", 0.12, 0.08, 1, 0, 1, 0, 24);
-const LINER = kind("liner", "Liner", 0.85, 0.06, 1, 0, 1, 0, 12);
+const INK = kind("ink", "Ink", 0.12, 0.08, 1, 0, 1, 0, 24, { taper: 0.35 });
+const LINER = kind("liner", "Liner", 0.85, 0.06, 1, 0, 1, 0, 12, { taper: 0.3 });
 const PENCIL = kind("pencil", "Pencil", 0.5, 0.1, 0.35, 0.8, 0.7, 0.8, 16);
 const FINE_PENCIL = kind("fine-pencil", "Fine pencil", 0.35, 0.05, 0.55, 0.95, 0.8, 0.65, 9);
 const SOFT_PENCIL = kind("soft-pencil", "Soft pencil", 0.55, 0.07, 0.42, 0.9, 0.55, 0.95, 30);
@@ -116,6 +297,12 @@ const SOFT = kind("soft", "Soft", 0.6, 0.06, 0.08, 0.7, 0, 0, 160);
 const WASH = kind("wash", "Wash", 0.7, 0.08, 0.05, 0.5, 0.2, 0.35, 220);
 const SPONGE = kind("sponge", "Sponge", 0.8, 0.45, 0.55, 0.5, 0.5, 0, 120, { tip: spongeTip() });
 const DRY_BRUSH = kind("dry-brush", "Dry brush", 0.7, 0.12, 0.45, 0.5, 0.5, 0.3, 110, { tip: dryBrushTip() });
+const ACRYLIC = kind("acrylic", "Acrylic", 0.65, 0.05, 0.8, 0.3, 0.75, 0.12, 100, {
+  tip: acrylicTip(), shadeJitter: 0.04, strokeJitter: 0.06, followStroke: true,
+});
+const DRY_ACRYLIC = kind("dry-acrylic", "Dry acrylic", 0.6, 0.1, 0.75, 0.5, 0.6, 0.55, 120, {
+  tip: dryAcrylicTip(), shadeJitter: 0.06, strokeJitter: 0.08, followStroke: true,
+});
 const LEAVES = kind("leaves", "Leaves", 0.5, 0.55, 0.9, 0.2, 0.8, 0, 90, {
   tip: blobTip((x, y) => x * x * 7 + y * y < 0.95),
   scatter: 0.7, sizeJitter: 0.5, angleJitter: 1, shadeJitter: 0.25, hueJitter: 0.3, strokeJitter: 0.4,
@@ -132,11 +319,46 @@ const PARTICLES = kind("particles", "Particles", 0.4, 0.5, 1, 0.4, 0.5, 0, 90, {
   scatter: 1.1, sizeJitter: 0.9, shadeJitter: 0.15,
 });
 
+const GOUACHE = kind("gouache", "Gouache", 0.7, 0.05, 0.9, 0.35, 0.6, 0.3, 90, {
+  tip: gouacheTip(), strokeJitter: 0.05,
+});
+const OIL = kind("oil", "Oil", 0.65, 0.05, 0.85, 0.3, 0.7, 0.15, 120, {
+  tip: oilTip(), shadeJitter: 0.06, hueJitter: 0.04, strokeJitter: 0.08, followStroke: true,
+});
+const CALLIGRAPHY = kind("calligraphy", "Calligraphy", 0.3, 0.03, 1, 0, 1, 0, 30, { tip: calligraphyTip(), taper: 0.3 });
+const DRY_INK = kind("dry-ink", "Dry ink", 0.2, 0.07, 1, 0.1, 0.9, 0.35, 26, { tip: dryInkTip(), taper: 0.35 });
+const STIPPLE = kind("stipple", "Stipple", 0.6, 0.6, 1, 0.3, 0.9, 0, 60, {
+  tip: stippleTip(), scatter: 0.25, sizeJitter: 0.4, angleJitter: 1,
+});
+const CRAYON = kind("crayon", "Crayon", 0.7, 0.08, 0.7, 0.5, 0.8, 0.85, 40, { tip: crayonTip(), angleJitter: 0.15 });
+const PASTEL = kind("pastel", "Pastel", 0.75, 0.07, 0.45, 0.5, 0.4, 0.8, 80, { tip: pastelTip(), angleJitter: 1 });
+const SPATTER = kind("spatter", "Spatter", 0.8, 1.2, 1, 0.2, 0.9, 0, 140, {
+  tip: spatterTip(), scatter: 0.5, sizeJitter: 0.7, angleJitter: 1,
+});
+const NOISE = kind("noise", "Noise", 0.9, 0.3, 0.25, 0.3, 0.5, 0.4, 200, { tip: noiseTip(), angleJitter: 1 });
+
+const ROUGH_INK = kind("rough-ink", "Rough ink", 0.25, 0.05, 1, 0.1, 1, 0.2, 30, { tip: roughInkTip(), angleJitter: 1 });
+const ROUGH_ROUND = kind("rough-round", "Rough round", 0.6, 0.08, 0.6, 0.4, 0.7, 0.6, 70, { tip: roughRoundTip(), angleJitter: 1 });
+const GRUNGE = kind("grunge", "Grunge", 0.8, 0.25, 0.5, 0.3, 0.6, 0.3, 160, {
+  tip: grungeTip(), scatter: 0.2, sizeJitter: 0.4, angleJitter: 1, shadeJitter: 0.08,
+});
+const CLOUDS = kind("clouds", "Clouds", 0.6, 0.12, 0.22, 0.5, 0.2, 0, 300, {
+  tip: cloudTip(), scatter: 0.2, sizeJitter: 0.35, angleJitter: 0.05, shadeJitter: 0.05, strokeJitter: 0.05,
+});
+const STARS = kind("stars", "Stars", 0.5, 1.5, 1, 0.2, 0.9, 0, 60, {
+  tip: starTip(), scatter: 1.2, sizeJitter: 0.9, angleJitter: 0.2, shadeJitter: 0.2,
+});
+const SNOW = kind("snow", "Snow", 0.6, 1, 0.9, 0.2, 0.5, 0, 50, {
+  tip: puffs([[64, 64, 60]]), scatter: 1.4, sizeJitter: 0.8, shadeJitter: 0.1,
+});
+
 const PAINT_BRUSHES = [INK, LINER, FINE_PENCIL, PENCIL, SOFT_PENCIL, CHARCOAL, CHALK, MARKER, SOFT, WASH];
 export const BRUSH_FAMILIES = [
   ["Sketch", PAINT_BRUSHES.slice(0, 7)],
-  ["Paint", [...PAINT_BRUSHES.slice(7), SPONGE, DRY_BRUSH]],
-  ["Scatter", [LEAVES, GRASS, ROCKS, PARTICLES]],
+  ["Ink", [CALLIGRAPHY, DRY_INK, STIPPLE]],
+  ["Paint", [...PAINT_BRUSHES.slice(7), SPONGE, DRY_BRUSH, ACRYLIC, DRY_ACRYLIC, GOUACHE, OIL]],
+  ["Texture", [CRAYON, PASTEL, SPATTER, NOISE, ROUGH_INK, ROUGH_ROUND, GRUNGE]],
+  ["Elements", [CLOUDS, STARS, SNOW, LEAVES, GRASS, ROCKS, PARTICLES]],
 ];
 
 const eraser = (id, label, minScale, spacing, flow, pressureFlow, hardness, grain, size) =>
@@ -161,7 +383,41 @@ export const TOOLS = {
   fill: kind("fill", "Fill", 1, 1, 1, 0, 1, 0, 40, { mode: "fill" }),
   gradient: kind("gradient", "Gradient", 1, 1, 1, 0, 1, 0, 40, { mode: "gradient" }),
   lassoFill: kind("lasso-fill", "Lasso fill", 1, 1, 1, 0, 1, 0, 40, { mode: "lasso" }),
+  clone: kind("clone", "Clone", 0.5, 0.08, 0.9, 0.4, 0.4, 0, 70, { mode: "clone" }),
 };
+
+// Any brush as an eraser or a smudge, with its settings and tip: the same object each time, so it's
+// selected like the others. As BrushKind.erasing and smudging on Android.
+const ERASE_PREFIX = "erase-with:";
+const SMUDGE_PREFIX = "smudge-with:";
+const derivedKinds = new Map();
+
+function derived(prefix, source, eraser, mode) {
+  const id = prefix + source.id;
+  if (!derivedKinds.has(id)) {
+    derivedKinds.set(id, {
+      ...source, id, eraser, mode, strokeJitter: 0,
+      shadeJitter: eraser ? 0 : source.shadeJitter, hueJitter: eraser ? 0 : source.hueJitter,
+    });
+  }
+  return derivedKinds.get(id);
+}
+
+export const erasing = (source) => derived(ERASE_PREFIX, source, true, "paint");
+export const smudging = (source) => derived(SMUDGE_PREFIX, source, false, "smudge");
+
+// The brush with this id among all, including brushes made to erase or smudge.
+export function findBrush(id, all) {
+  if (id.startsWith(ERASE_PREFIX)) {
+    const source = all.find((kind) => kind.id === id.slice(ERASE_PREFIX.length));
+    return source && erasing(source);
+  }
+  if (id.startsWith(SMUDGE_PREFIX)) {
+    const source = all.find((kind) => kind.id === id.slice(SMUDGE_PREFIX.length));
+    return source && smudging(source);
+  }
+  return all.find((kind) => kind.id === id);
+}
 
 export const DEFAULT_BRUSH = INK;
 export const DEFAULT_ERASER = ERASERS[0];

@@ -11,7 +11,7 @@ import createEngine from "./engine.js";
 import ICONS from "./icons.js";
 import {
   BRUSH_FAMILIES, DEFAULT_BRUSH, DEFAULT_ERASER, ERASERS, JavaRandom, TIP_SIZE, TOOLS,
-  isTool, javaHash, stampFlow,
+  erasing, findBrush, isTool, javaHash, smudging, stampFlow,
 } from "./brushes.js";
 import { Companion, LOOKS, drawHands } from "./companion.js";
 import { analyzeArtwork, clearestAtASmallSize, finishNote, progressNote, withoutMuted } from "./analysis.js";
@@ -153,8 +153,38 @@ function settingsFor(kind) {
   return settings;
 }
 
-function pressureGamma(kind) {
-  return loadPreference(`pressure-${kind.id}`, 0.75);
+// The pressure curve does what the engine's soft-to-firm setting did, so that stays straight.
+function pressureGamma() {
+  return 1;
+}
+
+// A brush's pressure curve, as pressurePoints() in MainActivity: one never changed starts from its
+// old soft-to-firm setting.
+function pressurePoints(kind) {
+  const saved = loadPreference(`pcurve-${kind.id}`, null);
+  if (Array.isArray(saved) && saved.length >= 2) return saved;
+  const gamma = loadPreference(`pressure-${kind.id}`, 0.75);
+  return [0, 1, 2, 3, 4].map((i) => [i / 4, (i / 4) ** gamma]);
+}
+
+const pressureTables = new Map();
+function pressureTable(kind) {
+  if (!pressureTables.has(kind.id)) pressureTables.set(kind.id, curveTable(pressurePoints(kind)));
+  return pressureTables.get(kind.id);
+}
+
+// Speed dynamics, as in CanvasView: dp per millisecond at full effect, and how much it can thin.
+const SPEED_FULL = 3;
+const SPEED_SMOOTHING = 0.25;
+const SPEED_MOST = 0.85;
+let speedLevel = 0;
+let speedLast = null;
+
+// What a brush feels from the pen, as feltPressure() in Model.kt.
+function feltPressure(raw, table, dynamics, speed) {
+  const clamped = Math.min(1, Math.max(0, raw));
+  const curved = table ? table[Math.round(clamped * 255)] / 255 : clamped;
+  return curved * (1 - dynamics * speed * SPEED_MOST);
 }
 
 // --- View --------------------------------------------------------------------------------------
@@ -276,7 +306,7 @@ function composeNow() {
   if (!opened) return;
   const start = performance.now();
   engine._cap_compose();
-  if (noteMarks.length || printGuidesShown() || shapePreview || figureShown() || modelShown) drawOverlay();
+  if (noteMarks.length || printGuidesShown() || shapePreview || figureShown() || modelShown || warpValues) drawOverlay();
   if (transformCorners) moveTransformHandles();
   composeIndex = record(composeTimes, composeIndex, performance.now() - start);
 }
@@ -384,26 +414,72 @@ function hexToRgb(hex) {
 }
 
 // BrushKind.strokeColor: moves the hue, saturation, and value a little for each stroke.
-function strokeColor(kind) {
-  if (kind.strokeJitter <= 0 || kind.eraser) return color;
-  const hsv = colorToHsv(color);
-  const spread = () => Math.random() * 2 - 1;
-  hsv[0] = (hsv[0] + spread() * 24 * kind.strokeJitter + 360) % 360;
-  hsv[1] = Math.min(1, Math.max(0, hsv[1] + spread() * 0.14 * kind.strokeJitter));
-  hsv[2] = Math.min(1, Math.max(0, hsv[2] + spread() * 0.14 * kind.strokeJitter));
+// How far the brush's strokes thin at their ends, as Android keeps it.
+const brushTaper = (kind) => loadPreference(`taper-${kind.id}`, kind.taper || 0);
+
+// The brush's color variety, as Android keeps it: how far strokes and dabs stray into close tones.
+const colorVariety = (kind) => loadPreference(`variety-${kind.id}`, 0);
+
+// The color one stroke paints with, as BrushKind.strokeColor(). random gives numbers from 0 to 1.
+// Color variety: how far each stroke and dab of this brush strays into close tones of your color,
+// with a strip of the tones it can reach.
+function varietyRow(kind) {
+  const percent = () => Math.round(colorVariety(kind) * 100);
+  const value = h("span", {}, `${percent()}%`);
+  const strip = h("div", { className: "variety-strip" });
+  const showTones = () => {
+    // A fixed seed, so the strip doesn't flicker as you slide.
+    let seed = 5;
+    const random = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    strip.replaceChildren(...Array.from({ length: 9 }, () => h("span", { style: { background: strokeColor(kind, color, random) } })));
+  };
+  showTones();
+  return h("div", { className: "column" },
+    h("div", { className: "row small" }, h("span", { className: "grow" }, "Color variety"), value),
+    h("input", {
+      className: "range", type: "range", min: "0", max: "100", value: String(percent()), ariaLabel: "Color variety",
+      onInput: (event) => {
+        savePreference(`variety-${kind.id}`, Number(event.target.value) / 100);
+        value.textContent = `${event.target.value}%`;
+        showTones();
+      },
+    }),
+    strip);
+}
+
+function strokeColor(kind, base = color, random = Math.random) {
+  const jitter = Math.max(kind.strokeJitter, kind.eraser ? 0 : colorVariety(kind));
+  if (jitter <= 0 || kind.eraser) return base;
+  const hsv = colorToHsv(base);
+  const spread = () => random() * 2 - 1;
+  hsv[0] = (hsv[0] + spread() * 24 * jitter + 360) % 360;
+  hsv[1] = Math.min(1, Math.max(0, hsv[1] + spread() * 0.14 * jitter));
+  hsv[2] = Math.min(1, Math.max(0, hsv[2] + spread() * 0.14 * jitter));
   return hsvToColor(hsv);
 }
 
-function beginStroke(kind) {
+function beginStroke(kind, x = 0, y = 0) {
   const settings = settingsFor(kind);
   const rgb = hexToRgb(strokeColor(kind));
   if (kind.tip) engine.HEAPU8.set(kind.tip, tipPointer);
+  speedLevel = 0;
+  speedLast = null;
+  // Clone strokes copy from the ring; the first stroke after placing it fixes how far away it is.
+  if (kind.mode === "clone" && cloneSource && !cloneOffset) cloneOffset = [cloneSource[0] - x, cloneSource[1] - y];
+  const offset = cloneOffset || [0, 0];
+  engine._cap_set_clone(kind.mode === "clone" ? 1 : 0, offset[0], offset[1]);
   engine._cap_begin_stroke(
     settings.diameter, rgb[0], rgb[1], rgb[2],
     stampFlow(kind, settings.opacity), kind.minScale, kind.spacing, kind.pressureFlow,
     kind.hardness, kind.grain, kind.eraser ? 1 : 0, kind.mode === "smudge" ? 1 : 0,
-    pressureGamma(kind), kind.scatter, kind.sizeJitter, kind.angleJitter, kind.shadeJitter,
-    kind.hueJitter, kind.tip ? 1 : 0, alphaLocked() ? 1 : 0,
+    pressureGamma(kind), kind.scatter, kind.sizeJitter, kind.angleJitter,
+    // Each dab's lightness and hue change, raised by the brush's color variety.
+    kind.eraser ? kind.shadeJitter : Math.max(kind.shadeJitter, colorVariety(kind) * 0.1),
+    kind.eraser ? kind.hueJitter : Math.max(kind.hueJitter, colorVariety(kind) * 0.25), kind.tip ? 1 : 0, alphaLocked() ? 1 : 0, kind.followStroke ? 1 : 0,
+    kind.mode === "paint" ? brushTaper(kind) : 0,
   );
   strokeKind = kind;
   strokePath = kind.eraser ? null : [];
@@ -412,6 +488,56 @@ function beginStroke(kind) {
   stabilizerFollow = kind.eraser ? 1 : 1 - MAX_SMOOTHING * settings.stabilizer;
   stabilizerStarted = false;
   strokeHadSamples = false;
+  assistOrigin = null;
+  assistLine = NaN;
+}
+
+// --- Drawing Assist, as assist() in CanvasView ------------------------------------------------
+
+const ASSIST_DECIDE = 14;  // Screen pixels a stroke moves before the line it follows is picked.
+let assistOrigin = null;
+let assistLine = NaN;
+
+// The guide directions a stroke may follow from a canvas point, in radians.
+function assistDirections(x, y) {
+  const directions = [];
+  const points = doc?.manifest.perspective || [];
+  for (let i = 0; i + 1 < points.length; i += 2) directions.push(Math.atan2(points[i + 1] - y, points[i] - x));
+  if (points.length === 2) directions.push(0, Math.PI / 2);
+  if (points.length === 4) directions.push(Math.PI / 2);
+  if (GUIDES[guide] === "Grid") directions.push(0, Math.PI / 2);
+  if (GUIDES[guide] === "Isometric") directions.push(Math.PI / 6, 5 * Math.PI / 6, Math.PI / 2);
+  return directions;
+}
+
+// Keeps a stroke on a guide line: it waits at its start until it's clear which way it heads, then
+// follows the nearest guide direction through its start. Returns the point to draw.
+function assist(x, y) {
+  if (!loadPreference("drawingAssist", false) || strokeKind?.mode !== "paint") return [x, y];
+  if (!assistOrigin) {
+    assistOrigin = [x, y];
+    return [x, y];
+  }
+  const [ox, oy] = assistOrigin;
+  const dx = x - ox;
+  const dy = y - oy;
+  if (Number.isNaN(assistLine)) {
+    if (Math.hypot(dx, dy) * zoom < ASSIST_DECIDE * dpr) return [ox, oy];
+    const directions = assistDirections(ox, oy);
+    if (!directions.length) {
+      assistLine = Infinity;
+    } else {
+      const heading = Math.atan2(dy, dx);
+      const apart = (angle) => {
+        const turn = (((heading - angle) % Math.PI) + Math.PI) % Math.PI;
+        return Math.min(turn, Math.PI - turn);
+      };
+      assistLine = directions.reduce((best, angle) => (apart(angle) < apart(best) ? angle : best));
+    }
+  }
+  if (!Number.isFinite(assistLine)) return [x, y];
+  const along = dx * Math.cos(assistLine) + dy * Math.sin(assistLine);
+  return [ox + along * Math.cos(assistLine), oy + along * Math.sin(assistLine)];
 }
 
 // Writes one pointer sample, in canvas pixels, into the engine's buffer at slot.
@@ -430,6 +556,7 @@ function writeSample(offset, slot, event, stabilize) {
     }
     x = stabilizedX;
     y = stabilizedY;
+    [x, y] = assist(x, y);
   }
   let tilt = 0;
   let azimuth = 0;
@@ -447,10 +574,26 @@ function writeSample(offset, slot, event, stabilize) {
   // A mouse draws like a relaxed pen. Browsers report 0.5 for it, but not all of them do.
   let pressure = event.pointerType === "mouse" ? 0.5 : event.pressure;
   if (pressure === 0) pressure = 0.01;
+  if (stabilize) {
+    const time = event.timeStamp;
+    if (speedLast && time > speedLast.time) {
+      const perMs = Math.hypot(event.clientX - speedLast.x, event.clientY - speedLast.y) / (time - speedLast.time);
+      speedLevel += (Math.min(perMs / SPEED_FULL, 1) - speedLevel) * SPEED_SMOOTHING;
+    }
+    if (!speedLast || time > speedLast.time) speedLast = { x: event.clientX, y: event.clientY, time };
+  }
+  const feel = strokeKind || brush;
+  pressure = Math.max(0.01, feltPressure(pressure, pressureTable(feel), loadPreference(`speed-${feel.id}`, 0), speedLevel));
+  tilt *= loadPreference(`tilt-${feel.id}`, 1);
   if (stabilize && strokePath) {
     strokePath.push(x, y);
     pressureTotal += pressure;
     pressureSamples++;
+  }
+  if (stabilize && strokeKind?.mode === "clone" && cloneOffset && cloneSource) {
+    cloneSource[0] = x + cloneOffset[0];
+    cloneSource[1] = y + cloneOffset[1];
+    drawOverlay();
   }
   const i = offset + slot * SAMPLE_FLOATS;
   heap[i] = x;
@@ -715,6 +858,7 @@ function capture(event) {
 canvas.addEventListener("pointerdown", (event) => {
   if (!ready) return;
   lastPointerType = event.pointerType;
+  if (!guideTouch && brush.mode === "clone") guideTouch = cloneTouch;
   // A guide being edited takes the touches that land on it, and keeps its panel open.
   if (guidePointer === -1 && event.isPrimary && guideTouch?.(event, "down")) {
     guidePointer = event.pointerId;
@@ -750,6 +894,7 @@ canvas.addEventListener("pointerdown", (event) => {
     }
     clearTimeout(holdTimer);
     if (tapFingers === 2 || tapFingers === 3) holdTimer = setTimeout(holdRepeat, HOLD_REPEAT_MS);
+    if (touches.size === 3) threeStart = { ...fingersMiddle(), swiped: false };
     gesture = null;
     clearTimeout(pickTimer);
     if (touches.size === 1) {
@@ -778,6 +923,10 @@ canvas.addEventListener("pointerdown", (event) => {
   const barrel = event.pointerType === "pen" && (event.buttons & 2) !== 0;
   if (barrel && penButtonAction === 2) {
     undo();
+    return;
+  }
+  if (barrel && penButtonAction === 3) {
+    showQuickMenu(event.clientX, event.clientY);
     return;
   }
   if ((barrel && penButtonAction === 0) || (event.altKey && event.button === 0)) {
@@ -821,7 +970,7 @@ canvas.addEventListener("pointerdown", (event) => {
   fadeChrome(0.15);
   hideShapeHandles();
   snapAnchor = null;
-  beginStroke(kind);
+  beginStroke(kind, toCanvasX(event.clientX * dpr, event.clientY * dpr), toCanvasY(event.clientX * dpr, event.clientY * dpr));
   drawSamples(event, false);
 });
 
@@ -870,6 +1019,18 @@ canvas.addEventListener("pointermove", (event) => {
   tapTravel += Math.hypot(x - touch.x, y - touch.y) / dpr;
   touch.x = x;
   touch.y = y;
+  // Three fingers don't move the canvas: swiped down, they open cut, copy, and paste.
+  if (touches.size === 3 && threeStart) {
+    const middle = fingersMiddle();
+    const down = (middle.y - threeStart.y) / dpr;
+    if (!threeStart.swiped && down > THREE_SWIPE && down > Math.abs(middle.x - threeStart.x) / dpr) {
+      threeStart.swiped = true;
+      tapSpent = true;
+      clearTimeout(holdTimer);
+      showCopyMenu(middle.x, middle.y);
+    }
+    return;
+  }
   moveGesture();
 });
 
@@ -925,6 +1086,79 @@ function finishPointer(event, cancelled) {
   if (isTap && tapFingers === 2) undo();
   if (isTap && tapFingers === 3) redo();
   if (isTap && tapFingers === 4) toggleInterface();
+}
+
+const THREE_SWIPE = 60;  // How far three fingers travel down, in CSS pixels, to open cut, copy, and paste.
+let threeStart = null;
+
+function fingersMiddle() {
+  let x = 0, y = 0;
+  for (const touch of touches.values()) {
+    x += touch.x;
+    y += touch.y;
+  }
+  return { x: x / touches.size, y: y / touches.size };
+}
+
+// --- Cut, copy, and paste, as showCopyMenu() in MainActivity ------------------------------------
+
+let copyMenu = null;
+let clipboardFull = false;
+
+function hideCopyMenu() {
+  copyMenu?.remove();
+  copyMenu = null;
+}
+
+function showCopyMenu(x, y) {
+  hideCopyMenu();
+  const layer = layerById(doc?.manifest.activeLayer);
+  if (!layer) return;
+  const act = (name, work) => h("button", { className: "chip-dark", onClick: () => { hideCopyMenu(); work(); } }, name);
+  copyMenu = h("div", { className: "copy-menu pill-bar scroll-bar" },
+    act("Cut", () => copyPixels(true, false)),
+    act("Copy", () => copyPixels(false, false)),
+    act("Copy all", () => copyPixels(false, true)),
+    act("Duplicate", () => duplicateLayer(layer)),
+    act("Cut & paste", () => copyPixels(true, false) && pastePixels()),
+    clipboardFull ? act("Paste", () => pastePixels()) : "");
+  copyMenu.style.left = `${toUi(x / dpr)}px`;
+  copyMenu.style.top = `${toUi(y / dpr)}px`;
+  studioView.append(copyMenu);
+  setTimeout(() => document.addEventListener("pointerdown", (event) => {
+    if (!copyMenu?.contains(event.target)) hideCopyMenu();
+  }, { once: true, capture: true }), 0);
+}
+
+// Copies the selection, or the whole layer, into the engine's clipboard; false when it was empty.
+function copyPixels(cut, merged) {
+  if (!engine._cap_copy_to_clipboard(cut ? 1 : 0, merged ? 1 : 0)) {
+    say("There's nothing here to copy");
+    return false;
+  }
+  clipboardFull = true;
+  if (cut) {
+    recordStroke();
+    markUnsaved();
+    queueCompose();
+  }
+  say(cut ? "Cut" : "Copied");
+  return true;
+}
+
+// Puts what was copied on a new layer above this one, where it was.
+function pastePixels() {
+  if (layerSlots() >= maxLayers) return sayFull();
+  setEditingMask(false);
+  const id = doc.manifest.nextLayerId++;
+  engineLayers.add(id);
+  engine._cap_paste_clipboard(id);
+  editLayers(() => {
+    const index = layers().findIndex((it) => it.id === doc.manifest.activeLayer) + 1;
+    layers().splice(index, 0, newLayer(id, `Pasted ${id}`));
+    doc.manifest.activeLayer = id;
+  });
+  refreshLayers();
 }
 
 // Holding two or three fingers still keeps undoing or redoing until they lift or move.
@@ -1100,6 +1334,8 @@ window.addEventListener("keydown", (event) => {
   } else if (event.key === "Tab") {
     event.preventDefault();
     toggleInterface();
+  } else if (key === "q") {
+    showQuickMenu(innerWidth / 2, innerHeight / 2);
   } else if (event.key === "Escape") {
     closePanel();
   } else if (event.key === "0") {
@@ -1130,12 +1366,12 @@ const chrome = [document.getElementById("left"), document.getElementById("right"
 // --- Bars you arrange, as MainActivity's bar buttons ---------------------------------------------
 
 const BAR_KEYS = ["projects", "more", "references", "view", "tools", "brushes", "eraser", "layers",
-  "create", "study", "artwork", "export", "settings"];
+  "create", "study", "artwork", "export", "settings", "quick"];
 // The bar the companion holds, the one with the color, and the one that opens under More.
 const DEFAULT_BARS = [
   ["projects", "more", "references", "view", "tools"],
   ["brushes", "eraser", "layers"],
-  ["create", "study", "artwork", "export", "settings"],
+  ["create", "study", "artwork", "export", "settings", "quick"],
 ];
 const MORE_BAR = 2;
 const LIFT_MS = 380;
@@ -1192,10 +1428,31 @@ function showMoreBar() {
   closePanel();
   moreBar.hidden = false;
   placeMoreBar();
+  markBars();
 }
 
 function hideMoreBar() {
   if (!lifted) moreBar.hidden = true;
+  markBars();
+}
+
+// The bar button to light for a panel: its own, or the one whose panel opened it.
+const PANEL_MARKS = { ...PANEL_BUTTONS, filter: "layers", adjust: "layers", figure: "study", model: "study" };
+
+// Lights each bar button that's in use: the tool you paint with, the button whose panel is open,
+// More while its bar shows, and Layers in the accent while you paint on a mask, as markBars() on Android.
+function markBars() {
+  const open = panelKey ? PANEL_MARKS[panelKey] : null;
+  for (const button of document.querySelectorAll("[data-key]")) {
+    const key = button.dataset.key;
+    const inUse = key === open
+      || (key === "brushes" && !brush.eraser && !isTool(brush))
+      || (key === "eraser" && brush.eraser)
+      || (key === "tools" && (hasSelection || isTool(brush)))
+      // More stays lit while a panel from its bar is open, since that button is tucked away.
+      || (key === "more" && (!moreBar.hidden || (open && bars[MORE_BAR].includes(open))));
+    button.classList.toggle("on", inUse);
+  }
 }
 
 function panelOnLeft(key) {
@@ -1351,6 +1608,11 @@ for (const button of document.querySelectorAll("[data-action]")) {
   const action = button.dataset.action;
   button.addEventListener("click", () => {
     if (action === "more") return toggleMoreBar();
+    if (action === "quick") {
+      hideMoreBar();
+      closePanel();
+      return showQuickMenu(innerWidth / 2, innerHeight / 2);
+    }
     hideMoreBar();
     const groups = { create: createPanel, study: studyPanel, artwork: artworkPanel, export: exportPanel, settings: settingsPanel };
     if (action === "projects") leaveStudio();
@@ -1368,6 +1630,8 @@ for (const button of document.querySelectorAll("[data-action]")) {
 
 function selectTool(kind) {
   brush = kind;
+  if (kind.mode === "clone") showCloneRing();
+  else hideCloneRing();
   if (kind.eraser) lastEraser = kind;
   else if (!isTool(kind)) {
     lastBrush = kind;
@@ -1375,15 +1639,13 @@ function selectTool(kind) {
   }
   sizeSlider.set(sizeProgress());
   opacitySlider.set(Math.round(settingsFor(kind).opacity * 1000));
-  brushButton.classList.toggle("on", !kind.eraser && !isTool(kind));
-  eraserButton.classList.toggle("on", kind.eraser);
   markTools();
 }
 
 // The tools button shows the tool in use, and stays lit while there's a selection.
 function markTools() {
-  toolsButton.classList.toggle("on", hasSelection || isTool(brush));
-  const icon = { smudge: "smudge", fill: "fill", gradient: "gradient", lasso: "lasso_fill" }[brush.mode];
+  markBars();
+  const icon = { smudge: "smudge", clone: "clone", fill: "fill", gradient: "gradient", lasso: "lasso_fill" }[brush.mode];
   if (selectionTool === "wand") toolsButton.innerHTML = ICONS.wand;
   else if (selectionTool === "lasso") toolsButton.innerHTML = ICONS.select;
   else toolsButton.innerHTML = ICONS[isTool(brush) ? icon : "select"];
@@ -1629,6 +1891,7 @@ function showPanel(key, build) {
   if (key === "layers") panel.classList.add("layers");
   panelBody.replaceChildren(build());
   panel.hidden = false;
+  markBars();
   if (key === "companion") placeBubble();
   if (key === "view") showViewHandles();
 }
@@ -1668,6 +1931,7 @@ function closePanel() {
   panelKey = "";
   panelBuilder = null;
   drawOverlay();
+  markBars();
 }
 
 const gap = (element) => {
@@ -1721,7 +1985,7 @@ function brushPanel() {
     || families.find(([, kinds]) => kinds.includes(brush))
     || families[0];
   const previewColor = luminance(color) < 0.08 ? TEXT_COLOR : color;
-  const settings = settingsFor(brush);
+  // Picking a brush and tuning it are side by side, so neither waits at the bottom of a scroll.
   const body = h("div", { className: "column" },
     h("div", { className: "row header" },
       h("div", { className: "title grow" }, "Brushes"),
@@ -1729,47 +1993,75 @@ function brushPanel() {
         className: "icon", ariaLabel: "New brush", innerHTML: ICONS.add,
         onClick: () => openBrushEditor(null),
       })),
-    recentBrushes().length > 1 && h("div", { className: "chips scroll" }, recentBrushes().map((kind) =>
+    segmented(["Library", "Feel"], brushFeelOpen ? 1 : 0, (index) => {
+      brushFeelOpen = index === 1;
+      rerender();
+    }));
+  if (brushFeelOpen) {
+    body.append(...brushFeel(brush));
+    return body;
+  }
+  body.append(
+    recentBrushes().length > 1 ? gap(h("div", { className: "chips scroll" }, recentBrushes().map((kind) =>
       smallChip(kind.label, kind === brush, () => {
         selectTool(kind);
         rerender();
-      }))),
+      })))) : "",
     gap(segmented(families.map(([name]) => name), families.indexOf(family), (index) => {
       brushTab = families[index][0];
       rerender();
     })),
     gap(toolGrid(family[1], previewColor, true)),
-    gap(h("button", {
-      className: "feel",
-      onClick: () => {
-        brushFeelOpen = !brushFeelOpen;
-        rerender();
-      },
-    }, `${brushFeelOpen ? "▾" : "▸"} Brush feel`)));
-  if (brushFeelOpen) {
-    body.append(
-      toolSlider("Stabilizer", Math.round(settings.stabilizer * 100), (value) => {
-        settings.stabilizer = value / 100;
-      }),
-      toolSlider("Pressure: soft to firm", Math.round((pressureGamma(brush) - 0.4) / 1.2 * 100), (value) => {
-        savePreference(`pressure-${brush.id}`, 0.4 + value / 100 * 1.2);
-      }),
-      gap(h("div", { className: "small" }, "Snap shapes")),
-      segmented(["Off", "On"], snapShapes ? 1 : 0, (index) => {
-        snapShapes = index === 1;
-        savePreference("snapShapes", snapShapes);
-        rerender();
-      }),
-      gap(h("div", { className: "small" }, "Hold at the end of a stroke for a clean line, ellipse, or box.")),
-    );
-    if (brush.custom) {
-      body.append(gap(h("div", { className: "wrap-row" },
-        smallChip("Edit", false, () => openBrushEditor(brush)),
-        smallChip("Delete", false, () => deleteBrush(brush)))));
-    }
-  }
-  body.append(gap(h("div", { className: "small" }, "Hold a brush to add it to ★.")));
+    gap(h("div", { className: "small" }, "Hold a brush to add it to ★.")));
   return body;
+}
+
+// How the brush you're on responds: its color variety first, then pressure, speed, and tilt.
+function brushFeel(kind) {
+  const settings = settingsFor(kind);
+  const points = pressurePoints(kind).map((point) => point.slice());
+  const chips = [
+    smallChip("Export", false, () => exportBrush(kind)),
+    smallChip("Import", false, () => brushFilePicker.click()),
+  ];
+  if (kind.custom) chips.push(smallChip("Edit", false, () => openBrushEditor(kind)), smallChip("Delete", false, () => deleteBrush(kind)));
+  return [
+    gap(h("div", { className: "subtitle" }, kind.label)),
+    gap(varietyRow(kind)),
+    toolSlider("Stabilizer", Math.round(settings.stabilizer * 100), (value) => {
+      settings.stabilizer = value / 100;
+    }),
+    toolSlider("Taper", Math.round(brushTaper(kind) * 100), (value) => {
+      savePreference(`taper-${kind.id}`, value / 100);
+    }),
+    toolSlider("Speed: faster strokes get thinner", Math.round(loadPreference(`speed-${kind.id}`, 0) * 100), (value) => {
+      savePreference(`speed-${kind.id}`, value / 100);
+    }),
+    toolSlider("Tilt: leaning the pen widens the mark", Math.round(loadPreference(`tilt-${kind.id}`, 1) * 100), (value) => {
+      savePreference(`tilt-${kind.id}`, value / 100);
+    }),
+    gap(h("div", { className: "row" },
+      h("div", { className: "small grow" }, "Pressure curve"),
+      smallChip("Reset", false, () => {
+        localStorage.removeItem(`pcurve-${kind.id}`);
+        localStorage.removeItem(`pressure-${kind.id}`);
+        pressureTables.delete(kind.id);
+        rerender();
+      }))),
+    h("div", { className: "center" }, curvesEditor(() => points, () => "#D85A30", () => {
+      savePreference(`pcurve-${kind.id}`, points);
+      pressureTables.delete(kind.id);
+    }, 180)),
+    gap(h("div", { className: "small" }, "Up from the middle: light touches paint fuller. Down: you press harder for the same mark.")),
+    gap(h("div", { className: "small" }, "Snap shapes")),
+    segmented(["Off", "On"], snapShapes ? 1 : 0, (index) => {
+      snapShapes = index === 1;
+      savePreference("snapShapes", snapShapes);
+      rerender();
+    }),
+    gap(h("div", { className: "small" }, "Hold at the end of a stroke for a clean line, ellipse, or box.")),
+    gap(h("div", { className: "wrap-row" }, ...chips)),
+  ];
 }
 
 function eraserPanel() {
@@ -1777,7 +2069,25 @@ function eraserPanel() {
     h("div", { className: "title" }, "Erasers"),
     gap(toolGrid(ERASERS, TEXT_COLOR, false)),
     gap(h("div", { className: "caption" },
-      "Every brush shape can erase, and each one remembers its own size and opacity.")));
+      "Every brush shape can erase, and each one remembers its own size and opacity.")),
+    gap(h("div", { className: "wrap-row" }, smallChip("Erase with any brush", false, () => {
+      showPanel("eraser", () => brushPicker("Erase with any brush", erasing));
+    }))));
+}
+
+let pickerTab = "";
+
+// Every brush, by family, to use as something else: an eraser or a smudge, with its texture.
+function brushPicker(title, derive) {
+  const families = [...BRUSH_FAMILIES, ...(customBrushes.length ? [["Mine", customBrushes.slice()]] : [])];
+  const index = Math.max(0, families.findIndex(([name]) => name === pickerTab));
+  return h("div", { className: "column" },
+    h("div", { className: "title" }, title),
+    gap(segmented(families.map(([name]) => name), index, (at) => {
+      pickerTab = families[at][0];
+      rerender();
+    })),
+    gap(toolGrid(families[index][1].map(derive), TEXT_COLOR, false)));
 }
 
 function toolGrid(kinds, previewColor, favoritable) {
@@ -1893,6 +2203,7 @@ function toolsPanel() {
     svg(icon), h("span", {}, title));
   const paintTools = [
     [TOOLS.smudge, "smudge", "Smudge", "Blend colors"],
+    [TOOLS.clone, "clone", "Clone", "Paint with another spot"],
     [TOOLS.fill, "fill", "Fill", "Fill an area"],
     [TOOLS.gradient, "gradient", "Gradient", "Fade a color"],
     [TOOLS.lassoFill, "lasso_fill", "Lasso fill", "Fill a shape you draw"],
@@ -1904,9 +2215,14 @@ function toolsPanel() {
   return h("div", { className: "column" },
     h("div", { className: "title" }, "Tools"),
     gap(h("div", { className: "tile-grid three" },
-      paintTools.map(([kind, icon, title]) => tile(icon, title, !selecting && brush === kind, pick(kind))),
+      paintTools.map(([kind, icon, title]) => tile(icon, title, !selecting && (brush === kind || (kind === TOOLS.smudge && brush.mode === "smudge")), pick(kind))),
       tile("select", "Lasso", selectionTool === "lasso", () => startSelection("lasso")),
       tile("wand", "Magic wand", selectionTool === "wand", () => startSelection("wand")))),
+    gap(h("div", { className: "wrap-row" }, smallChip(
+      brush.mode === "smudge" && brush !== TOOLS.smudge ? tr("Smudging with %1", tr(brush.label)) : "Smudge with a brush", false,
+      () => showPanel("tools", () => brushPicker("Smudge with a brush", smudging))))),
+    brush === TOOLS.clone && gap(h("div", { className: "small" },
+      "Drag the ring to where you want to copy from, then paint. It keeps the same distance from your brush.")),
     gap(h("div", { className: "small" }, "Lasso shape")),
     gap(segmented(LASSO_SHAPES.map(([, name]) => name), LASSO_SHAPES.findIndex(([key]) => key === lassoShape), (index) => {
       setLassoShape(LASSO_SHAPES[index][0]);
@@ -2072,6 +2388,12 @@ function viewPanel() {
     segmented(["Off", "1 point", "2 points", "3 points"], (doc?.manifest.perspective || []).length / 2, setPerspectiveCount),
     gap(h("div", { className: "small" }, "Symmetry")),
     segmented(["Off", "↔", "↕", "✛", "✺"], symmetry, setSymmetry),
+    gap(h("div", { className: "small" }, "Drawing assist")),
+    segmented(["Off", "On"], loadPreference("drawingAssist", false) ? 1 : 0, (index) => {
+      savePreference("drawingAssist", index === 1);
+      rerender();
+    }),
+    gap(h("div", { className: "small" }, "Strokes follow the perspective, grid, or isometric guide.")),
     gap(h("div", { className: "small" }, "Light direction")),
     segmented(LIGHTS.map(([label]) => label), Math.max(0, LIGHTS.findIndex(([, name]) => name === (doc?.manifest.light || "OFF"))), (index) => {
       doc.manifest.light = LIGHTS[index][1];
@@ -2410,6 +2732,190 @@ function tipFrom(image) {
   }
   return tip;
 }
+
+// --- Clone, as showCloneRing() in MainActivity ---------------------------------------------------
+
+let cloneSource = null;  // Where the clone tool copies from, in canvas pixels.
+let cloneOffset = null;  // How far, once the first stroke after placing the source sets it.
+let cloneDragging = false;
+
+function showCloneRing() {
+  if (!cloneSource && opened) {
+    cloneSource = [toCanvasX(overlay.width / 2 - 140 * dpr, overlay.height / 2), toCanvasY(overlay.width / 2 - 140 * dpr, overlay.height / 2)];
+    cloneOffset = null;
+  }
+  if (!guideTouch || guideTouch === cloneTouch) guideTouch = cloneTouch;
+  drawOverlay();
+}
+
+function hideCloneRing() {
+  if (guideTouch === cloneTouch) guideTouch = null;
+  drawOverlay();
+}
+
+function cloneTouch(event, phase) {
+  const x = event.clientX * dpr;
+  const y = event.clientY * dpr;
+  if (phase === "down") {
+    if (!cloneSource) return false;
+    const [sx, sy] = canvasToScreen(cloneSource[0], cloneSource[1]);
+    cloneDragging = Math.hypot(sx - x, sy - y) < 36 * dpr * uiScale();
+    return cloneDragging;
+  }
+  if (phase === "move" && cloneDragging) {
+    cloneSource = [toCanvasX(x, y), toCanvasY(x, y)];
+    cloneOffset = null;
+    drawOverlay();
+  }
+  if (phase === "up") cloneDragging = false;
+  return true;
+}
+
+function drawCloneRing(c) {
+  if (brush.mode !== "clone" || !cloneSource) return;
+  const unit = dpr * uiScale();
+  const [sx, sy] = canvasToScreen(cloneSource[0], cloneSource[1]);
+  const radius = 16 * unit;
+  for (const [width, style] of [[4.5, "rgba(30, 22, 18, 0.43)"], [2, "#FFFFFF"]]) {
+    c.lineWidth = width * unit;
+    c.strokeStyle = style;
+    c.beginPath();
+    c.arc(sx, sy, radius, 0, Math.PI * 2);
+    c.moveTo(sx - radius * 0.45, sy);
+    c.lineTo(sx + radius * 0.45, sy);
+    c.moveTo(sx, sy - radius * 0.45);
+    c.lineTo(sx, sy + radius * 0.45);
+    c.stroke();
+  }
+}
+
+// --- Brush files, as BrushFiles.kt -----------------------------------------------------------------
+
+const BRUSH_FORMAT = "cappuccino-brush";
+const BRUSH_FIELDS = ["minScale", "spacing", "flow", "pressureFlow", "hardness", "grain", "scatter", "sizeJitter",
+  "angleJitter", "shadeJitter", "hueJitter", "strokeJitter", "taper"];
+
+function exportBrush(kind) {
+  const json = { format: BRUSH_FORMAT, version: 1, label: kind.label, size: kind.size, followStroke: !!kind.followStroke };
+  for (const field of BRUSH_FIELDS) json[field] = kind[field] ?? 0;
+  if (kind.tip) json.tip = btoa(String.fromCharCode(...kind.tip));
+  const link = h("a", {
+    href: URL.createObjectURL(new Blob([JSON.stringify(json)], { type: "application/json" })),
+    download: `${tr(kind.label)}.cappbrush`,
+  });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function brushFromJson(text) {
+  let item;
+  try {
+    item = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (item?.format !== BRUSH_FORMAT) return null;
+  const tip = item.tip ? Uint8Array.from(atob(item.tip), (ch) => ch.charCodeAt(0)) : null;
+  const kind = {
+    id: crypto.randomUUID(), label: item.label || "Brush", size: item.size ?? 40, eraser: false, mode: "paint", custom: true,
+    tip: tip && tip.length === TIP_SIZE * TIP_SIZE ? tip : null, followStroke: !!item.followStroke,
+  };
+  for (const field of BRUSH_FIELDS) kind[field] = Number(item[field] ?? 0);
+  kind.minScale ||= 0.3;
+  kind.spacing = Math.max(0.02, kind.spacing || 0.1);
+  kind.flow ||= 1;
+  return kind;
+}
+
+// The Shape.png of each brush in a Procreate .brush or .brushset, which are zip files, with whether
+// it has a grain too. Reads the zip's directory and inflates with the browser's own decompressor.
+async function procreateShapes(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+  let end = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 66000); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) return [];
+  const count = view.getUint16(end + 10, true);
+  let at = view.getUint32(end + 16, true);
+  const shapes = new Map();
+  const grains = new Set();
+  for (let n = 0; n < count && at + 46 <= bytes.length; n++) {
+    const method = view.getUint16(at + 10, true);
+    const size = view.getUint32(at + 20, true);
+    const nameLength = view.getUint16(at + 28, true);
+    const extra = view.getUint16(at + 30, true);
+    const comment = view.getUint16(at + 32, true);
+    const local = view.getUint32(at + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    at += 46 + nameLength + extra + comment;
+    const file = name.split("/").pop().toLowerCase();
+    const folder = name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : "";
+    if (file === "grain.png") grains.add(folder);
+    if (file !== "shape.png") continue;
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const data = bytes.subarray(start, start + size);
+    const png = method === 0 ? data
+      : new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+    shapes.set(folder, png);
+  }
+  return [...shapes].map(([folder, png]) => ({ folder, png, grain: grains.has(folder) }));
+}
+
+// A tip where light paints, as Procreate shapes do.
+function lightTip(image) {
+  const tip = tipFrom(image);
+  for (let i = 0; i < tip.length; i++) tip[i] = 255 - tip[i];
+  return tip;
+}
+
+async function importBrushFile(file) {
+  if (!file) return;
+  const buffer = await file.arrayBuffer();
+  const name = file.name.replace(/\.[^.]*$/, "") || "Imported brush";
+  const found = [];
+  const fromJson = brushFromJson(new TextDecoder().decode(buffer));
+  if (fromJson) found.push(fromJson);
+  else {
+    const shapes = await procreateShapes(buffer).catch(() => []);
+    for (const [index, shape] of shapes.entries()) {
+      const image = await createImageBitmap(new Blob([shape.png])).catch(() => null);
+      if (!image) continue;
+      found.push({
+        id: crypto.randomUUID(), label: shapes.length === 1 ? name : `${name} ${index + 1}`,
+        minScale: 0.3, spacing: 0.1, flow: 1, pressureFlow: 0.3, hardness: 1, grain: shape.grain ? 0.5 : 0, size: 40,
+        eraser: false, mode: "paint", custom: true, tip: lightTip(image),
+        scatter: 0, sizeJitter: 0, angleJitter: 0, shadeJitter: 0, hueJitter: 0, strokeJitter: 0, taper: 0,
+      });
+    }
+  }
+  if (!found.length) {
+    say("Couldn't read this brush. Pick a .cappbrush, .brush, or .brushset file.", true);
+    return;
+  }
+  for (const kind of found) {
+    await store.saveBrush(kind);
+    customBrushes.push(kind);
+  }
+  selectTool(found[0]);
+  brushTab = "Mine";
+  brushFeelOpen = false;
+  say(found.length === 1 ? tr("Added %1 to Mine", found[0].label) : tr("Added %1 brushes to Mine", found.length));
+  rerender();
+}
+
+const brushFilePicker = h("input", {
+  type: "file", accept: ".cappbrush,.brush,.brushset,application/json,application/zip", hidden: true,
+  onChange: (event) => {
+    importBrushFile(event.target.files[0]);
+    event.target.value = "";
+  },
+});
+document.body.append(brushFilePicker);
 
 // --- Snap shapes: holding still at the end of a stroke draws the clean shape it resembles -------
 
@@ -2909,11 +3415,154 @@ function startTransform() {
     say(distorting ? "Drag a corner to bend the layer into perspective." : "Drag a corner to resize.");
   });
   transformBar.replaceChildren(h("div", { className: "pill-bar" }, distort,
+    h("button", {
+      className: "chip-dark",
+      onClick: () => {
+        finishTransform(false);
+        startWarp();
+      },
+    }, "Warp"),
     h("button", { className: "chip-dark", onClick: () => finishTransform(false) }, "Cancel"),
     h("button", { className: "chip-dark on", onClick: () => finishTransform(true) }, "Done")));
   transformBar.hidden = false;
   say("Drag to move. Drag a corner to resize. Pinch to rotate.");
   showTransformHandles(layer.id);
+}
+
+// --- Warp, as on Android: a 4 by 4 grid over the layer's drawing bends it smoothly -----------
+
+let warpValues = null;  // The box, left, top, right, bottom, then 16 points, while warping.
+let warpDragged = -1;
+
+// Where the warp surface puts a spot of its box, s and t from 0 to 1, as warpPoint() on Android.
+function warpPoint(controls, s, t) {
+  const bernstein = (i, v) => {
+    const u = 1 - v;
+    return [u * u * u, 3 * v * u * u, 3 * v * v * u, v * v * v][i];
+  };
+  let x = 0;
+  let y = 0;
+  for (let row = 0; row < 4; row++) {
+    for (let column = 0; column < 4; column++) {
+      const weight = bernstein(column, s) * bernstein(row, t);
+      x += weight * controls[(row * 4 + column) * 2];
+      y += weight * controls[(row * 4 + column) * 2 + 1];
+    }
+  }
+  return [x, y];
+}
+
+function startWarp() {
+  const layer = activeLayer();
+  if (!layer) return;
+  closePanel();
+  setEditingMask(false);
+  if (!engine._cap_layer_bounds(layer.id)) {
+    say("This layer is empty");
+    return;
+  }
+  const [x0, y0, x1, y1] = engine.HEAPF32.subarray(pointsOffset, pointsOffset + 4);
+  // A little room around the drawing, so its edges bend too.
+  const margin = Math.max(16, Math.trunc(Math.max(x1 - x0, y1 - y0) / 25));
+  const left = Math.max(0, x0 - margin);
+  const top = Math.max(0, y0 - margin);
+  const right = Math.min(canvasWidth, x1 + margin);
+  const bottom = Math.min(canvasHeight, y1 + margin);
+  warpValues = [left, top, right, bottom];
+  for (let row = 0; row < 4; row++) {
+    for (let column = 0; column < 4; column++) warpValues.push(left + (right - left) * column / 3, top + (bottom - top) * row / 3);
+  }
+  engine._cap_begin_liquify(layer.id);
+  pushWarp();
+  transformBar.replaceChildren(h("div", { className: "pill-bar" },
+    h("span", { className: "small" }, "Drag the points to bend the layer"),
+    h("button", { className: "chip-dark", onClick: () => finishWarp(false) }, "Cancel"),
+    h("button", { className: "chip-dark on", onClick: () => finishWarp(true) }, "Done")));
+  transformBar.hidden = false;
+  guideTouch = warpTouch;
+}
+
+function pushWarp() {
+  engine.HEAPF32.set(warpValues, pointsOffset);
+  engine._cap_warp();
+  queueCompose();
+  drawOverlay();
+}
+
+function warpTouch(event, phase) {
+  const x = event.clientX * dpr;
+  const y = event.clientY * dpr;
+  if (phase === "down") {
+    const reach = 36 * dpr * uiScale();
+    warpDragged = -1;
+    let best = reach;
+    for (let i = 0; i < 16; i++) {
+      const [sx, sy] = canvasToScreen(warpValues[4 + i * 2], warpValues[5 + i * 2]);
+      const distance = Math.hypot(sx - x, sy - y);
+      if (distance < best) {
+        best = distance;
+        warpDragged = i;
+      }
+    }
+    // A pen only moves points while warping; fingers away from the points pan and zoom as usual.
+    return warpDragged >= 0 || event.pointerType !== "touch";
+  }
+  if (phase === "move" && warpDragged >= 0) {
+    warpValues[4 + warpDragged * 2] = toCanvasX(x, y);
+    warpValues[5 + warpDragged * 2] = toCanvasY(x, y);
+    pushWarp();
+  }
+  if (phase === "up") warpDragged = -1;
+  return true;
+}
+
+function drawWarp(c) {
+  if (!warpValues) return;
+  const controls = warpValues.slice(4);
+  const unit = dpr * uiScale();
+  const path = new Path2D();
+  for (let line = 0; line <= 3; line++) {
+    for (const across of [true, false]) {
+      for (let step = 0; step <= 24; step++) {
+        const [px, py] = across ? warpPoint(controls, step / 24, line / 3) : warpPoint(controls, line / 3, step / 24);
+        const [sx, sy] = canvasToScreen(px, py);
+        if (step === 0) path.moveTo(sx, sy);
+        else path.lineTo(sx, sy);
+      }
+    }
+  }
+  c.lineWidth = 3.5 * unit;
+  c.strokeStyle = "rgba(30, 22, 18, 0.4)";
+  c.stroke(path);
+  c.lineWidth = 1.5 * unit;
+  c.strokeStyle = "#FFFFFF";
+  c.stroke(path);
+  for (let i = 0; i < 16; i++) {
+    const [sx, sy] = canvasToScreen(controls[i * 2], controls[i * 2 + 1]);
+    c.beginPath();
+    c.arc(sx, sy, 7 * unit, 0, Math.PI * 2);
+    c.fillStyle = "#FFFFFF";
+    c.fill();
+    c.lineWidth = 2 * unit;
+    c.strokeStyle = "#D85A30";
+    c.stroke();
+  }
+}
+
+function finishWarp(keep) {
+  if (!warpValues) return;
+  if (keep) {
+    engine._cap_commit_liquify();
+    recordStroke();
+    markUnsaved();
+  } else {
+    engine._cap_cancel_liquify();
+  }
+  warpValues = null;
+  guideTouch = null;
+  transformBar.hidden = true;
+  queueCompose();
+  drawOverlay();
 }
 
 function finishTransform(keep) {
@@ -3182,8 +3831,191 @@ const FILTERS = [
     about: "Shades flat shapes as if they were rounded, on a layer of its own clipped to this one.",
     sliders: [["Light from", 0, 6.2832, 2.36, "dir"], ["Light height", 0.1, 1.45, 0.6, "deg"], ["Roundness", 4, 300, 60, "px"], ["Strength", 0, 1, 0.8, "%"]],
   },
+  {
+    label: "Color balance", id: 10, icon: "fx_balance", about: "Pushes the shadows, midtones, or highlights toward a color.",
+    sliders: [["Cyan to red", -1, 1, 0, "signed"], ["Magenta to green", -1, 1, 0, "signed"], ["Yellow to blue", -1, 1, 0, "signed"], ["Tones", 0, 1, 0.5, "tones"]],
+  },
+  {
+    label: "Recolor", id: 11, icon: "fx_recolor", usesColor: true, about: "Swaps one hue in the layer for your color, keeping its light and shade.",
+    sliders: [["Hue to change", 0, 1, 0, "hue"], ["Range", 0.02, 0.5, 0.12, "%"], ["Amount", 0, 1, 1, "%"]],
+  },
+  {
+    label: "Bloom", id: 12, icon: "fx_bloom", about: "Makes the bright parts glow.",
+    sliders: [["Radius", 2, 120, 30, "px"], ["Threshold", 0, 0.95, 0.6, "%"], ["Strength", 0, 2, 0.8, "times"]],
+  },
+  {
+    label: "Halftone", id: 13, icon: "fx_halftone", about: "Turns tones into printed dots.",
+    sliders: [["Dot size", 3, 40, 8, "px"], ["Angle", 0, 1.5708, 0.785, "deg"], ["Color", 0, 1, 0, "%"]],
+  },
+  {
+    label: "Chromatic", id: 14, icon: "fx_chromatic", about: "Splits red and blue apart toward the edges, as a cheap lens does.",
+    sliders: [["Amount", 0, 60, 8, "px"], ["Falloff", 0.5, 3, 1.5, "gamma"]],
+  },
+  {
+    label: "Glitch", id: 15, icon: "fx_glitch", about: "Slips bands of the layer sideways and splits their colors.",
+    sliders: [["Amount", 0, 200, 40, "px"], ["Band height", 2, 120, 18, "px"], ["Bands", 0, 1, 0.3, "%"]],
+  },
+  {
+    label: "Perspective blur", id: 16, icon: "fx_zoom", about: "Streaks toward a point, as when a camera zooms.",
+    sliders: [["Amount", 0, 300, 60, "px"], ["Across", 0, 1, 0.5, "%"], ["Down", 0, 1, 0.5, "%"]],
+  },
 ];
+FILTERS.push({
+  label: "Curves", id: 9, icon: "fx_curves", sliders: [],
+  about: "Drag the line up to brighten, down to darken. Tap it to add a point; drag a point off to remove it.",
+});
 const LIGHT_FILTER = 8;
+const CURVES_FILTER = 9;
+const CURVE_CHANNELS = ["Value", "Red", "Green", "Blue"];
+const CURVE_COLORS = ["#F1EFE8", "#E0604A", "#6BBF6A", "#5B8FE0"];
+const straightCurve = () => [[0, 0], [1, 1]];
+let curves = CURVE_CHANNELS.map(straightCurve);
+let curveChannel = 0;
+
+// The curve through points at 256 steps, from 0 to 255, smooth and never overshooting, as
+// curveTable() in Model.kt.
+function curveTable(points) {
+  const sorted = [...points].sort((a, b) => a[0] - b[0]);
+  const x = sorted.map((p) => p[0]);
+  const y = sorted.map((p) => p[1]);
+  const n = x.length;
+  const secant = x.slice(0, -1).map((_, i) => (y[i + 1] - y[i]) / Math.max(x[i + 1] - x[i], 1e-6));
+  const tangent = x.map((_, i) => (i === 0 ? secant[0] : i === n - 1 ? secant[n - 2]
+    : secant[i - 1] * secant[i] <= 0 ? 0 : (secant[i - 1] + secant[i]) / 2));
+  for (let i = 0; i < n - 1; i++) {
+    if (secant[i] === 0) {
+      tangent[i] = 0;
+      tangent[i + 1] = 0;
+      continue;
+    }
+    const a = tangent[i] / secant[i];
+    const b = tangent[i + 1] / secant[i];
+    const length = a * a + b * b;
+    if (length > 9) {
+      const scale = 3 / Math.sqrt(length);
+      tangent[i] = scale * a * secant[i];
+      tangent[i + 1] = scale * b * secant[i];
+    }
+  }
+  return Array.from({ length: 256 }, (_, step) => {
+    const at = step / 255;
+    let value;
+    if (at <= x[0]) value = y[0];
+    else if (at >= x[n - 1]) value = y[n - 1];
+    else {
+      let i = 0;
+      while (at > x[i + 1]) i++;
+      const h = x[i + 1] - x[i];
+      const t = (at - x[i]) / h;
+      value = (2 * t ** 3 - 3 * t * t + 1) * y[i] + (t ** 3 - 2 * t * t + t) * h * tangent[i]
+        + (-2 * t ** 3 + 3 * t * t) * y[i + 1] + (t ** 3 - t * t) * h * tangent[i + 1];
+    }
+    return Math.round(Math.min(1, Math.max(0, value)) * 255);
+  });
+}
+
+// Sends the curves to the engine: red, green, blue, then value, for each of 256 steps.
+function pushCurves() {
+  const tables = curves.map(curveTable);
+  const at = engine._cap_curves();
+  for (let step = 0; step < 256; step++) {
+    engine.HEAPU8[at + step * 4] = tables[1][step];
+    engine.HEAPU8[at + step * 4 + 1] = tables[2][step];
+    engine.HEAPU8[at + step * 4 + 2] = tables[3][step];
+    engine.HEAPU8[at + step * 4 + 3] = tables[0][step];
+  }
+  engine._cap_set_curves();
+}
+
+// The Curves line: drag a point to bend it, tap the line to add a point, drag a point out of the
+// square to remove it. The two ends stay at the left and right edges.
+function curvesEditor(pointsOf = () => curves[curveChannel], lineColor = () => CURVE_COLORS[curveChannel], changed = pushFilter, side = 272) {
+  const pad = 10;
+  const ratio = window.devicePixelRatio || 1;
+  const canvasElement = h("canvas", { className: "curves", width: side * ratio, height: side * ratio, style: `width: ${side}px; height: ${side}px` });
+  const c = canvasElement.getContext("2d");
+  const sx = (v) => (pad + v * (side - 2 * pad)) * ratio;
+  const sy = (v) => (pad + (1 - v) * (side - 2 * pad)) * ratio;
+  const draw = () => {
+    const points = pointsOf();
+    c.clearRect(0, 0, canvasElement.width, canvasElement.height);
+    c.fillStyle = getComputedStyle(document.body).getPropertyValue("--surface-raised") || "#3a3a38";
+    c.beginPath();
+    c.roundRect(0, 0, canvasElement.width, canvasElement.height, 12 * ratio);
+    c.fill();
+    c.strokeStyle = "rgba(241, 239, 232, 0.2)";
+    c.lineWidth = ratio;
+    c.beginPath();
+    for (let q = 1; q <= 3; q++) {
+      c.moveTo(sx(q / 4), sy(0));
+      c.lineTo(sx(q / 4), sy(1));
+      c.moveTo(sx(0), sy(q / 4));
+      c.lineTo(sx(1), sy(q / 4));
+    }
+    c.moveTo(sx(0), sy(0));
+    c.lineTo(sx(1), sy(1));
+    c.stroke();
+    const table = curveTable(points);
+    c.strokeStyle = lineColor();
+    c.lineWidth = 2.5 * ratio;
+    c.beginPath();
+    table.forEach((value, step) => (step ? c.lineTo(sx(step / 255), sy(value / 255)) : c.moveTo(sx(0), sy(value / 255))));
+    c.stroke();
+    for (const [x, y] of points) {
+      c.beginPath();
+      c.arc(sx(x), sy(y), 6 * ratio, 0, Math.PI * 2);
+      c.fillStyle = "#FFFFFF";
+      c.fill();
+      c.strokeStyle = "#D85A30";
+      c.lineWidth = 2 * ratio;
+      c.stroke();
+    }
+  };
+  let dragged = -1;
+  const place = (event) => {
+    const box = canvasElement.getBoundingClientRect();
+    const px = (event.clientX - box.left) / box.width * side;
+    const py = (event.clientY - box.top) / box.height * side;
+    return [px, py, Math.min(1, Math.max(0, (px - pad) / (side - 2 * pad))), Math.min(1, Math.max(0, 1 - (py - pad) / (side - 2 * pad)))];
+  };
+  canvasElement.addEventListener("pointerdown", (event) => {
+    canvasElement.setPointerCapture(event.pointerId);
+    const points = pointsOf();
+    points.sort((a, b) => a[0] - b[0]);
+    const [px, py, x, y] = place(event);
+    dragged = points.findIndex(([qx, qy]) => Math.hypot(sx(qx) / ratio - px, sy(qy) / ratio - py) < 24);
+    if (dragged < 0) {
+      const point = [x, y];
+      points.push(point);
+      points.sort((a, b) => a[0] - b[0]);
+      dragged = points.indexOf(point);
+    }
+    draw();
+    changed();
+  });
+  canvasElement.addEventListener("pointermove", (event) => {
+    if (dragged < 0 || !canvasElement.hasPointerCapture(event.pointerId)) return;
+    const points = pointsOf();
+    const [px, py, x, y] = place(event);
+    const ends = dragged === 0 || dragged === points.length - 1;
+    if (!ends && (px < -32 || px > side + 32 || py < -32 || py > side + 32)) {
+      points.splice(dragged, 1);
+      dragged = -1;
+    } else {
+      points[dragged][1] = y;
+      if (!ends) {
+        const low = points[dragged - 1][0] + 0.01;
+        const high = points[dragged + 1][0] - 0.01;
+        points[dragged][0] = Math.min(Math.max(x, low), Math.max(low, high));
+      }
+    }
+    draw();
+    changed();
+  });
+  canvasElement.addEventListener("pointerup", () => { dragged = -1; });
+  draw();
+  return canvasElement;
+}
 const SOFT_LIGHT_BLEND = 6;
 // Where light comes from, by eighths of a turn counterclockwise from the right.
 const LIGHT_DIRECTIONS = ["right", "upper right", "top", "upper left", "left", "lower left", "bottom", "lower right"];
@@ -3200,6 +4032,9 @@ function filterValueText([, low, high, , unit], value) {
     case "level": return `${Math.round(value * 255)}`;
     case "gamma": return value.toFixed(2);
     case "times": return `${Math.round(value * 100)}%`;
+    case "signed": return `${value > 0.005 ? "+" : ""}${Math.round(value * 100)}`;
+    case "tones": return value < 0.34 ? "shadows" : value > 0.66 ? "highlights" : "midtones";
+    case "hue": return `${Math.round(value * 360)}°`;
     case "dir": return LIGHT_DIRECTIONS[((Math.round(value / (Math.PI / 4)) % 8) + 8) % 8];
     default: return `${Math.round((value - low) / (high - low) * 100)}%`;
   }
@@ -3244,6 +4079,7 @@ function adjustPanel() {
 }
 
 function pushFilter(shown = true, shadeOnly = false) {
+  if (filter.id === CURVES_FILTER) pushCurves();
   engine.HEAPF32.set(engineFilterValues(filter, filterValues), pointsOffset);
   // The light filter reads its color slot as a switch: shading alone, for its own layer.
   const rgb = filter.id === LIGHT_FILTER ? [0, shadeOnly ? 1 : 0, 0] : hexToRgb(color);
@@ -3252,6 +4088,10 @@ function pushFilter(shown = true, shadeOnly = false) {
 }
 
 function chooseFilter(kind) {
+  if (kind.id === CURVES_FILTER) {
+    curves = CURVE_CHANNELS.map(straightCurve);
+    curveChannel = 0;
+  }
   filter = kind;
   filterValues = [0, 0, 0, 0];
   kind.sliders.forEach(([, , , start], index) => { filterValues[index] = start; });
@@ -3280,6 +4120,14 @@ function filterPanel() {
       layer && h("div", { className: "small filter-layer", translate: false }, layer.name)),
     gap(h("div", { className: "tile-grid" }, FILTERS.map(tile))),
     gap(h("div", { className: "small" }, filter.about)));
+  if (filter.id === CURVES_FILTER) {
+    body.append(
+      gap(segmented(CURVE_CHANNELS, curveChannel, (index) => {
+        curveChannel = index;
+        rerender();
+      })),
+      gap(curvesEditor()));
+  }
   filter.sliders.forEach((slider, index) => {
     const [label, low, high] = slider;
     const span = high - low;
@@ -3941,7 +4789,7 @@ function settingsPanel() {
       location.reload();
     })),
     gap(h("div", { className: "caption" }, "Pen button")),
-    gap(segmented(["Pick color", "Eraser", "Undo"], penButtonAction, (action) => {
+    gap(segmented(["Pick color", "Eraser", "Undo", "QuickMenu"], penButtonAction, (action) => {
       penButtonAction = action;
       savePreference("penButton", action);
       rerender();
@@ -4897,20 +5745,41 @@ let playTimer = 0;
 const animationBar = h("div", { className: "tool-bar animation-bar", hidden: true });
 studioView.append(animationBar);
 
-// How much of each frame shows: the current one fully, its neighbors faintly with onion skin.
-function frameShares(count, current, onion) {
+// How much of each frame shows: the current one fully, the depth frames on each side faintly with
+// onion skin, fainter the farther they are. As Animation.kt.
+function frameShares(count, current, onion, depth = 1, share = ONION_SHARE) {
   return Array.from({ length: count }, (_, index) => {
+    const apart = Math.abs(index - current);
     if (index === current) return 1;
-    if (onion && Math.abs(index - current) === 1) return ONION_SHARE;
+    if (onion && apart <= depth) return share * (depth - apart + 1) / depth;
     return 0;
   });
+}
+
+const ONION_DEPTHS = [1, 2, 3];
+const ONION_STRENGTHS = [0.15, 0.25, 0.4];
+const MOST_HOLD = 4;
+const PLAY_MODES = [["LOOP", "Loop"], ["PING_PONG", "Ping-pong"], ["ONCE", "Once"]];
+const playMode = () => doc?.manifest.playMode || "LOOP";
+
+// The frames in the order one pass plays them, each repeated as long as it holds.
+function playOrder(holds, mode) {
+  const forward = holds.map((_, i) => i);
+  const frames = mode === "PING_PONG" && holds.length > 2 ? [...forward, ...forward.slice(1, -1).reverse()] : forward;
+  return frames.flatMap((frame) => Array(Math.min(MOST_HOLD, Math.max(1, holds[frame] || 1))).fill(frame));
+}
+
+function animationTimeline(holds, mode, loops) {
+  const pass = playOrder(holds, mode);
+  return Array.from({ length: mode === "ONCE" ? 1 : loops }, () => pass).flat();
 }
 
 function animationShare(layer) {
   if (!doc?.manifest.animation) return 1;
   const list = layers();
   const current = playingFrame >= 0 ? playingFrame : list.findIndex((it) => it.id === doc.manifest.activeLayer);
-  return frameShares(list.length, current, onionSkin && playingFrame < 0)[list.indexOf(layer)] ?? 1;
+  return frameShares(list.length, current, onionSkin && playingFrame < 0,
+    loadPreference("onionDepth", 1), loadPreference("onionStrength", ONION_SHARE))[list.indexOf(layer)] ?? 1;
 }
 
 function setAnimation(on) {
@@ -4933,6 +5802,7 @@ function refreshAnimationBar() {
     h("button", { className: playingFrame >= 0 ? "chip-dark on" : "chip-dark", onClick: () => togglePlaying() }, playingFrame >= 0 ? "Stop" : "Play"),
     ...list.map((layer, index) => h("button", {
       className: index === current ? "chip frame-chip on" : "chip frame-chip",
+      style: (layer.hold || 1) > 1 ? "min-width: 44px" : "",
       onClick: () => {
         stopPlaying();
         selectLayer(layer);
@@ -4940,7 +5810,7 @@ function refreshAnimationBar() {
         refreshLayers();
         refreshAnimationBar();
       },
-    }, String(index + 1))),
+    }, (layer.hold || 1) > 1 ? `${index + 1}·${layer.hold}` : String(index + 1))),
     h("button", { className: "chip frame-chip", onClick: () => { addLayer(); refreshAnimationBar(); } }, "+"),
     h("button", {
       className: onionSkin ? "chip-dark on" : "chip-dark",
@@ -4950,6 +5820,41 @@ function refreshAnimationBar() {
         refreshAnimationBar();
       },
     }, "Onion skin"),
+    onionSkin && h("button", {
+      className: "chip-dark", ariaLabel: "Frames onion skin shows",
+      onClick: () => {
+        const depth = loadPreference("onionDepth", 1);
+        savePreference("onionDepth", ONION_DEPTHS[(ONION_DEPTHS.indexOf(depth) + 1) % ONION_DEPTHS.length]);
+        syncLayers(false);
+        refreshAnimationBar();
+      },
+    }, `±${loadPreference("onionDepth", 1)}`),
+    onionSkin && h("button", {
+      className: "chip-dark", ariaLabel: "Onion skin strength",
+      onClick: () => {
+        const at = ONION_STRENGTHS.findIndex((it) => Math.abs(it - loadPreference("onionStrength", ONION_SHARE)) < 0.01);
+        savePreference("onionStrength", ONION_STRENGTHS[(Math.max(0, at) + 1) % ONION_STRENGTHS.length]);
+        syncLayers(false);
+        refreshAnimationBar();
+      },
+    }, `${Math.round(loadPreference("onionStrength", ONION_SHARE) * 100)}%`),
+    list[current] && h("button", {
+      className: (list[current].hold || 1) > 1 ? "chip-dark on" : "chip-dark", ariaLabel: "How long this frame stays",
+      onClick: () => {
+        list[current].hold = (list[current].hold || 1) % MOST_HOLD + 1;
+        markUnsaved();
+        refreshAnimationBar();
+      },
+    }, tr("Hold ×%1", list[current].hold || 1)),
+    h("button", {
+      className: "chip-dark",
+      onClick: () => {
+        const at = PLAY_MODES.findIndex(([key]) => key === playMode());
+        doc.manifest.playMode = PLAY_MODES[(at + 1) % PLAY_MODES.length][0];
+        markUnsaved();
+        refreshAnimationBar();
+      },
+    }, PLAY_MODES.find(([key]) => key === playMode())[1]),
     h("button", {
       className: "chip-dark",
       onClick: () => {
@@ -4963,7 +5868,8 @@ function refreshAnimationBar() {
         refreshAnimationBar();
       },
     }, `${doc.manifest.fps} fps`),
-    h("button", { className: "chip-dark", onClick: () => exportAnimation() }, "Export")));
+    h("button", { className: "chip-dark", onClick: () => exportAnimation(false) }, "Video"),
+    h("button", { className: "chip-dark", onClick: () => exportAnimation(true) }, "GIF")));
 }
 
 function togglePlaying() {
@@ -4978,8 +5884,20 @@ function togglePlaying() {
     return;
   }
   playingFrame = Math.max(0, layers().findIndex((it) => it.id === doc.manifest.activeLayer));
+  let step = Math.max(0, playOrder(layers().map((it) => it.hold || 1), playMode()).indexOf(playingFrame));
   playTimer = setInterval(() => {
-    playingFrame = (playingFrame + 1) % Math.max(1, layers().length);
+    const order = playOrder(layers().map((it) => it.hold || 1), playMode());
+    step += 1;
+    if (step >= order.length) {
+      if (playMode() === "ONCE") {
+        stopPlaying();
+        syncLayers(false);
+        refreshAnimationBar();
+        return;
+      }
+      step = 0;
+    }
+    playingFrame = order[step] ?? 0;
     syncLayers(false);
   }, 1000 / doc.manifest.fps);
   refreshAnimationBar();
@@ -4991,7 +5909,7 @@ function stopPlaying() {
 }
 
 // Renders each frame alone, then plays them a few times in a video.
-async function exportAnimation() {
+async function exportAnimation(gif) {
   stopPlaying();
   const list = layers();
   if (list.length < 2) {
@@ -5014,8 +5932,28 @@ async function exportAnimation() {
   }
   engine._free(pointer);
   syncLayers(false);
-  const loops = Math.max(1, Math.ceil(ANIMATION_SECONDS * fps / frames.length));
-  const timeline = Array.from({ length: frames.length * loops }, (_, i) => i % frames.length);
+  const holds = list.map((it) => it.hold || 1);
+  if (gif) {
+    // Frames that hold become one longer frame, so the file stays small.
+    const runs = [];
+    for (const frame of animationTimeline(holds, playMode(), 1)) {
+      if (runs.length && runs[runs.length - 1][0] === frame) runs[runs.length - 1][1] += 1;
+      else runs.push([frame, 1]);
+    }
+    try {
+      const bytes = encodeGif(runs.map(([frame]) => frames[frame].getContext("2d").getImageData(0, 0, width, height).data), width, height,
+        runs.map(([, count]) => Math.round(count * 100 / fps)), playMode() !== "ONCE");
+      const where = await store.saveExport(`${safeName(doc.manifest.name)} animation.gif`, new Blob([bytes], { type: "image/gif" }));
+      say(`Saved to ${where}`, true);
+    } catch (error) {
+      console.error(error);
+      say("Couldn't export this animation", true);
+    }
+    return;
+  }
+  const pass = playOrder(holds, playMode()).length;
+  const loops = Math.max(1, Math.ceil(ANIMATION_SECONDS * fps / pass));
+  const timeline = animationTimeline(holds, playMode(), loops);
   try {
     const video = await encodeVideo(frames, width, height, timeline, fps);
     const where = await store.saveExport(`${safeName(doc.manifest.name)} animation.${video.extension}`, video.blob);
@@ -5024,6 +5962,116 @@ async function exportAnimation() {
     console.error(error);
     say("Couldn't export this animation", true);
   }
+}
+
+// --- GIF, as GifEncoder.kt: one palette of the most used colors, shared by every frame -------------
+
+function encodeGif(frames, width, height, delays, loop) {
+  const count = new Uint32Array(1 << 15);
+  const sums = new Float64Array((1 << 15) * 3);
+  const key = (data, i) => ((data[i] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i + 2] >> 3);
+  for (const data of frames) {
+    const step = Math.max(1, Math.floor(data.length / 4 / 200000));
+    for (let p = 0; p < data.length / 4; p += step) {
+      const i = p * 4;
+      const k = key(data, i);
+      count[k]++;
+      sums[k * 3] += data[i];
+      sums[k * 3 + 1] += data[i + 1];
+      sums[k * 3 + 2] += data[i + 2];
+    }
+  }
+  const used = [];
+  for (let k = 0; k < count.length; k++) if (count[k]) used.push(k);
+  used.sort((a, b) => count[b] - count[a]);
+  const palette = used.slice(0, 256).map((k) => [0, 1, 2].map((c) => Math.floor(sums[k * 3 + c] / count[k])));
+  const lookup = new Int16Array(1 << 15).fill(-1);
+  const nearest = (r, g, b) => {
+    let best = 0;
+    let bestDistance = Infinity;
+    palette.forEach(([pr, pg, pb], i) => {
+      const distance = 2 * (r - pr) ** 2 + 4 * (g - pg) ** 2 + 3 * (b - pb) ** 2;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = i;
+      }
+    });
+    return best;
+  };
+  const out = [];
+  const short = (v) => out.push(v & 255, (v >> 8) & 255);
+  out.push(...new TextEncoder().encode("GIF89a"));
+  short(width);
+  short(height);
+  out.push(0xF7, 0, 0);
+  for (let i = 0; i < 256; i++) out.push(...(palette[i] || [0, 0, 0]));
+  if (loop) out.push(0x21, 0xFF, 11, ...new TextEncoder().encode("NETSCAPE2.0"), 3, 1, 0, 0, 0);
+  frames.forEach((data, frame) => {
+    out.push(0x21, 0xF9, 4, 0);
+    short(Math.max(2, delays[frame]));
+    out.push(0, 0, 0x2C);
+    short(0);
+    short(0);
+    short(width);
+    short(height);
+    out.push(0, 8);
+    const indices = new Uint8Array(width * height);
+    for (let p = 0; p < indices.length; p++) {
+      const k = key(data, p * 4);
+      if (lookup[k] < 0) lookup[k] = nearest(data[p * 4], data[p * 4 + 1], data[p * 4 + 2]);
+      indices[p] = lookup[k];
+    }
+    const packed = gifLzw(indices);
+    for (let at = 0; at < packed.length; at += 255) {
+      const size = Math.min(255, packed.length - at);
+      out.push(size);
+      for (let i = 0; i < size; i++) out.push(packed[at + i]);
+    }
+    out.push(0);
+  });
+  out.push(0x3B);
+  return new Uint8Array(out);
+}
+
+function gifLzw(indices) {
+  const data = [];
+  let bits = 0, bitCount = 0, codeSize = 9, next = 258;
+  const put = (code) => {
+    bits |= code << bitCount;
+    bitCount += codeSize;
+    while (bitCount >= 8) {
+      data.push(bits & 255);
+      bits >>>= 8;
+      bitCount -= 8;
+    }
+  };
+  const table = new Map();
+  put(256);
+  let prefix = indices[0];
+  for (let i = 1; i < indices.length; i++) {
+    const symbol = indices[i];
+    const k = prefix * 256 + symbol;
+    const found = table.get(k);
+    if (found !== undefined) {
+      prefix = found;
+      continue;
+    }
+    put(prefix);
+    if (next < 4096) {
+      table.set(k, next++);
+      if (next > (1 << codeSize) && codeSize < 12) codeSize++;
+    } else {
+      put(256);
+      table.clear();
+      next = 258;
+      codeSize = 9;
+    }
+    prefix = symbol;
+  }
+  put(prefix);
+  put(257);
+  if (bitCount > 0) data.push(bits & 255);
+  return data;
 }
 
 // --- Videos, as TimelapseEncoder.kt --------------------------------------------------------------
@@ -5155,9 +6203,10 @@ const THUMBNAIL_HEIGHT_DP = 48;
 const BLEND_MODES = [
   "Normal", "Multiply", "Screen", "Additive", "Darken", "Lighten", "Soft light", "Subtract", "Exclusion",
   "Overlay", "Hard light", "Color dodge", "Color burn", "Difference", "Hue", "Saturation", "Color", "Luminosity",
+  "Linear burn", "Darker color", "Lighter color", "Vivid light", "Linear light", "Pin light", "Hard mix", "Divide",
 ];
 // How the blend list groups them: darkening, lightening, contrast, difference, and color parts.
-const BLEND_GROUPS = [[0], [1, 4, 12, 7], [2, 5, 11, 3], [9, 6, 10], [13, 8], [14, 15, 16, 17]];
+const BLEND_GROUPS = [[0], [1, 4, 12, 18, 19, 7], [2, 5, 11, 3, 20], [9, 6, 10, 21, 22, 23, 24], [13, 8, 25], [14, 15, 16, 17]];
 
 // One timeline for strokes and layer changes, so undo always steps back in drawing order.
 class EditHistory {
@@ -5271,7 +6320,16 @@ function syncLayers(structural) {
   if (structural) applyLayerOrder();
   layers().forEach(applyLayerProperties);
   if (structural) engine._cap_set_active_layer(paintTarget());
+  engine._cap_set_reference_layer(layers().find((it) => it.reference)?.id || 0);
   queueCompose();
+}
+
+// Makes a layer the reference: fill and the magic wand find edges on it alone, as toggleReference() on Android.
+function toggleReferenceLayer(layer) {
+  const on = !layer.reference;
+  editLayers(() => layers().forEach((it) => { it.reference = on && it.id === layer.id; }), { structural: false });
+  if (on) say("Fill and the magic wand now follow this layer's lines.");
+  refreshLayers();
 }
 
 function editLayers(change, { mergeKey = null, structural = true, pixels = false } = {}) {
@@ -5656,6 +6714,7 @@ function layersPanel() {
     if (group?.collapsed) continue;
     const row = layerRow(layer);
     row.dataset.block = group ? `g${group.id}` : `l${layer.id}`;
+    row.dataset.layer = String(layer.id);
     row.style.marginLeft = `${(group ? 12 : 0) + (layer.clip ? 20 : 0)}px`;
     list.append(row);
   }
@@ -5719,7 +6778,9 @@ function layersPanel() {
       }))));
   }
   if (active.text) body.append(gap(h("div", { className: "chips" }, smallChip("Edit text", false, () => askForText(active)))));
-  if (layers().filter((layer) => layer.visible).length >= 2) body.append(gap(h("div", { className: "chips" }, smallChip("Merge visible", false, () => mergeVisible()))));
+  body.append(gap(h("div", { className: "chips" },
+    layers().filter((layer) => layer.visible).length >= 2 && smallChip("Merge visible", false, () => mergeVisible()),
+    smallChip("Reference", Boolean(active.reference), () => toggleReferenceLayer(layerById(active.id))))));
   if (editingMask) body.append(gap(h("div", { className: "small accent" }, "Painting on the mask. Tap Mask to return to the layer.")));
   return body;
 }
@@ -5804,23 +6865,26 @@ function groupRow(group, list) {
   // Dragging the handle carries the group header and all its layers together.
   const block = () => [...list.children].filter((it) => it.dataset.block === key);
   let startY = 0;
+  let scrolled = 0;
   handle.addEventListener("pointerdown", (event) => {
     event.stopPropagation();
     handle.setPointerCapture(event.pointerId);
     startY = event.clientY;
+    scrolled = 0;
     block().forEach((it) => it.classList.add("dragging"));
   });
   handle.addEventListener("pointermove", (event) => {
     if (!handle.hasPointerCapture(event.pointerId)) return;
-    block().forEach((it) => { it.style.transform = `translateY(${toUi(event.clientY - startY)}px)`; });
+    scrolled += scrollWhileCarrying(list, event.clientY);
+    const shift = toUi(event.clientY - startY) + scrolled;
+    const carried = block();
+    carried.forEach((it) => { it.style.transform = `translateY(${shift}px)`; });
+    makeRoom(list, carried, shift);
   });
   const drop = (event, keep) => {
     if (!handle.hasPointerCapture(event.pointerId)) return;
-    block().forEach((it) => {
-      it.style.transform = "";
-      it.classList.remove("dragging");
-    });
-    if (keep) dropBlock(list, key, toUi(event.clientY - startY));
+    if (keep) dropBlock(list, key, toUi(event.clientY - startY) + scrolled);
+    refreshLayers();
   };
   handle.addEventListener("pointerup", (event) => drop(event, true));
   handle.addEventListener("pointercancel", (event) => drop(event, false));
@@ -5830,6 +6894,82 @@ function groupRow(group, list) {
 
 // Places the list block tagged key (a group with its layers, or one loose layer) wherever its
 // middle lands after moving shift, among the other blocks.
+// While a row or a group is carried, the rows it passes slide aside to show where it will land.
+function makeRoom(list, carried, shift) {
+  const first = Math.min(...carried.map((it) => it.offsetTop));
+  const last = Math.max(...carried.map((it) => it.offsetTop + it.offsetHeight));
+  const room = last - first + LAYER_GAP;
+  const middle = (first + last) / 2 + shift;
+  for (const row of list.children) {
+    if (carried.includes(row)) continue;
+    const top = row.offsetTop;
+    const bottom = top + row.offsetHeight;
+    const center = (top + bottom) / 2;
+    const target = top >= last && center < middle ? -room : bottom <= first && center > middle ? room : 0;
+    row.style.transform = target ? `translateY(${target}px)` : "";
+  }
+}
+
+// Scrolls the list when a carried row nears its top or bottom, and returns how far it went.
+function scrollWhileCarrying(list, clientY) {
+  const box = list.getBoundingClientRect();
+  const edge = 36 * uiScale();
+  const step = clientY < box.top + edge ? -10 : clientY > box.bottom - edge ? 10 : 0;
+  const before = list.scrollTop;
+  if (step) list.scrollTop += step;
+  return list.scrollTop - before;
+}
+
+// Where a dragged layer lands, as dropLayer() in Model.kt: just under an open group's header or
+// between two of its layers it joins that group; anywhere else it's on its own.
+function dropLayerOrder(order, groupOf, layerId, rows, slot) {
+  const topFirst = [...order].reverse().filter((id) => id !== layerId);
+  const above = rows[slot - 1];
+  const below = rows[slot];
+  let group = 0;
+  if (above?.header && !above.collapsed) group = above.group;
+  else if (above && !above.header && above.group && below && !below.header && below.group === above.group) group = above.group;
+  const members = (id) => topFirst.map((it, index) => (groupOf.get(it) === id ? index : -1)).filter((index) => index >= 0);
+  let at = 0;
+  if (above?.header) {
+    const found = members(above.group);
+    at = above.collapsed ? (found.length ? Math.max(...found) + 1 : 0) : (found.length ? Math.min(...found) : topFirst.length);
+  } else if (above) {
+    at = topFirst.indexOf(above.id) + 1;
+  }
+  topFirst.splice(Math.min(Math.max(at, 0), topFirst.length), 0, layerId);
+  return [topFirst.reverse(), group];
+}
+
+function dropLayerRow(list, layer, row, shift) {
+  const middle = row.offsetTop + row.offsetHeight / 2 + shift;
+  const others = [...list.children].filter((it) => it !== row);
+  const rows = others.map((view) => {
+    if (view.dataset.layer) {
+      const id = Number(view.dataset.layer);
+      return { id, group: layerById(id)?.group || 0 };
+    }
+    const id = Number(view.dataset.block.slice(1));
+    return { header: true, group: id, collapsed: Boolean(groupsOf().find((it) => it.id === id)?.collapsed) };
+  });
+  const slot = others.filter((it) => it.offsetTop + it.offsetHeight / 2 < middle).length;
+  const before = layers().map((it) => it.id);
+  const [bottomFirst, group] = dropLayerOrder(before, new Map(layers().map((it) => [it.id, it.group || 0])), layer.id, rows, slot);
+  if (bottomFirst.join() === before.join() && group === (layer.group || 0)) {
+    refreshLayers();
+    return;
+  }
+  editLayers(() => {
+    const byId = new Map(layers().map((it) => [it.id, it]));
+    layers().splice(0, layers().length, ...bottomFirst.map((id) => byId.get(id)));
+    byId.get(layer.id).group = group;
+    // A group its last layer left goes too.
+    const kept = groupsOf().filter((candidate) => layers().some((it) => it.group === candidate.id));
+    groupsOf().splice(0, groupsOf().length, ...kept);
+  });
+  refreshLayers();
+}
+
 function dropBlock(list, key, shift) {
   const spans = new Map();
   for (const view of list.children) {
@@ -5859,6 +6999,124 @@ function moveBlocks(order) {
   if (reordered.length !== layers().length || reordered.every((it, index) => it === layers()[index])) return;
   editLayers(() => { layers().splice(0, layers().length, ...reordered); });
   refreshLayers();
+}
+
+// --- QuickMenu and quick opacity, as on Android ----------------------------------------------
+
+const QUICK_ACTIONS = {
+  undo: ["undo", "Undo", () => undo()],
+  redo: ["redo", "Redo", () => redo()],
+  brush: ["brush", "Brush", () => selectTool(lastBrush)],
+  eraser: ["eraser", "Eraser", () => selectTool(lastEraser)],
+  layer: ["add", "New layer", () => addLayer()],
+  merge: ["merge", "Merge down", () => activeLayer() && mergeDown(activeLayer())],
+  flip: ["flip", "Flip canvas", () => flipCanvas()],
+  fit: ["fit", "Fit canvas", () => fitView()],
+  hide: ["view", "Hide tools", () => { if (!interfaceHidden) toggleInterface(); }],
+  select: ["select", "Select layer", () => activeLayer() && selectWholeLayer(activeLayer())],
+  opacity: ["opacity", "Layer opacity", () => activeLayer() && quickOpacity(activeLayer())],
+};
+const DEFAULT_QUICK = ["undo", "redo", "eraser", "layer", "flip", "opacity"];
+const quickSlots = () => {
+  const saved = String(loadPreference("quickMenu", "")).split(",").filter((key) => QUICK_ACTIONS[key]);
+  return saved.length === DEFAULT_QUICK.length ? saved : [...DEFAULT_QUICK];
+};
+let quickMenu = null;
+
+function hideQuickMenu() {
+  quickMenu?.remove();
+  quickMenu = null;
+}
+
+// Six shortcuts in a ring around x, y on the screen. Tap one to use it; hold one to choose what it does.
+function showQuickMenu(x, y, choosing = -1) {
+  hideQuickMenu();
+  const slots = quickSlots();
+  const menu = h("div", { className: choosing >= 0 ? "quick-menu choosing" : "quick-menu" });
+  menu.style.left = `${toUi(x)}px`;
+  menu.style.top = `${toUi(y)}px`;
+  if (choosing >= 0) {
+    menu.append(h("div", { className: "tile-grid" }, Object.entries(QUICK_ACTIONS).map(([key, [icon, title]]) =>
+      h("button", {
+        className: key === slots[choosing] ? "icon-tile on" : "icon-tile", ariaLabel: title,
+        onClick: () => {
+          slots[choosing] = key;
+          savePreference("quickMenu", slots.join(","));
+          showQuickMenu(x, y);
+        },
+      }, svg(icon), h("span", {}, title)))));
+  } else {
+    menu.append(h("span", { className: "quick-center" }));
+    slots.forEach((key, index) => {
+      const [icon, title, run] = QUICK_ACTIONS[key];
+      const angle = -Math.PI / 2 + index * 2 * Math.PI / slots.length;
+      let held = 0;
+      const button = h("button", {
+        className: "quick-slot", ariaLabel: title, innerHTML: ICONS[icon],
+        onClick: () => {
+          if (held === -1) return;
+          hideQuickMenu();
+          run();
+        },
+      });
+      button.style.left = `${Math.cos(angle) * 68}px`;
+      button.style.top = `${Math.sin(angle) * 68}px`;
+      button.addEventListener("pointerdown", () => {
+        held = setTimeout(() => {
+          held = -1;
+          showQuickMenu(x, y, index);
+        }, 450);
+      });
+      button.addEventListener("pointerup", () => { if (held > 0) clearTimeout(held); });
+      button.addEventListener("pointerleave", () => { if (held > 0) clearTimeout(held); });
+      menu.append(button);
+    });
+  }
+  document.body.append(menu);
+  quickMenu = menu;
+  // A tap anywhere else closes it.
+  setTimeout(() => {
+    const away = (event) => {
+      if (quickMenu !== menu || menu.contains(event.target)) return;
+      hideQuickMenu();
+      document.removeEventListener("pointerdown", away, true);
+    };
+    document.addEventListener("pointerdown", away, true);
+  }, 0);
+}
+
+let opacityPill = null;
+
+// Changes a layer's opacity by sliding anywhere on the canvas, as a two-finger tap on its row starts it.
+function quickOpacity(layer) {
+  closePanel();
+  hideMoreBar();
+  opacityPill?.remove();
+  const text = h("div", {});
+  const show = () => { text.textContent = tr("%1 · %2%", layer.name, Math.round(layerById(layer.id).opacity * 100)); };
+  show();
+  opacityPill = h("div", { className: "opacity-pill" }, text, h("div", { className: "small" }, "Slide left or right. Tap to finish."));
+  document.body.append(opacityPill);
+  let startX = 0;
+  let startOpacity = 1;
+  let travelled = 0;
+  guideTouch = (event, phase) => {
+    if (phase === "down") {
+      startX = event.clientX;
+      startOpacity = layerById(layer.id).opacity;
+      travelled = 0;
+    } else if (phase === "move") {
+      travelled = Math.max(travelled, Math.abs(event.clientX - startX));
+      const opacity = Math.min(1, Math.max(0, startOpacity + (event.clientX - startX) / (innerWidth * 0.6)));
+      editLayers(() => { layerById(layer.id).opacity = opacity; }, { mergeKey: `opacity-${layer.id}`, structural: false });
+      show();
+    } else if (travelled < 8) {
+      guideTouch = null;
+      opacityPill?.remove();
+      opacityPill = null;
+    }
+    return true;
+  };
 }
 
 function layerRow(layer) {
@@ -5891,7 +7149,8 @@ function layerRow(layer) {
     },
   }, layer.mask ? `◐ ${layer.name}` : layer.name,
   // A quiet second line names the blend, so you don't have to open the layer to see it.
-  layer.blend ? h("span", { className: "layer-blend" }, BLEND_MODES[layer.blend]) : null),
+  (layer.blend || layer.reference) ? h("span", { className: "layer-blend" },
+    [layer.blend ? tr(BLEND_MODES[layer.blend]) : null, layer.reference ? tr("Reference") : null].filter(Boolean).join(" · ")) : null),
   h("button", {
     className: "icon", ariaLabel: "Lock transparency", innerHTML: ICONS[layer.alphaLock ? "lock" : "unlock"],
     onClick: (event) => {
@@ -5908,23 +7167,50 @@ function layerRow(layer) {
       refreshLayers();
     },
   }));
-  // Drag the handle up or down to move the layer, a row at a time.
+  // A two-finger tap on the row changes its opacity by sliding on the canvas.
+  const fingers = new Set();
+  let twoFingers = 0;
+  row.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch") return;
+    fingers.add(event.pointerId);
+    if (fingers.size === 2) twoFingers = event.timeStamp;
+  });
+  row.addEventListener("pointerup", (event) => {
+    fingers.delete(event.pointerId);
+    if (twoFingers && event.timeStamp - twoFingers < 350) {
+      twoFingers = 0;
+      fingers.clear();
+      selectLayer(layer);
+      quickOpacity(layer);
+    }
+  });
+  row.addEventListener("pointercancel", () => {
+    fingers.clear();
+    twoFingers = 0;
+  });
+  // Drag the handle to carry the layer; the rows it passes slide aside to show where it lands.
   let startY = 0;
+  let scrolled = 0;
   handle.addEventListener("pointerdown", (event) => {
     event.stopPropagation();
     handle.setPointerCapture(event.pointerId);
     startY = event.clientY;
+    scrolled = 0;
     row.classList.add("dragging");
   });
   handle.addEventListener("pointermove", (event) => {
-    if (handle.hasPointerCapture(event.pointerId)) row.style.transform = `translateY(${toUi(event.clientY - startY)}px)`;
+    if (!handle.hasPointerCapture(event.pointerId)) return;
+    const list = row.parentElement;
+    scrolled += scrollWhileCarrying(list, event.clientY);
+    const shift = toUi(event.clientY - startY) + scrolled;
+    row.style.transform = `translateY(${shift}px)`;
+    makeRoom(list, [row], shift);
   });
   const drop = (event, keep) => {
     if (!handle.hasPointerCapture(event.pointerId)) return;
-    const moved = Math.round(toUi(event.clientY - startY) / (LAYER_ROW + LAYER_GAP));
-    row.style.transform = "";
-    row.classList.remove("dragging");
-    if (keep && moved !== 0) moveLayerTo(layer.id, layers().findIndex((it) => it.id === layer.id) - moved);
+    const shift = toUi(event.clientY - startY) + scrolled;
+    if (keep) dropLayerRow(row.parentElement, layer, row, shift);
+    else refreshLayers();
   };
   handle.addEventListener("pointerup", (event) => drop(event, true));
   handle.addEventListener("pointercancel", (event) => drop(event, false));
@@ -6618,6 +7904,8 @@ function drawOverlay() {
   if (opened) {
     drawModel(c);
     drawFigure(c);
+    drawWarp(c);
+    drawCloneRing(c);
   }
   if (sizeRingShown && opened) {
     c.beginPath();

@@ -18,6 +18,11 @@ public:
     void dab(float fromX, float fromY, float toX, float toY, float radius, float strength,
              LiquifyMode mode, const uint8_t* mask);
 
+    // Bends the picture inside a box, left, top, right, bottom, by a 4 by 4 grid of control points
+    // (x and y each, row by row from the top). The grid spread evenly over the box leaves the
+    // picture as it is; moving points bends it smoothly, as a cubic surface through the box.
+    void warp(const float* box, const float* controls);
+
     const std::vector<float>& vertices() const { return vertices_; }  // x, y, u, v per point.
     const std::vector<uint32_t>& indices() const { return indices_; }
     float x(int column, int row) const { return vertices_[index(column, row)]; }

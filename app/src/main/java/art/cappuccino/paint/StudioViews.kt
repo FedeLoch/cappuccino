@@ -327,3 +327,109 @@ class InkDrop(context: Context, private val icon: android.graphics.drawable.Draw
         icon?.draw(canvas)
     }
 }
+
+/**
+ * The Curves line: drag a point to bend it, tap the line to add a point, and drag a point out of
+ * the square to remove it. The two ends stay at the left and right edges.
+ */
+class CurvesEditor(
+    context: Context,
+    var points: MutableList<FloatArray>,
+    var lineColor: Int,
+    private val changed: () -> Unit,
+) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val pad = 10f * density
+    private val back = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SURFACE_RAISED }
+    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density
+        color = Color.argb(50, 241, 239, 232)
+    }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+        color = ACCENT
+    }
+    private var dragged = -1
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val side = MeasureSpec.getSize(widthMeasureSpec)
+        setMeasuredDimension(side, side)
+    }
+
+    private fun screenX(x: Float) = pad + x * (width - 2 * pad)
+    private fun screenY(y: Float) = pad + (1f - y) * (height - 2 * pad)
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), 12f * density, 12f * density, back)
+        for (quarter in 1..3) {
+            val share = quarter / 4f
+            canvas.drawLine(screenX(share), screenY(0f), screenX(share), screenY(1f), grid)
+            canvas.drawLine(screenX(0f), screenY(share), screenX(1f), screenY(share), grid)
+        }
+        canvas.drawLine(screenX(0f), screenY(0f), screenX(1f), screenY(1f), grid)
+        val table = curveTable(points)
+        val path = Path()
+        for (step in 0..255) {
+            val x = screenX(step / 255f)
+            val y = screenY(table[step] / 255f)
+            if (step == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        line.color = lineColor
+        canvas.drawPath(path, line)
+        for (point in points) {
+            canvas.drawCircle(screenX(point[0]), screenY(point[1]), 6f * density, dot)
+            canvas.drawCircle(screenX(point[0]), screenY(point[1]), 6f * density, ring)
+        }
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        val x = ((event.x - pad) / (width - 2 * pad)).coerceIn(0f, 1f)
+        val y = (1f - (event.y - pad) / (height - 2 * pad)).coerceIn(0f, 1f)
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                parent.requestDisallowInterceptTouchEvent(true)
+                points.sortBy { it[0] }
+                dragged = points.indices.minByOrNull { hypot(screenX(points[it][0]) - event.x, screenY(points[it][1]) - event.y) }
+                    ?.takeIf { hypot(screenX(points[it][0]) - event.x, screenY(points[it][1]) - event.y) < 24f * density } ?: -1
+                if (dragged < 0) {
+                    points.add(floatArrayOf(x, y))
+                    points.sortBy { it[0] }
+                    dragged = points.indexOfFirst { it[0] == x && it[1] == y }
+                }
+                changed()
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                if (dragged < 0) return true
+                val ends = dragged == 0 || dragged == points.size - 1
+                val outside = event.x < -32f * density || event.x > width + 32f * density ||
+                    event.y < -32f * density || event.y > height + 32f * density
+                if (outside && !ends) {
+                    points.removeAt(dragged)
+                    dragged = -1
+                } else {
+                    val point = points[dragged]
+                    point[1] = y
+                    if (!ends) {
+                        val low = points[dragged - 1][0] + 0.01f
+                        val high = points[dragged + 1][0] - 0.01f
+                        point[0] = x.coerceIn(low, max(low, high))
+                    }
+                }
+                invalidate()
+                changed()
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> dragged = -1
+        }
+        invalidate()
+        return true
+    }
+}

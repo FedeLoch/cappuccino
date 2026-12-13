@@ -6,6 +6,7 @@ const GROUP_START = 3;
 const BLEND_KEYS = [
   "norm", "mul ", "scrn", "lddg", "dark", "lite", "sLit", "fsub", "smud",
   "over", "hLit", "div ", "idiv", "diff", "hue ", "sat ", "colr", "lum ",
+  "lbrn", "dkCl", "lgCl", "vLit", "lLit", "pLit", "hMix", "fdiv",
 ];
 
 // A growing big-endian byte buffer, like DataOutputStream over a ByteArrayOutputStream.
@@ -210,6 +211,7 @@ export function writePsd(width, height, layers, merged) {
 const BLENDS = {
   "norm": 0, "mul ": 1, "scrn": 2, "lddg": 3, "dark": 4, "lite": 5, "sLit": 6, "fsub": 7, "smud": 8,
   "over": 9, "hLit": 10, "div ": 11, "idiv": 12, "diff": 13, "hue ": 14, "sat ": 15, "colr": 16, "lum ": 17,
+  "lbrn": 18, "dkCl": 19, "lgCl": 20, "vLit": 21, "lLit": 22, "pLit": 23, "hMix": 24, "fdiv": 25,
 };
 
 class Reader {

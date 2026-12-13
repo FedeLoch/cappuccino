@@ -46,6 +46,7 @@ class ArtworkDocument(
     /** Every layer is a frame of an animation, played at [fps] frames a second. */
     var animation: Boolean = false,
     var fps: Int = DEFAULT_FPS,
+    var playMode: PlayMode = PlayMode.LOOP,
     /** Set for a book cover: its trim, bleed, and spine, for guides and print-ready files. */
     var print: PrintSetup? = null,
     /** The figure guide's body joints and face points, in canvas pixels. Empty when not placed. */
@@ -280,6 +281,16 @@ class ArtworkStore(context: Context) {
         return resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
     }
 
+    /** A new picture in Pictures/Cappuccino to write a file of [mime] type into. */
+    fun exportImageTarget(title: String, mime: String, extension: String): android.net.Uri? {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "$title.$extension")
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Cappuccino")
+        }
+        return resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+    }
+
     /** Removes the project and its references. Its artworks become unsorted. */
     fun deleteProject(id: String) {
         artworks().filter { it.projectId == id }.forEach { moveArtwork(it.id, "") }
@@ -440,6 +451,8 @@ class ArtworkStore(context: Context) {
                 item.optInt("textColor"),
                 item.optBoolean("sticker"),
                 TextStyle.fromJson(item.optJSONObject("textStyle")),
+                item.optBoolean("reference"),
+                item.optInt("hold", 1),
             )
         }.toMutableList()
         return ArtworkDocument(
@@ -486,6 +499,7 @@ class ArtworkStore(context: Context) {
             }.orEmpty(),
             manifest.optBoolean("animation"),
             manifest.optInt("fps", DEFAULT_FPS),
+            runCatching { PlayMode.valueOf(manifest.optString("playMode")) }.getOrDefault(PlayMode.LOOP),
             PrintSetup.fromJson(manifest.optJSONObject("print")),
             floats(manifest.optJSONArray("body")),
             floats(manifest.optJSONArray("face")),
@@ -610,6 +624,8 @@ class ArtworkStore(context: Context) {
                     .put("textColor", layer.textColor)
                     .put("sticker", layer.sticker)
                     .put("textStyle", layer.textStyle.toJson())
+                    .put("reference", layer.reference)
+                    .put("hold", layer.hold)
                     .put("maskTiles", tiles[layer.maskId]?.let { tileJson(it, packs) } ?: JSONObject.NULL),
             )
         }
@@ -647,6 +663,7 @@ class ArtworkStore(context: Context) {
             .put("followedBoards", JSONArray(document.followedBoards))
             .put("animation", document.animation)
             .put("fps", document.fps)
+            .put("playMode", document.playMode.name)
             .put("print", document.print?.toJson())
             .put("symmetryCenter", JSONArray(document.symmetryCenter.map { it.toDouble() }))
             .put("activeLayer", snapshot.activeLayer)
@@ -836,7 +853,7 @@ class ArtworkStore(context: Context) {
             width = width, height = height,
             groups = document.groups.map { it.copy() }.toMutableList(), nextGroupId = document.nextGroupId,
             light = document.light, variationOf = root, followedBoards = document.followedBoards,
-            animation = document.animation, fps = document.fps,
+            animation = document.animation, fps = document.fps, playMode = document.playMode,
         )
         save(
             copy,

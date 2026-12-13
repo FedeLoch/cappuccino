@@ -173,3 +173,119 @@ class ModelPreview(
         canvas.drawBitmap(image, place, paint)
     }
 }
+
+/** Where the warp surface puts a spot of its box, s and t from 0 to 1, as the engine's cubic surface. */
+fun warpPoint(controls: FloatArray, s: Float, t: Float): FloatArray {
+    fun bernstein(i: Int, value: Float): Float {
+        val u = 1f - value
+        return when (i) {
+            0 -> u * u * u
+            1 -> 3f * value * u * u
+            2 -> 3f * value * value * u
+            else -> value * value * value
+        }
+    }
+    var x = 0f
+    var y = 0f
+    for (row in 0 until 4) {
+        for (column in 0 until 4) {
+            val weight = bernstein(column, s) * bernstein(row, t)
+            x += weight * controls[(row * 4 + column) * 2]
+            y += weight * controls[(row * 4 + column) * 2 + 1]
+        }
+    }
+    return floatArrayOf(x, y)
+}
+
+/** The warp's grid over the canvas: the bent surface's lines, and its 16 points to drag. */
+class WarpOverlay(context: Context, private val toScreen: (Float, Float) -> FloatArray, private val controls: FloatArray) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * density
+        color = Color.WHITE
+    }
+    private val shadow = Paint(line).apply {
+        strokeWidth = 3.5f * density
+        color = Color.argb(100, 30, 22, 18)
+    }
+    private val handle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+        color = ACCENT
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val path = android.graphics.Path()
+        for (lineIndex in 0..3) {
+            val fixed = lineIndex / 3f
+            for (direction in 0..1) {
+                for (step in 0..24) {
+                    val moving = step / 24f
+                    val spot = if (direction == 0) warpPoint(controls, moving, fixed) else warpPoint(controls, fixed, moving)
+                    val screen = toScreen(spot[0], spot[1])
+                    if (step == 0) path.moveTo(screen[0], screen[1]) else path.lineTo(screen[0], screen[1])
+                }
+            }
+        }
+        canvas.drawPath(path, shadow)
+        canvas.drawPath(path, line)
+        for (index in 0 until 16) {
+            val screen = toScreen(controls[index * 2], controls[index * 2 + 1])
+            canvas.drawCircle(screen[0], screen[1], 7f * density, handle)
+            canvas.drawCircle(screen[0], screen[1], 7f * density, ring)
+        }
+    }
+
+    /** The point under a touch, within reach of a finger, or -1. */
+    fun pointAt(x: Float, y: Float): Int {
+        var best = -1
+        var bestDistance = 36f * density
+        for (index in 0 until 16) {
+            val screen = toScreen(controls[index * 2], controls[index * 2 + 1])
+            val distance = kotlin.math.hypot(screen[0] - x, screen[1] - y)
+            if (distance < bestDistance) {
+                bestDistance = distance
+                best = index
+            }
+        }
+        return best
+    }
+}
+
+/** The clone tool's source: a ring with a cross where paint is copied from. */
+class CloneRing(
+    context: Context,
+    private val toScreen: (Float, Float) -> FloatArray,
+    private val source: () -> FloatArray?,
+) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val radius = 16f * density
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+        color = Color.WHITE
+    }
+    private val shadow = Paint(line).apply {
+        strokeWidth = 4.5f * density
+        color = Color.argb(110, 30, 22, 18)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val spot = source() ?: return
+        val at = toScreen(spot[0], spot[1])
+        for (paint in listOf(shadow, line)) {
+            canvas.drawCircle(at[0], at[1], radius, paint)
+            canvas.drawLine(at[0] - radius * 0.45f, at[1], at[0] + radius * 0.45f, at[1], paint)
+            canvas.drawLine(at[0], at[1] - radius * 0.45f, at[0], at[1] + radius * 0.45f, paint)
+        }
+    }
+
+    /** Whether a touch at [x], [y] on screen is close enough to grab the ring. */
+    fun near(x: Float, y: Float): Boolean {
+        val spot = source() ?: return false
+        val at = toScreen(spot[0], spot[1])
+        return kotlin.math.hypot(x - at[0], y - at[1]) < radius * 2.2f
+    }
+}

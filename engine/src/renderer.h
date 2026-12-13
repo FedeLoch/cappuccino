@@ -42,6 +42,14 @@ enum class BlendMode {
     kSaturation = 15,
     kColor = 16,
     kLuminosity = 17,
+    kLinearBurn = 18,
+    kDarkerColor = 19,
+    kLighterColor = 20,
+    kVividLight = 21,
+    kLinearLight = 22,
+    kPinLight = 23,
+    kHardMix = 24,
+    kDivide = 25,
 };
 
 struct BrushParams {
@@ -83,6 +91,9 @@ public:
     void readLayerThumbnail(int id, int width, int height, void* pixels);
     void setViewOptions(int mode, int guide);
     bool fillAt(int x, int y, const float* color);
+    // A reference layer: fill and the magic wand find edges on it alone instead of the whole
+    // picture, so you can fill on any layer using your line art. 0 turns it off.
+    void setReferenceLayer(int id) { referenceLayer_ = id; }
     // Previews a layer under a 3x3 row-major transform, or ends the preview when id is 0.
     void setLayerTransform(int id, const float* transform);
     void commitLayerTransform();
@@ -90,6 +101,10 @@ public:
     void liquifyDab(float fromX, float fromY, float toX, float toY, float radius, float strength,
                     LiquifyMode mode);
     void commitLiquify();
+    // Bends the liquify grid with a 4 by 4 warp: box is left, top, right, bottom, then 16 points.
+    void warp(const float* box, const float* controls);
+    // The smallest box around a layer's drawing: left, top, right, bottom. False when it's empty.
+    bool layerBounds(int id, int* box);
     void cancelLiquify();
     // Fills a closed shape on the active layer, and its symmetry copies.
     bool fillPolygon(const float* points, int count, const float* color, float opacity, bool erase,
@@ -117,6 +132,8 @@ public:
     // Previews a filter on the active layer. kind runs from 1, as listed in the shader.
     void setFilter(bool active, int kind, const float* values, const float* color);
     void commitFilter();
+    // The Curves filter's table: 256 entries of red, green, blue, and all-channel output.
+    void setCurves(const uint8_t* table);
     void setSymmetry(int mode, float x, float y);
     // Sets the outlines of the frames guide: left, top, right, bottom for each frame.
     void setFrames(const float* values, int count);
@@ -130,9 +147,17 @@ public:
     // Replaces a region of a layer with premultiplied RGBA, rows from the top, as one undo step
     // unless history is false.
     void placePixels(int id, const Rect& rect, const void* pixels, bool history = true);
+    // Copies the selection, or the whole layer, from the active layer; or with [merged], from
+    // everything you see. [cut] also takes it out of the layer. False when there's nothing to copy.
+    bool copyToClipboard(bool cut, bool merged);
+    // Puts what was copied on a new layer, where it was. False when nothing was copied.
+    bool pasteClipboard(int newId);
+    bool hasClipboard() const { return !clipboard_.empty(); }
     // Clears a layer without an undo step, for content that's redrawn live, such as a 3D model.
     void clearLayerPixels(int id);
 
+    // Clone strokes paint the layer as it was before the stroke, from this far away, in pixels.
+    void setClone(bool on, float offsetX, float offsetY);
     void beginStroke(const BrushParams& brush);
     void drawFront(const float* projection, const float* view, int bufferWidth, int bufferHeight,
                    const Sample* samples, int sampleCount, const Sample* predicted,
@@ -192,6 +217,8 @@ private:
     void refreshSelection();
     void pushFullHistory(const Layer& layer, bool chained = false);
     void bakeMask(Layer& layer);
+    // What fill and the magic wand look at: the reference layer over white, or the whole picture.
+    void readReference(std::vector<uint8_t>& pixels);
     void useHide(const Layer* layer, int unit, GLint useLocation);
     void useFilter(const float* matrix, bool preview, const Layer& layer);
     void drawLiquify(const float* matrix, float opacity, bool clipped, const Layer& layer);
@@ -214,6 +241,10 @@ private:
     std::vector<Layer> layers_;  // Bottom layer first.
     int activeLayer_ = 0;
     GLuint shadowTexture_ = 0;  // The artwork as it was before the current stroke.
+    std::vector<uint8_t> clipboard_;
+    Rect clipboardRect_;
+    bool cloning_ = false;
+    float cloneOffset_[2] = {0.0f, 0.0f};
     GLuint shadowFbo_ = 0;
     GLuint stampProgram_ = 0;
     GLuint fillProgram_ = 0;
@@ -293,6 +324,8 @@ private:
     int filterKind_ = 0;
     float filterValues_[4] = {};
     float filterColor_[3] = {};
+    GLuint curvesTexture_ = 0;
+    int referenceLayer_ = 0;
     bool maskStamps_ = false;
     bool selectionActive_ = false;
     bool showSelectionTint_ = true;
@@ -327,6 +360,7 @@ private:
     Rect strokeDirty_;
     Rect predictedDirty_;
     std::vector<Stamp> stamps_;
+    std::vector<Stamp> strokeStamps_;  // Every stamp of a tapering stroke, so its end can thin on lift.
     std::vector<Stamp> predictedStamps_;
     std::vector<float> vertices_;
     std::vector<HistoryEntry> undo_;

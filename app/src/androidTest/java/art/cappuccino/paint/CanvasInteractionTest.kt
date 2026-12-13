@@ -219,6 +219,14 @@ class CanvasInteractionTest {
             16 to intArrayOf(54, 54, 255), // Color
             17 to intArrayOf(94, 0, 0), // Luminosity
             13 to intArrayOf(255, 0, 255), // Difference
+            18 to intArrayOf(0, 0, 0), // Linear burn
+            19 to intArrayOf(0, 0, 255), // Darker color
+            20 to intArrayOf(255, 0, 0), // Lighter color
+            21 to intArrayOf(255, 0, 0), // Vivid light
+            22 to intArrayOf(0, 0, 255), // Linear light
+            23 to intArrayOf(0, 0, 255), // Pin light
+            24 to intArrayOf(255, 0, 0), // Hard mix
+            25 to intArrayOf(255, 0, 0), // Divide
         )
         onStudio { it.dropColorAt(Color.RED, width / 2f, height / 2f) }
         onStudio {
@@ -384,6 +392,26 @@ class CanvasInteractionTest {
         var body = emptyList<Float>()
         onStudio { body = it.guideBody }
         assertEquals(BODY_JOINTS * 2, body.size)
+    }
+
+    @Test
+    fun fillFollowsTheReferenceLayerEvenWhenItsHidden() {
+        val x = width / 2f
+        val y = height / 2f
+        onStudio { it.setColor(Color.BLACK) }
+        loop(x, y, 160f)
+        settle()
+        onStudio {
+            val lines = it.activeLayer()!!
+            it.toggleReference(lines)
+            it.addLayer()
+        }
+        // Hide the line art: without the reference, a fill would flood the whole canvas.
+        onStudio { it.hideLayerForTest(0) }
+        onStudio { it.dropColorAt(Color.BLACK, x, y) }
+        settle()
+        assertTrue("the fill should land inside the reference's loop", hasInk(x, y))
+        assertTrue("the fill should stop at the reference's line", isPaper(x + 260f, y))
     }
 
     private fun onStudio(action: (MainActivity) -> Unit) {

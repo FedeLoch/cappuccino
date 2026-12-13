@@ -82,6 +82,17 @@ object NativeEngine {
     external fun commitAdjustment(handle: Long, chained: Boolean = false)
     external fun setFrames(handle: Long, values: FloatArray)
     external fun setFilter(handle: Long, active: Boolean, kind: Int, values: FloatArray, color: FloatArray)
+    external fun setCurves(handle: Long, table: ByteArray)
+    /** Clone strokes paint the layer as it was before the stroke, from [dx], [dy] pixels away. */
+    /** Copies (or with [cut], cuts) the selection or layer; [merged] copies everything you see. */
+    external fun copyToClipboard(handle: Long, cut: Boolean, merged: Boolean): Boolean
+    /** Puts what was copied on a new layer [newId], where it was. */
+    external fun pasteClipboard(handle: Long, newId: Int): Boolean
+    external fun setClone(handle: Long, on: Boolean, dx: Float, dy: Float)
+    external fun setReferenceLayer(handle: Long, id: Int)
+    /** The box, left, top, right, bottom, then 16 control points as x and y. */
+    external fun warp(handle: Long, values: FloatArray)
+    external fun layerBounds(handle: Long, id: Int): IntArray?
     external fun commitFilter(handle: Long)
     /** Returns left, top, right, and bottom of what changed, or null when nothing did. */
     external fun takeLayerDirty(handle: Long, id: Int): IntArray?
@@ -112,6 +123,8 @@ object NativeEngine {
         angleJitter: Float,
         shadeJitter: Float,
         hueJitter: Float,
+        followStroke: Boolean,
+        taper: Float,
         tip: ByteArray?,
     )
     external fun drawFront(

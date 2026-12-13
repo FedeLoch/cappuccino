@@ -34,6 +34,38 @@ LiquifyMesh::LiquifyMesh(int width, int height, int cell)
     }
 }
 
+void LiquifyMesh::warp(const float* box, const float* controls) {
+    const float width = std::max(box[2] - box[0], 1.0f);
+    const float height = std::max(box[3] - box[1], 1.0f);
+    const auto bernstein = [](int i, float t) {
+        const float u = 1.0f - t;
+        switch (i) {
+            case 0: return u * u * u;
+            case 1: return 3.0f * t * u * u;
+            case 2: return 3.0f * t * t * u;
+            default: return t * t * t;
+        }
+    };
+    for (size_t at = 0; at < vertices_.size(); at += 4) {
+        const float sourceX = vertices_[at + 2] * width_;
+        const float sourceY = vertices_[at + 3] * height_;
+        const float s = std::clamp((sourceX - box[0]) / width, 0.0f, 1.0f);
+        const float t = std::clamp((sourceY - box[1]) / height, 0.0f, 1.0f);
+        // Outside the box, points follow the nearest edge of the surface by the same offset.
+        float x = sourceX - (box[0] + s * width);
+        float y = sourceY - (box[1] + t * height);
+        for (int row = 0; row < 4; ++row) {
+            for (int column = 0; column < 4; ++column) {
+                const float weight = bernstein(column, s) * bernstein(row, t);
+                x += weight * controls[(row * 4 + column) * 2];
+                y += weight * controls[(row * 4 + column) * 2 + 1];
+            }
+        }
+        vertices_[at] = x;
+        vertices_[at + 1] = y;
+    }
+}
+
 void LiquifyMesh::dab(float fromX, float fromY, float toX, float toY, float radius, float strength,
                       LiquifyMode mode, const uint8_t* mask) {
     if (radius <= 0.0f) return;
