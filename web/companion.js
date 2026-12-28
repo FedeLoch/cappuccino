@@ -30,6 +30,13 @@ const ROSETTA_SCALE = 0.72;
 const ROSETTA_LINES = [[26, 36], [7, 34], [-12, 24]];
 const PEEK_FACE_SHIFT = 12;
 const HAND_TILT = 20;
+const BREATH_SPEED = 1.5;
+const BREATH_DEPTH = 0.018;
+const GLANCE_MS = 1800;
+const GLANCE_REACH = 3.6;
+const CHEER_MS = 2600;
+const HOP = 14;
+const calmMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 // The looks, by the names Android saves in the "mascot" preference.
 export const LOOKS = [
@@ -89,6 +96,10 @@ export class Companion {
     this.blinking = false;
     this.motionTime = 0;
     this.peekShare = 0;
+    // Where the eyes are, from -1 to 1 each way, and where they're heading.
+    this.gaze = [0, 0];
+    this.gazeTo = [0, 0];
+    this.hop = 0;
     this.still = still;  // Rests the steam, as while you draw.
     if (blink) {
       const blinkNow = () => {
@@ -98,10 +109,11 @@ export class Companion {
         setTimeout(blinkNow, this.blinking ? BLINK_MS : BLINK_EVERY_MS);
       };
       setTimeout(blinkNow, BLINK_EVERY_MS);
-      // Keeps the flat white's steam moving.
+      // Breathing, glances, and steam. It rests whenever nothing should compete with your stroke.
       const motion = () => {
         if (!this.canvas.isConnected) return;
-        if (this.look === "FLAT_WHITE" && !this.still) {
+        if (!this.still && !this.canvas.hidden && !calmMotion.matches && (this.mood !== "nap" || this.look === "FLAT_WHITE")) {
+          this.gaze = this.gaze.map((at, i) => at + (this.gazeTo[i] - at) * 0.4);
           this.motionTime += MOTION_MS / 1000;
           this.draw();
         }
@@ -131,6 +143,34 @@ export class Companion {
     this.draw();
   }
 
+  // Looks for a moment toward something dx and dy away on screen, such as your last stroke.
+  glance(dx, dy) {
+    const reach = Math.hypot(dx, dy);
+    if (reach < 1) return;
+    this.gazeTo = [dx / reach, dy / reach];
+    clearTimeout(this.lookAhead);
+    this.lookAhead = setTimeout(() => { this.gazeTo = [0, 0]; }, GLANCE_MS);
+  }
+
+  // Hops with joy, then goes back to resting.
+  cheer() {
+    this.setMood("cheer");
+    clearTimeout(this.calmDown);
+    this.calmDown = setTimeout(() => { if (this.mood === "cheer") this.setMood("idle"); }, CHEER_MS);
+    if (calmMotion.matches) return;
+    const start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, Math.max(0, now - start) / (CHEER_MS / 3));
+      this.hop = Math.abs(Math.sin(t * 2 * Math.PI)) * (1 - t * 0.5);
+      // The whole canvas hops, so its top isn't cut off.
+      this.canvas.style.translate = t < 1 ? `0 ${-this.hop * HOP}px` : "";
+      if (t === 1) this.hop = 0;
+      this.draw();
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
   setLook(look) {
     this.look = look;
     this.draw();
@@ -148,6 +188,11 @@ export class Companion {
     c.clearRect(0, 0, width, this.canvas.height);
     c.translate(width / 2, this.canvas.height / 2);
     c.scale(width / 120, width / 120);
+    // A breath rises from the ground, and a hop stretches a little on the way up.
+    const breath = this.still || this.mood === "nap" || this.peekShare > 0 ? 0 : Math.sin(this.motionTime * BREATH_SPEED) * BREATH_DEPTH;
+    c.translate(0, 46);
+    c.scale(1 - breath * 0.6 - this.hop * 0.04, 1 + breath + this.hop * 0.05);
+    c.translate(0, -46);
     c.lineWidth = 3.5;
     c.lineCap = "round";
     c.lineJoin = "round";
@@ -324,6 +369,18 @@ export class Companion {
       c.fillStyle = SPARKLE;
       this.dot(42 - PEEK_FACE_SHIFT * this.peekShare, -42, 8);
       return;
+    } else if (this.mood === "cheer") {
+      ellipsePath(c, -19, y - 5, -7, y + 7, 200, 140);
+      c.stroke();
+      ellipsePath(c, 7, y - 5, 19, y + 7, 200, 140);
+      c.stroke();
+      ellipsePath(c, -8, y + 4, 8, y + 20, 0, 180);
+      c.fill();
+      c.fillStyle = SPARKLE;
+      this.dot(42, -38, 5);
+      this.dot(-43, -30, 3.5);
+      this.dot(48, -20, 3);
+      return;
     } else if (this.mood === "thinking") {
       this.dot(-10, y - 4, 4.5);
       this.dot(16, y - 4, 4.5);
@@ -333,8 +390,10 @@ export class Companion {
       line(-18, y, -8, y);
       line(8, y, 18, y);
     } else {
-      this.dot(-13, y, 4.5);
-      this.dot(13, y, 4.5);
+      const x = this.gaze[0] * GLANCE_REACH;
+      const up = y + this.gaze[1] * GLANCE_REACH;
+      this.dot(-13 + x, up, 4.5);
+      this.dot(13 + x, up, 4.5);
     }
     ellipsePath(c, -8, y + 4, 8, y + 18, 30, 120);
     c.stroke();

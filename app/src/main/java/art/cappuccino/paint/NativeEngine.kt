@@ -125,6 +125,9 @@ object NativeEngine {
         hueJitter: Float,
         followStroke: Boolean,
         taper: Float,
+        wet: Float,
+        paper: Int,
+        paperDepth: Float,
         tip: ByteArray?,
     )
     external fun drawFront(

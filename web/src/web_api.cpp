@@ -192,7 +192,8 @@ EMSCRIPTEN_KEEPALIVE void cap_begin_stroke(float diameter, float red, float gree
                                            int eraser, int smudge, float pressureGamma,
                                            float scatter, float sizeJitter, float angleJitter,
                                            float shadeJitter, float hueJitter, int useTip,
-                                           int alphaLock, int followStroke, float taper) {
+                                           int alphaLock, int followStroke, float taper,
+                                           float wet, int paper, float paperDepth) {
     BrushParams brush;
     brush.diameter = diameter;
     brush.color[0] = red;
@@ -210,6 +211,9 @@ EMSCRIPTEN_KEEPALIVE void cap_begin_stroke(float diameter, float red, float gree
     brush.shape.hueJitter = hueJitter;
     brush.shape.followStroke = followStroke != 0;
     brush.shape.taper = taper;
+    brush.wet = wet;
+    brush.paper = paper;
+    brush.paperDepth = paperDepth;
     brush.hardness = hardness;
     brush.grain = grain;
     brush.eraser = eraser != 0;

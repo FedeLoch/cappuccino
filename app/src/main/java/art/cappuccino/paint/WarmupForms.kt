@@ -57,16 +57,21 @@ private fun sphere(name: String, sun: SunSpot, cx: Float, cy: Float, r: Float): 
     ) { canvas, width, height, fill, _ -> canvas.drawCircle(cx * width, cy * height, r * min(width, height), fill) }
 }
 
-/** A cube seen from slightly above, with its top, left, and right faces. */
-private fun cube(sun: SunSpot, cx: Float, cy: Float, size: Float): LightForm {
+/** The outlines of a cube's top, left, and right faces. */
+internal fun cubeFaces(cx: Float, cy: Float, size: Float): List<FloatArray> {
     val rise = size * 0.55f
     val side = size * 1.36f
     val top = cy - (rise * 2 + side) / 2f
-    val faces = listOf(
+    return listOf(
         floatArrayOf(cx, top, cx + size, top + rise, cx, top + rise * 2, cx - size, top + rise),
         floatArrayOf(cx - size, top + rise, cx, top + rise * 2, cx, top + rise * 2 + side, cx - size, top + rise + side),
         floatArrayOf(cx, top + rise * 2, cx + size, top + rise, cx + size, top + rise + side, cx, top + rise * 2 + side),
     )
+}
+
+/** A cube seen from slightly above, with its top, left, and right faces. */
+private fun cube(sun: SunSpot, cx: Float, cy: Float, size: Float): LightForm {
+    val faces = cubeFaces(cx, cy, size)
     val names = listOf("top face", "left face", "right face")
     val normals = listOf(0f to -1f, -0.89f to 0.45f, 0.89f to 0.45f)
     return LightForm(
@@ -193,7 +198,7 @@ internal fun drawLightForms(canvas: Canvas, forms: List<LightForm>, width: Float
     }
 }
 
-private fun meanOver(work: WarmupWork, bounds: FloatArray, inside: (Float, Float) -> Boolean, value: (Int, Int) -> Float): Float? {
+internal fun meanOver(work: WarmupWork, bounds: FloatArray, inside: (Float, Float) -> Boolean, value: (Int, Int) -> Float): Float? {
     var total = 0f
     var count = 0
     val left = (bounds[0] * work.width).toInt().coerceIn(0, work.width - 1)
@@ -215,9 +220,9 @@ private fun untouched(value: Float) = abs(value - FORM_LUMINANCE) < 0.02f
 internal val FORM_LUMINANCE = 0.772f
 
 /** What's wrong with one form: a plane that should be lighter than another, or too little contrast. */
-private class FormCheck(val form: LightForm, val planes: List<Float>, val brighter: Plane?, val dimmer: Plane?, val spread: Float, val painted: Boolean)
+internal class FormCheck(val form: LightForm, val planes: List<Float>, val brighter: Plane?, val dimmer: Plane?, val spread: Float, val painted: Boolean)
 
-private fun check(work: WarmupWork, form: LightForm): FormCheck {
+internal fun check(work: WarmupWork, form: LightForm): FormCheck {
     val values = form.planes.map { plane -> meanOver(work, plane.bounds, plane.contains, work::luminance) ?: 1f }
     val facing = form.planes.map { it.normalX * form.sun.x + it.normalY * form.sun.y }
     val wrong = form.planes.indices.flatMap { lit -> form.planes.indices.map { lit to it } }
@@ -231,7 +236,7 @@ private fun check(work: WarmupWork, form: LightForm): FormCheck {
 }
 
 /** The cast shadow's spot: on the ground beside the form, away from its sun. */
-private fun castArea(form: LightForm): FloatArray {
+internal fun castArea(form: LightForm): FloatArray {
     val floor = form.planes.maxOf { it.bounds[3] }
     val away = -form.sun.x
     val from = min(form.center.x, form.center.x + away * form.radius * 1.8f) - if (away == 0f) form.radius else 0f
@@ -279,7 +284,7 @@ internal fun lightFormsReview(work: WarmupWork, kind: WarmupKind): WarmupReview 
 internal class Feature(val contours: List<List<Spot>>, val lit: Plane, val shade: Plane)
 
 /** Points along a smooth curve through [points], for drawing and comparing with your line. */
-private fun smooth(vararg points: Spot, samples: Int = 16): List<Spot> {
+internal fun smooth(vararg points: Spot, samples: Int = 16): List<Spot> {
     val result = ArrayList<Spot>()
     for (index in 0 until points.size - 1) {
         val p0 = points[max(0, index - 1)]

@@ -1,5 +1,7 @@
 #include <jni.h>
 
+#include <algorithm>
+
 #include <vector>
 
 #include <cstring>
@@ -297,9 +299,10 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setFrames(JNIEnv* 
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setFilter(
     JNIEnv* env, jobject, jlong handle, jboolean active, jint kind, jfloatArray values,
     jfloatArray color) {
-    const FloatArray filterValues(env, values);
+    float filterValues[8] = {};
+    env->GetFloatArrayRegion(values, 0, std::min<jsize>(8, env->GetArrayLength(values)), filterValues);
     const FloatArray filterColor(env, color);
-    renderer(handle)->setFilter(active, kind, filterValues.get(), filterColor.get());
+    renderer(handle)->setFilter(active, kind, filterValues, filterColor.get());
 }
 
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_warp(JNIEnv* env, jobject, jlong handle,
@@ -407,7 +410,7 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_beginStroke(
     jfloat flow, jfloat minScale, jfloat spacingRatio, jfloat pressureFlow, jfloat hardness,
     jfloat grain, jboolean eraser, jboolean alphaLock, jboolean smudge, jfloat pressureGamma,
     jfloat scatter, jfloat sizeJitter, jfloat angleJitter, jfloat shadeJitter, jfloat hueJitter,
-    jboolean followStroke, jfloat taper, jbyteArray tip) {
+    jboolean followStroke, jfloat taper, jfloat wet, jint paper, jfloat paperDepth, jbyteArray tip) {
     cappuccino::BrushParams brush;
     brush.diameter = diameter;
     brush.color[0] = red;
@@ -430,6 +433,9 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_beginStroke(
     brush.shape.hueJitter = hueJitter;
     brush.shape.followStroke = followStroke;
     brush.shape.taper = taper;
+    brush.wet = wet;
+    brush.paper = paper;
+    brush.paperDepth = paperDepth;
     if (tip != nullptr) {
         brush.tip.resize(env->GetArrayLength(tip));
         env->GetByteArrayRegion(tip, 0, static_cast<jsize>(brush.tip.size()),

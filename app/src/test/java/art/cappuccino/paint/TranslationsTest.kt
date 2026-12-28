@@ -50,7 +50,9 @@ class TranslationsTest {
             Light.entries.map { it.label } + CompanionLook.entries.map { it.label } +
             GUIDES.filter { it != "None" } + CANVAS_PRESETS.map { it.label } + LIQUIFY_TOOLS + FILTERS.map { it.label } + FILTERS.map { it.about } + LIGHT_DIRECTIONS + BODY_LANDMARKS.map { it.second } + FACE_LEVELS.map { it.second } + MANNEQUIN_POSES.map { it.first } +
             FILTERS.flatMap { kind -> kind.sliders.map { it.label } } + STARTER_PALETTES_NAMES + HARMONY_NAMES +
-            WARMUPS.flatMap { listOf(it.title, it.steps, it.purpose) } + WARMUP_GROUPS + SUN_SPOTS.map { it.name } + FORM_WORDS +
+            WARMUPS.flatMap { listOf(it.title, it.steps, it.purpose, it.watch) } + LEVEL_NAMES + WARMUP_GROUPS + SUN_SPOTS.map { it.name } + FORM_WORDS +
+            PAPERS + DAY_HOURS + VIEW_CHECKS.map { it.second } + VIEW_CHECKS.map { it.third }.filter { it.isNotEmpty() } + FILTER_GROUPS.map { it.first } +
+            LIGHT_MOODS.flatMap { listOf(it.name, it.about) } + LIGHT_STEPS + (CHARACTER_LAYERS + ENVIRONMENT_LAYERS).map { it.name } +
             listOf("Palette", "Values", "Composition", "Silhouette", "Mood", "Light", "Perspective", "Next step", "Progress")
         val missing = names.filter { it !in SPANISH }
         assertTrue("Missing Spanish: $missing", missing.isEmpty())

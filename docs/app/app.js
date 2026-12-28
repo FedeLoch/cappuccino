@@ -21,16 +21,20 @@ import { WarmupLayout, WarmupWork, drawWarmupGuide, singleSun, warmupReview } fr
 import {
   applyUiScale, askSheet, choiceSheet, confirmSheet, creamChip, h, pixelRatio, say as sayNote, sheet, svg, toUi, uiScale, viewHeight, viewWidth,
 } from "./ui.js";
-import { Home, warmupPicker } from "./home.js";
+import { Home, lessonSheet, warmupPicker } from "./home.js";
+import { LEVEL_NAMES, PASSING_SCORE, levelsOf, practice } from "./lessons.js";
 import {
   BOARD_PURPOSES, PURPOSE_LABELS, ReferenceWindow, STARRED_FILTER, chooseBoard, chooseSketchbook, decodeReference,
   aspectReferences, extractPalette, filterReferences, fitReferenceWidth, referenceBlocks, referenceOptions, referencePreview,
 } from "./references.js";
 import { REFERENCE_PROFILE_SIZE, compareWithReferences, profileImage } from "./match.js";
+import {
+  LIGHT_MOODS, LIGHT_STEPS, fromOklch, lightBall, lightSteps, mixGrid, mostChroma, toOklch,
+} from "./pigment.js";
 import { reshapeShape, shapeAnchors, snapShape } from "./shapes.js";
 import {
-  BODY_JOINTS, FACE_POINTS, MANNEQUIN_POSES, analyzeBody, analyzeFace, defaultBody, defaultFace, drawFigureGuide,
-  facePlace, faceTurn, liftBody, moveJoint,
+  BODY_JOINTS, FACE_POINTS, MANNEQUIN_POSES, PoseSession, analyzeBody, analyzeFace, defaultBody, defaultFace, drawFigureGuide,
+  facePlace, faceTurn, liftBody, moveJoint, poseView,
 } from "./figure.js";
 import { DEFAULT_STYLE, SYSTEM_FONTS, cssFont, drawLettering, fontKey, importedFontNames, loadFont } from "./lettering.js";
 import {
@@ -54,6 +58,20 @@ const REPEAT_MS = 150;
 const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 32;
 const TEXT_COLOR = "#F1EFE8";
+// The papers a brush can catch on, in the engine's order.
+const PAPERS = ["None", "Sketch", "Cold press", "Canvas", "Rough"];
+// Ways to look at the artwork, by the engine's number, and what each one is for.
+const VIEW_CHECKS = [
+  [0, "Color", ""],
+  [5, "Squint", "Only the big shapes stay. If it still reads, the design is strong."],
+  [1, "Gray", "Values without color. Most of an image's strength lives here."],
+  [2, "2 values", "Light against dark, as in a notan study."],
+  [3, "3 values", "Dark, middle, and light: your big value groups."],
+  [6, "Value zones", "Eight steps of value, each in its own color, so close values show apart."],
+  [7, "Temperature", "Orange leans warm and blue leans cool. Warm light wants cool shadows."],
+  [8, "Saturation", "White is strongest. Keep it where you want the eye to land."],
+  [4, "Print", "A close guide to CMYK print. Real results depend on the printer and paper."],
+];
 const GUIDES = ["None", "Thirds", "Golden", "Grid", "Isometric", "Views", "Frames"];
 const STARTER_PALETTES = [
   ["Warm dusk", ["#2B1B2E", "#6D2E46", "#C8553D", "#F28F3B", "#FFD5C2"]],
@@ -61,7 +79,7 @@ const STARTER_PALETTES = [
   ["Earth tones", ["#3A2E27", "#6B4F3A", "#A47148", "#C9A66B", "#EFE3C8"]],
   ["Skin range", ["#4A2C22", "#8D5A3B", "#C68863", "#E8B896", "#F9DCC4"]],
 ];
-const LEFT_PANELS = new Set(["references", "view", "tools", "sticker", "variants", "gestures", "history", "versions"]);
+const LEFT_PANELS = new Set(["references", "view", "tools", "sticker", "variants", "gestures", "history", "versions", "poses"]);
 // The bar button each panel opens from, so a panel opens on the side its button now sits.
 const PANEL_BUTTONS = {
   brushes: "brushes", erasers: "eraser", layers: "layers", references: "references", view: "view", tools: "tools",
@@ -136,7 +154,7 @@ const recentColors = loadPreference("recentColors", []);
 let pickFromLayer = loadPreference("pickFromLayer", false);
 const toolSettings = new Map();  // Brush id -> size, opacity, and stabilizer.
 let brushTab = "";
-let brushFeelOpen = false;
+let brushPage = 0;  // 0 library, 1 look, 2 feel.
 let colorTab = 0;
 let viewMode = 0;
 let guide = 0;
@@ -464,7 +482,9 @@ function strokeColor(kind, base = color, random = Math.random) {
 function beginStroke(kind, x = 0, y = 0) {
   const settings = settingsFor(kind);
   const rgb = hexToRgb(strokeColor(kind));
-  if (kind.tip) engine.HEAPU8.set(kind.tip, tipPointer);
+  const tip = shapeTipFor(kind) || kind.tip;
+  const surface = surfaceFor(kind);
+  if (tip) engine.HEAPU8.set(tip, tipPointer);
   speedLevel = 0;
   speedLast = null;
   // Clone strokes copy from the ring; the first stroke after placing it fixes how far away it is.
@@ -478,8 +498,9 @@ function beginStroke(kind, x = 0, y = 0) {
     pressureGamma(kind), kind.scatter, kind.sizeJitter, kind.angleJitter,
     // Each dab's lightness and hue change, raised by the brush's color variety.
     kind.eraser ? kind.shadeJitter : Math.max(kind.shadeJitter, colorVariety(kind) * 0.1),
-    kind.eraser ? kind.hueJitter : Math.max(kind.hueJitter, colorVariety(kind) * 0.25), kind.tip ? 1 : 0, alphaLocked() ? 1 : 0, kind.followStroke ? 1 : 0,
+    kind.eraser ? kind.hueJitter : Math.max(kind.hueJitter, colorVariety(kind) * 0.25), tip ? 1 : 0, alphaLocked() ? 1 : 0, followsStroke(kind) ? 1 : 0,
     kind.mode === "paint" ? brushTaper(kind) : 0,
+    kind.mode === "paint" && !kind.eraser ? surface.wet : 0, surface.paper, surface.depth,
   );
   strokeKind = kind;
   strokePath = kind.eraser ? null : [];
@@ -490,6 +511,81 @@ function beginStroke(kind, x = 0, y = 0) {
   strokeHadSamples = false;
   assistOrigin = null;
   assistLine = NaN;
+}
+
+// --- Brush shapes, as shapeTip() in Model.kt ----------------------------------------------------
+
+const BRUSH_SHAPES = ["Own", "Round", "Square", "Flat", "Oval", "Triangle", "Star", "Leaf", "Bristles"];
+const BRISTLES = [[-0.88, 0.06, 0.13], [-0.6, -0.08, 0.16], [-0.3, 0.07, 0.14], [0, -0.05, 0.17], [0.3, 0.08, 0.13], [0.58, -0.06, 0.16], [0.86, 0.04, 0.12]];
+
+// How far a point is outside a shape, negative inside, where 1 is the brush's radius.
+function shapeDistance(shape, x, y) {
+  const ax = Math.abs(x);
+  const ay = Math.abs(y);
+  switch (shape) {
+    case "Square": return Math.max(ax, ay) - 0.82;
+    case "Flat": return Math.max(ax - 1, ay - 0.2);
+    case "Oval": return (Math.hypot(x, y * 2) - 1) * 0.5;
+    case "Triangle": return Math.max(ax * Math.sqrt(3) / 2 + y / 2, -y) - 0.5;
+    case "Star": {
+      const turn = Math.atan2(y, x) + Math.PI / 2;
+      const spoke = 2 * Math.PI / 5;
+      const within = Math.abs((((turn % spoke) + spoke) % spoke) - spoke / 2) / (spoke / 2);
+      return (Math.hypot(x, y) - (0.42 + 0.58 * within * within)) * 0.6;
+    }
+    case "Leaf": return Math.max(Math.hypot(x, y - 0.75), Math.hypot(x, y + 0.75)) - 1.25;
+    case "Bristles": return Math.min(...BRISTLES.map(([bx, by, r]) => Math.hypot(x - bx, y - by) - r));
+    default: return Math.hypot(x, y) - 1;
+  }
+}
+
+// A tip in one of BRUSH_SHAPES; softness from 0 to 1 blurs its edge, so soft brushes stay soft.
+function shapeTip(shape, softness) {
+  const edge = 0.04 + Math.min(1, Math.max(0, softness)) * 0.45;
+  const tip = new Uint8Array(TIP_SIZE * TIP_SIZE);
+  for (let i = 0; i < tip.length; i++) {
+    const x = ((i % TIP_SIZE) + 0.5 - TIP_SIZE / 2) / (0.42 * TIP_SIZE);
+    const y = (Math.floor(i / TIP_SIZE) + 0.5 - TIP_SIZE / 2) / (0.42 * TIP_SIZE);
+    const coverage = Math.min(1, Math.max(0, (edge - shapeDistance(shape, x, y)) / (2 * edge)));
+    tip[i] = Math.floor(coverage * coverage * (3 - 2 * coverage) * 255);
+  }
+  return tip;
+}
+
+const shapeTips = new Map();
+// The shape you picked for a brush, or null to paint with its own tip.
+function shapeTipFor(kind) {
+  const shape = loadPreference(`shape-${kind.id}`, "Own");
+  if (shape === "Own") return null;
+  const key = `${shape}:${kind.hardness}`;
+  if (!shapeTips.has(key)) shapeTips.set(key, shapeTip(shape, 1 - kind.hardness));
+  return shapeTips.get(key);
+}
+
+// How a brush meets what's under it: how wet it is, its paper, and how much grain shows, as you set
+// it or as the brush comes.
+const surfaceFor = (kind) => loadPreference(`surface-${kind.id}`, null)
+  || { wet: kind.wet ?? 0, paper: kind.paper ?? 0, depth: kind.paperDepth ?? 0.8 };
+
+const followsStroke = (kind) => loadPreference(`follow-${kind.id}`, !!kind.followStroke);
+
+// The shapes a brush can paint with, each as a small picture of its tip.
+function shapeRow(kind) {
+  const current = loadPreference(`shape-${kind.id}`, "Own");
+  return h("div", { className: "shape-grid" }, BRUSH_SHAPES.map((shape) => {
+    const tip = shape === "Own" ? kind.tip || shapeTip("Round", 1 - kind.hardness) : shapeTip(shape, 1 - kind.hardness);
+    const picture = h("canvas", { width: TIP_SIZE, height: TIP_SIZE });
+    const image = new ImageData(TIP_SIZE, TIP_SIZE);
+    for (let i = 0; i < tip.length; i++) image.data.set([241, 239, 232, tip[i]], i * 4);
+    picture.getContext("2d").putImageData(image, 0, 0);
+    return h("button", {
+      className: shape === current ? "shape-tile on" : "shape-tile", ariaLabel: shape,
+      onClick: () => {
+        savePreference(`shape-${kind.id}`, shape);
+        rerender();
+      },
+    }, picture, h("span", {}, shape));
+  }));
 }
 
 // --- Drawing Assist, as assist() in CanvasView ------------------------------------------------
@@ -1065,6 +1161,8 @@ function finishPointer(event, cancelled) {
       endStroke();
     }
     fadeChrome(1);
+    const [restX, restY] = placeCompanion();
+    companion.glance(toUi(event.clientX) - restX - 28, toUi(event.clientY) - restY - 28);
     scheduleNap();
     return;
   }
@@ -1437,7 +1535,7 @@ function hideMoreBar() {
 }
 
 // The bar button to light for a panel: its own, or the one whose panel opened it.
-const PANEL_MARKS = { ...PANEL_BUTTONS, filter: "layers", adjust: "layers", figure: "study", model: "study" };
+const PANEL_MARKS = { ...PANEL_BUTTONS, filter: "layers", adjust: "layers", figure: "study", model: "study", poses: "study" };
 
 // Lights each bar button that's in use: the tool you paint with, the button whose panel is open,
 // More while its bar shows, and Layers in the accent while you paint on a mask, as markBars() on Android.
@@ -1881,7 +1979,14 @@ let panelBuilder = null;
 function togglePanel(key, build) {
   const reopen = panelKey !== key;
   closePanel();
-  if (reopen) showPanel(key, build);
+  if (!reopen) return;
+  showPanel(key, build);
+  // A panel grows softly out of the corner its button is in.
+  if (key !== "companion") {
+    panel.style.transformOrigin = panel.classList.contains("left") ? "top left" : "top right";
+    panel.animate([{ opacity: 0, transform: "scale(0.96)" }, { opacity: 1, transform: "none" }],
+      { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 150, easing: "ease-out" });
+  }
 }
 
 function showPanel(key, build) {
@@ -1919,6 +2024,7 @@ function closePanel() {
     queueCompose();
   }
   if (panelKey === "filter") {
+    stopPlacingFilter();
     engine._cap_set_filter(0, 0, 0, 0, 0);
     queueCompose();
   }
@@ -1993,12 +2099,12 @@ function brushPanel() {
         className: "icon", ariaLabel: "New brush", innerHTML: ICONS.add,
         onClick: () => openBrushEditor(null),
       })),
-    segmented(["Library", "Feel"], brushFeelOpen ? 1 : 0, (index) => {
-      brushFeelOpen = index === 1;
+    segmented(["Library", "Look", "Feel"], brushPage, (index) => {
+      brushPage = index;
       rerender();
     }));
-  if (brushFeelOpen) {
-    body.append(...brushFeel(brush));
+  if (brushPage > 0) {
+    body.append(...(brushPage === 1 ? brushLook(brush) : brushFeel(brush)));
     return body;
   }
   body.append(
@@ -2016,7 +2122,37 @@ function brushPanel() {
   return body;
 }
 
-// How the brush you're on responds: its color variety first, then pressure, speed, and tilt.
+// What the brush you're on puts down: its color variety, tip, wetness, and paper.
+function brushLook(kind) {
+  const surface = { ...surfaceFor(kind) };
+  const change = () => savePreference(`surface-${kind.id}`, surface);
+  return [
+    gap(h("div", { className: "subtitle" }, kind.label)),
+    gap(varietyRow(kind)),
+    gap(h("div", { className: "small" }, "Shape")),
+    shapeRow(kind),
+    gap(segmented(["Turn with the pen", "Turn with the stroke"], followsStroke(kind) ? 1 : 0, (index) => {
+      savePreference(`follow-${kind.id}`, index === 1);
+      rerender();
+    })),
+    kind.mode === "paint" && !kind.eraser ? toolSlider("Wet: mixes with the paint under it", Math.round(surface.wet * 100), (value) => {
+      surface.wet = value / 100;
+      change();
+    }) : "",
+    gap(h("div", { className: "small" }, "Paper")),
+    segmented(PAPERS, surface.paper, (index) => {
+      surface.paper = index;
+      change();
+      rerender();
+    }),
+    surface.paper > 0 ? toolSlider("Grain: press harder to fill it in", Math.round(surface.depth * 100), (value) => {
+      surface.depth = value / 100;
+      change();
+    }) : "",
+  ];
+}
+
+// How the brush you're on answers your hand: steadiness, taper, speed, tilt, and pressure.
 function brushFeel(kind) {
   const settings = settingsFor(kind);
   const points = pressurePoints(kind).map((point) => point.slice());
@@ -2027,7 +2163,6 @@ function brushFeel(kind) {
   if (kind.custom) chips.push(smallChip("Edit", false, () => openBrushEditor(kind)), smallChip("Delete", false, () => deleteBrush(kind)));
   return [
     gap(h("div", { className: "subtitle" }, kind.label)),
-    gap(varietyRow(kind)),
     toolSlider("Stabilizer", Math.round(settings.stabilizer * 100), (value) => {
       settings.stabilizer = value / 100;
     }),
@@ -2370,13 +2505,12 @@ function viewPanel() {
   return h("div", { className: "column" },
     h("div", { className: "title" }, "Art direction"),
     gap(h("div", { className: "small" }, "Check your image")),
-    segmented(["Color", "Gray", "2 values", "3 values", "Print"], viewMode, (index) => {
-      viewMode = index;
+    h("div", { className: "chip-grid" }, VIEW_CHECKS.map(([mode, name]) => smallChip(name, viewMode === mode, () => {
+      viewMode = mode;
       apply();
       rerender();
-    }),
-    viewMode === 4 && gap(h("div", { className: "small" },
-      "A close guide to CMYK print. Real results depend on the printer and paper.")),
+    }))),
+    viewMode > 0 && gap(h("div", { className: "small" }, VIEW_CHECKS.find(([mode]) => mode === viewMode)[2])),
     gap(h("div", { className: "small" }, "Composition")),
     gap(h("div", { className: "chips" }, GUIDES.map((name, index) =>
       smallChip(name === "None" ? "Off" : name, guide === index, () => {
@@ -2659,8 +2793,9 @@ const BRUSH_SHAPE = [
 ];
 
 function draftBrush(source, name, shape) {
+  const surface = surfaceFor(source);
   return {
-    ...source, ...shape,
+    ...source, ...shape, wet: surface.wet, paper: surface.paper, paperDepth: surface.depth,
     id: editingBrush?.id || crypto.randomUUID(), label: name.trim() || "My brush",
     size: source.size, eraser: false, mode: "paint", tip: draftTip, custom: true,
   };
@@ -2793,7 +2928,7 @@ function drawCloneRing(c) {
 
 const BRUSH_FORMAT = "cappuccino-brush";
 const BRUSH_FIELDS = ["minScale", "spacing", "flow", "pressureFlow", "hardness", "grain", "scatter", "sizeJitter",
-  "angleJitter", "shadeJitter", "hueJitter", "strokeJitter", "taper"];
+  "angleJitter", "shadeJitter", "hueJitter", "strokeJitter", "taper", "wet", "paper", "paperDepth"];
 
 function exportBrush(kind) {
   const json = { format: BRUSH_FORMAT, version: 1, label: kind.label, size: kind.size, followStroke: !!kind.followStroke };
@@ -2821,6 +2956,8 @@ function brushFromJson(text) {
     tip: tip && tip.length === TIP_SIZE * TIP_SIZE ? tip : null, followStroke: !!item.followStroke,
   };
   for (const field of BRUSH_FIELDS) kind[field] = Number(item[field] ?? 0);
+  kind.paper = Math.min(PAPERS.length - 1, Math.max(0, Math.round(kind.paper)));
+  kind.paperDepth = Number(item.paperDepth ?? 0.8);
   kind.minScale ||= 0.3;
   kind.spacing = Math.max(0.02, kind.spacing || 0.1);
   kind.flow ||= 1;
@@ -2903,7 +3040,7 @@ async function importBrushFile(file) {
   }
   selectTool(found[0]);
   brushTab = "Mine";
-  brushFeelOpen = false;
+  brushPage = 0;
   say(found.length === 1 ? tr("Added %1 to Mine", found[0].label) : tr("Added %1 brushes to Mine", found.length));
   rerender();
 }
@@ -3019,7 +3156,10 @@ function showShapeHandles(kind, shape, pressure) {
 
 // --- Print colors, as Cmyk.kt: how cyan, magenta, yellow, and black ink look on coated paper ----
 
-let pickerInks = false;
+let pickerMode = 0;  // 0 RGB, 1 by eye, 2 CMYK.
+let mixerColors = null;
+let lightBase = null;
+let lightMood = 0;
 let inks = null;  // The last ink amounts set with the CMYK sliders.
 const BLACK_INK = 0.13;
 const DULLER_BY = 0.14;
@@ -3126,7 +3266,8 @@ function swatchRow(colors, short = false) {
 
 function colorPanel() {
   const body = h("div", { className: "column" },
-    segmented(["Picker", "Harmony", "Palettes"], colorTab, (index) => {
+    segmented(["Picker", "Mixer", "Light", "Harmony", "Palettes"], colorTab, (index) => {
+      lightBase = color;
       colorTab = index;
       rerender();
     }));
@@ -3155,11 +3296,11 @@ function colorPanel() {
         },
       }),
       current, hex)));
-    body.append(gap(segmented(["RGB", "CMYK"], pickerInks ? 1 : 0, (index) => {
-      pickerInks = index === 1;
+    body.append(gap(segmented(["RGB", "By eye", "CMYK"], pickerMode, (index) => {
+      pickerMode = index;
       rerender();
     })));
-    if (pickerInks) {
+    if (pickerMode === 2) {
       const amounts = inks && inkColor(inks) === color ? inks : toCmyk(color);
       inks = amounts;
       ["Cyan", "Magenta", "Yellow", "Black"].forEach((name, index) => {
@@ -3171,10 +3312,12 @@ function colorPanel() {
         }));
       });
     } else {
-      body.append(gap(colorPicker((value) => {
+      const picker = pickerMode === 1 ? lightnessPicker : colorPicker;
+      body.append(gap(picker((value) => {
         setColor(value);
         show(value);
       })));
+      if (pickerMode === 1) body.append(gap(h("div", { className: "small" }, "Every color on a row looks equally light.")));
       body.append(gap(printNote));
       show(color);
     }
@@ -3183,6 +3326,10 @@ function colorPanel() {
       body.append(gap(h("div", { className: "caption" }, "Recent")), swatchRow(recentColors, true));
     }
   } else if (colorTab === 1) {
+    body.append(...colorMixer());
+  } else if (colorTab === 2) {
+    body.append(...colorInLight());
+  } else if (colorTab === 3) {
     for (const [name, colors] of harmoniesFor(color)) {
       body.append(gap(h("div", { className: "caption" }, name)), swatchRow(colors));
     }
@@ -3228,6 +3375,64 @@ function colorPanel() {
 }
 
 let savedPalettes = [];
+
+// Two paints and everything between them, mixed as pigment, with tints above and shades below.
+function colorMixer() {
+  mixerColors ||= [color, recentColors.find((value) => value !== color) || "#F2C230"];
+  const paint = (index) => h("button", {
+    className: "paint", ariaLabel: "Put your color here", title: "Put your color here", style: { background: mixerColors[index] },
+    onClick: () => {
+      mixerColors[index] = color;
+      rerender();
+    },
+  });
+  return [
+    gap(h("div", { className: "row" }, paint(0), h("span", { className: "grow" }), paint(1))),
+    ...mixGrid(...mixerColors).map((row, index) => {
+      const swatches = swatchRow(row, index !== 1);
+      if (index === 1) swatches.classList.add("tall");
+      return gap(swatches);
+    }),
+    gap(h("div", { className: "small" },
+      "These mix like paint: blue and yellow make green. Tap a circle to put your color in it, and a square to use it.")),
+  ];
+}
+
+const LIGHT_BALL_SIZE = 176;
+
+// Your color lit: its highlight, light, halftone, and shadows under six kinds of light.
+function colorInLight() {
+  lightBase ||= color;
+  const mood = LIGHT_MOODS[lightMood];
+  const steps = lightSteps(lightBase, mood);
+  const ball = h("canvas", { className: "light-ball", width: LIGHT_BALL_SIZE, height: LIGHT_BALL_SIZE, role: "img", ariaLabel: "A ball of your color in this light" });
+  ball.getContext("2d").putImageData(lightBall(lightBase, mood, LIGHT_BALL_SIZE), 0, 0);
+  return [
+    gap(h("div", { className: "chip-grid" }, LIGHT_MOODS.map(({ name }, index) => smallChip(name, index === lightMood, () => {
+      lightMood = index;
+      rerender();
+    })))),
+    gap(h("div", { className: "row light-study" }, ball, h("div", { className: "column grow" }, steps.map((value, index) =>
+      h("button", {
+        className: value === color ? "light-step on" : "light-step", ariaLabel: LIGHT_STEPS[index],
+        onClick: () => {
+          setColor(value);
+          rerender();
+        },
+      }, h("span", { className: "tone", style: { background: value } }), h("span", {}, LIGHT_STEPS[index])))))),
+    gap(h("div", { className: "small" }, mood.about)),
+    gap(h("div", { className: "wrap-row" },
+      smallChip("Light my color", false, () => {
+        lightBase = color;
+        rerender();
+      }),
+      smallChip("Save as palette", false, async () => {
+        await store.addPalette(mood.name, [lightBase, ...steps]);
+        savedPalettes = await store.palettes();
+        say("Saved in Palettes");
+      }))),
+  ];
+}
 
 // Calls run after a half-second hold, like a long press on Android.
 function holdToRun(element, run) {
@@ -3290,6 +3495,82 @@ function colorPicker(pick) {
     }
     draw();
     pick(hsvToColor(hsv));
+  };
+  holder.addEventListener("pointerdown", (event) => {
+    holder.setPointerCapture(event.pointerId);
+    const box = holder.getBoundingClientRect();
+    draggingHue = event.clientY - box.top > box.height - (barHeight + gapHeight) * uiScale();
+    move(event);
+  });
+  holder.addEventListener("pointermove", (event) => {
+    if (holder.hasPointerCapture(event.pointerId)) move(event);
+  });
+  requestAnimationFrame(draw);
+  return holder;
+}
+
+// Picks by lightness as the eye sees it, as LightnessPicker on Android: every color on a row looks
+// equally light. Strength runs across, from gray to the strongest a screen shows.
+function lightnessPicker(pick) {
+  const TURN = 2 * Math.PI;
+  const PLANE = 40;
+  const HUES = 64;
+  let [light, chroma, hue] = toOklch(color);
+  hue = (hue + TURN) % TURN;
+  let strength = Math.min(1, chroma / Math.max(mostChroma(light, hue), 0.001));
+  const picture = (width, height, at) => {
+    const surface = h("canvas", { width, height });
+    const image = new ImageData(width, height);
+    for (let i = 0; i < width * height; i++) image.data.set([...hexToRgb(at(i % width, Math.floor(i / width))).map((v) => v * 255), 255], i * 4);
+    surface.getContext("2d").putImageData(image, 0, 0);
+    return surface;
+  };
+  const fillPlane = () => {
+    const most = Array.from({ length: PLANE }, (_, y) => mostChroma(1 - (y + 0.5) / PLANE, hue));
+    return picture(PLANE, PLANE, (x, y) => fromOklch(1 - (y + 0.5) / PLANE, most[y] * x / (PLANE - 1), hue));
+  };
+  let plane = fillPlane();
+  const hues = picture(HUES, 1, (x) => fromOklch(0.74, 0.13, x * TURN / (HUES - 1)));
+  const element = h("canvas", { ariaLabel: "Color picker" });
+  const holder = h("div", { className: "picker" }, element);
+  const barHeight = 28;
+  const gapHeight = 12;
+  let draggingHue = false;
+  const draw = () => {
+    const width = holder.clientWidth;
+    const height = holder.clientHeight;
+    if (!width) return;
+    element.width = width * pixelRatio();
+    element.height = height * pixelRatio();
+    const c = element.getContext("2d");
+    c.scale(pixelRatio(), pixelRatio());
+    c.imageSmoothingQuality = "high";
+    const square = height - barHeight - gapHeight;
+    c.drawImage(plane, 0, 0, width, square);
+    c.drawImage(hues, 0, height - barHeight, width, barHeight);
+    c.lineWidth = 2;
+    const ring = (x, y, tint) => {
+      c.strokeStyle = tint;
+      c.beginPath();
+      c.arc(x, y, gapHeight * 0.7, 0, TURN);
+      c.stroke();
+    };
+    ring(strength * width, (1 - light) * square, light > 0.7 ? "#000000" : "#FFFFFF");
+    ring(hue / TURN * width, height - barHeight / 2, "#FFFFFF");
+  };
+  const move = (event) => {
+    const box = holder.getBoundingClientRect();
+    const square = box.height - (barHeight + gapHeight) * uiScale();
+    const x = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+    if (draggingHue) {
+      hue = x * TURN * 0.999;
+      plane = fillPlane();
+    } else {
+      strength = x;
+      light = 1 - Math.min(1, Math.max(0, (event.clientY - box.top) / square));
+    }
+    draw();
+    pick(fromOklch(light, strength * mostChroma(light, hue), hue));
   };
   holder.addEventListener("pointerdown", (event) => {
     holder.setPointerCapture(event.pointerId);
@@ -3856,14 +4137,90 @@ const FILTERS = [
     sliders: [["Amount", 0, 200, 40, "px"], ["Band height", 2, 120, 18, "px"], ["Bands", 0, 1, 0.3, "%"]],
   },
   {
-    label: "Perspective blur", id: 16, icon: "fx_zoom", about: "Streaks toward a point, as when a camera zooms.",
+    label: "Perspective blur", id: 16, icon: "fx_zoom", about: "Streaks toward a point, as when a camera zooms. Drag on the canvas to move it.",
     sliders: [["Amount", 0, 300, 60, "px"], ["Across", 0, 1, 0.5, "%"], ["Down", 0, 1, 0.5, "%"]],
+  },
+  {
+    label: "Lamp", id: 17, icon: "fx_lamp", usesColor: true,
+    about: "Places a light in your color on the canvas. Drag on the canvas to move it.",
+    sliders: [
+      ["Across", 0, 1, 0.35, "%"], ["Down", 0, 1, 0.3, "%"], ["Radius", 0.05, 1.2, 0.45, "%"],
+      ["Brightness", 0, 2, 1, "times"], ["Height", 0.05, 1.5, 0.5, "%"], ["Roundness", 4, 300, 80, "px"],
+      ["Darkness around it", 0, 1, 0.7, "%"],
+    ],
+  },
+  {
+    label: "Rim light", id: 18, icon: "fx_rim", usesColor: true,
+    about: "Lights the edges that face the light with your color, to lift a figure off its background.",
+    sliders: [
+      ["Light from", 0, 6.2832, 2.36, "dir"], ["Width", 2, 160, 36, "px"], ["Strength", 0, 2, 1, "times"],
+      ["Softness", 0, 1, 0.4, "%"],
+    ],
+  },
+  {
+    label: "Light rays", id: 19, icon: "fx_rays", usesColor: true,
+    about: "The bright parts stream away from a point. Drag on the canvas to move it.",
+    sliders: [
+      ["Across", 0, 1, 0.5, "%"], ["Down", 0, 1, 0.1, "%"], ["Length", 0.05, 1, 0.6, "%"],
+      ["Strength", 0, 2, 1.3, "times"], ["Threshold", 0, 0.95, 0.5, "%"],
+    ],
+  },
+  {
+    label: "Cast shadow", id: 20, icon: "fx_shadow", usesColor: true,
+    about: "Drops the layer's shape behind it, away from the light.",
+    sliders: [
+      ["Light from", 0, 6.2832, 2.36, "dir"], ["Length", 0, 400, 60, "px"], ["Softness", 0, 160, 24, "px"],
+      ["Strength", 0, 1, 0.6, "%"],
+    ],
+  },
+  {
+    label: "Time of day", id: 21, icon: "fx_daylight",
+    about: "Relights a scene from sunrise to night, with haze that thickens toward the top.",
+    sliders: [
+      ["Hour", 0, 1, 0.5, "hour"], ["Haze", 0, 1, 0.15, "%"], ["Strength", 0, 1, 1, "%"],
+    ],
+  },
+  {
+    label: "Paper", id: 22, icon: "fx_paper",
+    about: "Sets the layer on lit paper or canvas.",
+    sliders: [
+      ["Surface", 0, 3, 1, "paper"], ["Grain size", 0.5, 4, 1.5, "times"], ["Depth", 0, 1, 0.5, "%"],
+      ["Light from", 0, 6.2832, 2.36, "dir"],
+    ],
+  },
+  {
+    label: "Impasto", id: 23, icon: "fx_impasto",
+    about: "Gives brush marks thickness, so they catch the light like oil paint.",
+    sliders: [
+      ["Thickness", 0, 3, 1, "times"], ["Ridge width", 0.5, 8, 2, "gamma"], ["Light from", 0, 6.2832, 2.36, "dir"],
+      ["Gloss", 0, 1, 0.35, "%"],
+    ],
+  },
+  {
+    label: "Watercolor", id: 24, icon: "fx_watercolor",
+    about: "Pools pigment at the edges and settles it into the paper.",
+    sliders: [
+      ["Edge width", 2, 80, 18, "px"], ["Edge darkness", 0, 1, 0.6, "%"], ["Granulation", 0, 1, 0.4, "%"],
+      ["Wander", 0, 80, 14, "px"],
+    ],
   },
 ];
 FILTERS.push({
   label: "Curves", id: 9, icon: "fx_curves", sliders: [],
   about: "Drag the line up to brighten, down to darken. Tap it to add a point; drag a point off to remove it.",
 });
+// The filter panel's tabs, each with its filters by number.
+const FILTER_GROUPS = [
+  ["Color", [9, 6, 10, 11, 5]],
+  ["Light", [17, 18, 20, 8, 19, 12, 21, 7]],
+  ["Texture", [22, 23, 24, 4, 13]],
+  ["Focus", [1, 2, 16, 3, 14, 15]],
+];
+const FILTER_VALUES = 8;  // How many slider values the engine takes for a filter.
+// Where a filter's place on the canvas starts among its sliders, across and then down, or -1.
+const filterPlace = (kind) => kind.sliders.findIndex(([label]) => label === "Across");
+// The time of day filter's hours, from one end of its slider to the other.
+const DAY_HOURS = ["sunrise", "morning", "noon", "golden hour", "sunset", "dusk", "night"];
 const LIGHT_FILTER = 8;
 const CURVES_FILTER = 9;
 const CURVE_CHANNELS = ["Value", "Red", "Green", "Blue"];
@@ -3932,7 +4289,8 @@ function pushCurves() {
 function curvesEditor(pointsOf = () => curves[curveChannel], lineColor = () => CURVE_COLORS[curveChannel], changed = pushFilter, side = 272) {
   const pad = 10;
   const ratio = window.devicePixelRatio || 1;
-  const canvasElement = h("canvas", { className: "curves", width: side * ratio, height: side * ratio, style: `width: ${side}px; height: ${side}px` });
+  const canvasElement = h("canvas", { className: "curves", width: side * ratio, height: side * ratio, });
+  canvasElement.style.width = canvasElement.style.height = `${side}px`;
   const c = canvasElement.getContext("2d");
   const sx = (v) => (pad + v * (side - 2 * pad)) * ratio;
   const sy = (v) => (pad + (1 - v) * (side - 2 * pad)) * ratio;
@@ -4021,7 +4379,7 @@ const SOFT_LIGHT_BLEND = 6;
 const LIGHT_DIRECTIONS = ["right", "upper right", "top", "upper left", "left", "lower left", "bottom", "lower right"];
 
 // The engine's values for a filter: the light filter wants roundness, height, strength, then direction.
-const engineFilterValues = (kind, values) => (kind.id === LIGHT_FILTER ? [values[2], values[1], values[3], values[0]] : values);
+const engineFilterValues = (kind, values) => (kind.id === LIGHT_FILTER ? [values[2], values[1], values[3], values[0], 0, 0, 0, 0] : values);
 const FILTER_STEPS = 240;
 
 // How a filter slider's value reads beside it.
@@ -4035,6 +4393,8 @@ function filterValueText([, low, high, , unit], value) {
     case "signed": return `${value > 0.005 ? "+" : ""}${Math.round(value * 100)}`;
     case "tones": return value < 0.34 ? "shadows" : value > 0.66 ? "highlights" : "midtones";
     case "hue": return `${Math.round(value * 360)}°`;
+    case "hour": return DAY_HOURS[Math.round(value * (DAY_HOURS.length - 1))];
+    case "paper": return PAPERS[Math.round(value) + 1];
     case "dir": return LIGHT_DIRECTIONS[((Math.round(value / (Math.PI / 4)) % 8) + 8) % 8];
     default: return `${Math.round((value - low) / (high - low) * 100)}%`;
   }
@@ -4042,7 +4402,32 @@ function filterValueText([, low, high, , unit], value) {
 
 let adjustment = [0, 1, 0, 0, 0, 0];
 let filter = FILTERS[0];
-let filterValues = [0, 0, 0, 0];
+let filterGroup = 0;
+let filterValues = startValues(filter);
+let touchBeforeFilter = null;  // Whatever followed touches before the filters opened.
+
+function startValues(kind) {
+  const values = new Array(FILTER_VALUES).fill(0);
+  kind.sliders.forEach(([, , , start], index) => { values[index] = start; });
+  return values;
+}
+
+// Moves a filter's lamp, or whatever else it places, with one finger while its panel is open.
+function filterTouch(event, phase) {
+  const place = filterPlace(filter);
+  if (panelKey !== "filter" || place < 0) return touchBeforeFilter?.(event, phase) ?? false;
+  const x = event.clientX * dpr;
+  const y = event.clientY * dpr;
+  filterValues[place] = Math.min(1, Math.max(0, toCanvasX(x, y) / canvasWidth));
+  filterValues[place + 1] = Math.min(1, Math.max(0, toCanvasY(x, y) / canvasHeight));
+  pushFilter();
+  return true;
+}
+
+function stopPlacingFilter() {
+  if (guideTouch === filterTouch) guideTouch = touchBeforeFilter;
+  touchBeforeFilter = null;
+}
 
 function pushAdjustment() {
   engine.HEAPF32.set(adjustment, pointsOffset);
@@ -4093,8 +4478,8 @@ function chooseFilter(kind) {
     curveChannel = 0;
   }
   filter = kind;
-  filterValues = [0, 0, 0, 0];
-  kind.sliders.forEach(([, , , start], index) => { filterValues[index] = start; });
+  filterGroup = Math.max(0, FILTER_GROUPS.findIndex(([, ids]) => ids.includes(kind.id)));
+  filterValues = startValues(kind);
   pushFilter();
   rerender();
 }
@@ -4102,10 +4487,9 @@ function chooseFilter(kind) {
 function openFilters() {
   setEditingMask(false);
   closePanel();
-  filter = filter || FILTERS[0];
-  filterValues = [0, 0, 0, 0];
-  filter.sliders.forEach(([, , , start], index) => { filterValues[index] = start; });
-  pushFilter();
+  chooseFilter(filter);
+  touchBeforeFilter = guideTouch;
+  guideTouch = filterTouch;
   showPanel("filter", filterPanel);
 }
 
@@ -4118,7 +4502,10 @@ function filterPanel() {
       h("div", { className: "title grow" }, "Filters"),
       // Which layer it lands on, since the panel covers the layer list.
       layer && h("div", { className: "small filter-layer", translate: false }, layer.name)),
-    gap(h("div", { className: "tile-grid" }, FILTERS.map(tile))),
+    gap(segmented(FILTER_GROUPS.map(([name]) => name), filterGroup, (index) => {
+      chooseFilter(FILTERS.find((kind) => kind.id === FILTER_GROUPS[index][1][0]));
+    })),
+    gap(h("div", { className: "tile-grid" }, FILTER_GROUPS[filterGroup][1].map((id) => tile(FILTERS.find((kind) => kind.id === id))))),
     gap(h("div", { className: "small" }, filter.about)));
   if (filter.id === CURVES_FILTER) {
     body.append(
@@ -4128,7 +4515,10 @@ function filterPanel() {
       })),
       gap(curvesEditor()));
   }
+  const place = filterPlace(filter);
   filter.sliders.forEach((slider, index) => {
+    // Its place on the canvas is set by dragging there, so those two need no sliders.
+    if (place >= 0 && (index === place || index === place + 1)) return;
     const [label, low, high] = slider;
     const span = high - low;
     const value = h("span", {}, tr(filterValueText(slider, filterValues[index])));
@@ -4179,6 +4569,7 @@ function filterPanel() {
     smallChip("Apply", true, () => {
       panelKey = "";
       panel.hidden = true;
+      stopPlacingFilter();
       commitFilter();
     }))));
   return body;
@@ -4441,6 +4832,7 @@ function matchGuide() {
 }
 
 function openModel(shape = modelShape, match = false) {
+  endPoses(true);  // Both draw with the one 3D model.
   setEditingMask(false);
   modelShape = shape;
   if (modelView[5] === 0) resetModelView();
@@ -4588,6 +4980,25 @@ function modelTouch(event, phase) {
   return true;
 }
 
+// The 3D scene as it stands, drawn with a view into an image.
+function modelImage(view, width, height) {
+  engine.HEAPF32.set(view, pointsOffset);
+  const address = engine._cap_model_render(width, height);
+  const premultiplied = engine.HEAPU8.subarray(address, address + width * height * 4);
+  const image = new ImageData(width, height);
+  // Canvas images take straight alpha.
+  for (let i = 0; i < premultiplied.length; i += 4) {
+    const alpha = premultiplied[i + 3];
+    if (alpha === 0) continue;
+    const lift = 255 / alpha;
+    image.data[i] = premultiplied[i] * lift;
+    image.data[i + 1] = premultiplied[i + 1] * lift;
+    image.data[i + 2] = premultiplied[i + 2] * lift;
+    image.data[i + 3] = alpha;
+  }
+  return image;
+}
+
 // Draws a small preview once a frame at most; the overlay places it on the canvas.
 function showModelPreview() {
   if (modelQueued) return;
@@ -4601,20 +5012,7 @@ function showModelPreview() {
     const width = Math.round(canvasWidth * modelScale);
     const height = Math.round(canvasHeight * modelScale);
     const view = modelView.map((value, index) => (index >= 3 && index <= 5 ? value * modelScale : value));
-    engine.HEAPF32.set(view, pointsOffset);
-    const address = engine._cap_model_render(width, height);
-    const premultiplied = engine.HEAPU8.subarray(address, address + width * height * 4);
-    const image = new ImageData(width, height);
-    // Canvas images take straight alpha.
-    for (let i = 0; i < premultiplied.length; i += 4) {
-      const alpha = premultiplied[i + 3];
-      if (alpha === 0) continue;
-      const lift = 255 / alpha;
-      image.data[i] = premultiplied[i] * lift;
-      image.data[i + 1] = premultiplied[i + 1] * lift;
-      image.data[i + 2] = premultiplied[i + 2] * lift;
-      image.data[i + 3] = alpha;
-    }
+    const image = modelImage(view, width, height);
     modelCanvas.width = width;
     modelCanvas.height = height;
     modelCanvas.getContext("2d").putImageData(image, 0, 0);
@@ -4746,7 +5144,166 @@ function studyPanel() {
     gap(row("cube", "3D model", "Turn a figure, head, or shape to draw from", () => {
       closePanel();
       openModel();
+    })),
+    gap(row("timer", "Pose session", "Draw a new pose each time the clock runs out", () => {
+      closePanel();
+      showPanel("poses", posesPanel);
+    })),
+    gap(h("div", { className: "small" }, "Start with layers")),
+    gap(row("head", "Character", "Sketch, line art, flat colors, shadows, and lights", () => addSetup("Character", CHARACTER_LAYERS))),
+    gap(row("landscape", "Environment", "Near, middle, far, and sky, with a perspective guide", () => {
+      if (addSetup("Environment", ENVIRONMENT_LAYERS) && !(doc.manifest.perspective || []).length) setPerspectiveCount(2);
     })));
+}
+
+// Layers for a character and for a place, from the bottom up: name, blend, opacity, and whether each
+// clips to the one below.
+const CHARACTER_LAYERS = [
+  ["Flat colors"], ["Shadows", "Multiply", 0.7, true], ["Lights", "Soft light", 0.9, true], ["Line art"], ["Sketch", "Normal", 0.4],
+];
+const ENVIRONMENT_LAYERS = [["Sky"], ["Far"], ["Middle"], ["Near"], ["Glow", "Screen", 0.8], ["Sketch", "Normal", 0.4]];
+
+// Adds a group of named layers above the active one, ready to sketch on. One undo takes them all back.
+function addSetup(name, setup) {
+  if (layerSlots() + setup.length > maxLayers) {
+    sayFull();
+    return false;
+  }
+  closePanel();
+  setEditingMask(false);
+  const ids = setup.map(() => doc.manifest.nextLayerId++);
+  for (const id of ids) {
+    engineLayers.add(id);
+    engine._cap_create_layer(id);
+  }
+  editLayers(() => {
+    // Above the active layer's whole group, so the new group doesn't split it.
+    const active = activeLayer();
+    const index = layers().findLastIndex((it) => it.id === active?.id || (active?.group && it.group === active.group)) + 1;
+    const group = doc.manifest.nextGroupId++;
+    groupsOf().push({ id: group, name: tr(name), visible: true, opacity: 1, collapsed: false });
+    layers().splice(index, 0, ...setup.map(([title, blend = "Normal", opacity = 1, clip = false], i) => (
+      { ...newLayer(ids[i], tr(title)), blend: BLEND_MODES.indexOf(blend), opacity, clip, group })));
+    doc.manifest.activeLayer = ids.at(-1);
+  });
+  refreshLayers();
+  say("Layers ready. You're on Sketch.");
+  return true;
+}
+
+// --- Pose sessions, as MainActivity's ------------------------------------------------------------
+
+const POSE_SIZE = 440;
+const POSE_TICK_MS = 200;
+const POSE_TIMES = [30, 60, 120, 300];
+let poseSubject = 0;
+let poseSeconds = 60;
+let poseLayers = true;
+let poseSession = null;
+let poseWindow = null;  // Its card, picture, clock, and bar.
+let poseTimer = 0;
+
+function posesPanel() {
+  const choice = (title, options, selected, pick) => [
+    gap(h("div", { className: "small" }, title)),
+    segmented(options, selected, (index) => {
+      pick(index);
+      rerender();
+    }),
+  ];
+  return h("div", { className: "column" },
+    h("div", { className: "title" }, "Pose session"),
+    gap(h("div", { className: "small" }, "A pose floats beside your canvas until its time is up, then a new one takes its place.")),
+    ...choice("Draw", ["Figures", "Heads", "Forms"], poseSubject, (index) => { poseSubject = index; }),
+    ...choice("Time for each", ["30 s", "1 min", "2 min", "5 min"], POSE_TIMES.indexOf(poseSeconds), (index) => { poseSeconds = POSE_TIMES[index]; }),
+    ...choice("New layer for each", ["Off", "On"], poseLayers ? 1 : 0, (index) => { poseLayers = index === 1; }),
+    gap(h("div", { className: "chips" }, smallChip("Start", true, () => {
+      closePanel();
+      startPoses();
+    }))));
+}
+
+function startPoses() {
+  endPoses(true);
+  poseSession = new PoseSession(poseSubject, poseSeconds);
+  showPoseWindow();
+  nextPose();
+  poseTimer = setInterval(() => {
+    // Time stands still while the page is hidden.
+    if (document.hidden) return poseSession.rest();
+    poseSession.tick(performance.now());
+    showPoseClock();
+    // The pose waits for the pen, so a stroke is never cut in two.
+    if (poseSession.finished && strokePointer === -1) nextPose();
+  }, POSE_TICK_MS);
+}
+
+function showPoseWindow() {
+  const picture = h("canvas", { width: POSE_SIZE, height: POSE_SIZE, role: "img", ariaLabel: "Pose to draw. Drag it to move it." });
+  const clock = h("span", { className: "grow", translate: false });
+  const bar = h("span");
+  const pause = smallChip("Pause", false, () => {
+    poseSession.paused = !poseSession.paused;
+    pause.textContent = tr(poseSession.paused ? "Resume" : "Pause");
+  });
+  const card = h("div", { className: "pose-window" },
+    picture, h("div", { className: "pose-bar" }, bar),
+    h("div", { className: "row" }, clock, pause,
+      smallChip("Next", false, () => { if (strokePointer === -1) nextPose(); }),
+      smallChip("End", false, () => endPoses())));
+  let grab = null;
+  picture.addEventListener("pointerdown", (event) => {
+    picture.setPointerCapture(event.pointerId);
+    grab = [toUi(event.clientX) - card.offsetLeft, toUi(event.clientY) - card.offsetTop];
+  });
+  picture.addEventListener("pointermove", (event) => {
+    if (!grab || !picture.hasPointerCapture(event.pointerId)) return;
+    card.style.left = `${Math.min(Math.max(0, toUi(event.clientX) - grab[0]), Math.max(0, viewWidth() - card.offsetWidth))}px`;
+    card.style.top = `${Math.min(Math.max(0, toUi(event.clientY) - grab[1]), Math.max(0, viewHeight() - card.offsetHeight))}px`;
+  });
+  studioView.append(card);
+  poseWindow = { card, picture, clock, bar };
+}
+
+function showPoseClock() {
+  const left = poseSession.secondsLeft;
+  poseWindow.clock.textContent = `${poseSession.count} · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  poseWindow.bar.style.width = `${poseSession.share * 100}%`;
+}
+
+function nextPose() {
+  const session = poseSession;
+  if (!session) return;
+  const layerNeeded = poseLayers && session.needsLayer;
+  const pose = session.next(performance.now());
+  showPoseClock();
+  if (layerNeeded) {
+    if (layerSlots() < maxLayers) {
+      const before = session.layer && activeLayer()?.id === session.layer ? session.layer : 0;
+      addLayer({ name: tr("Pose %1", session.drawn + 1) });
+      session.layer = doc.manifest.activeLayer;
+      if (before) editLayers(() => { layerById(before).visible = false; }, { structural: false });
+      refreshLayers();
+    } else if (!session.toldFull) {
+      session.toldFull = true;
+      say("No room for more layers, so the next poses share this one.", true);
+    }
+  }
+  engine._cap_model_shape(pose.shape);
+  if (pose.joints) applyPose(pose.joints);
+  poseWindow.picture.getContext("2d").putImageData(modelImage(poseView(pose, POSE_SIZE), POSE_SIZE, POSE_SIZE), 0, 0);
+}
+
+function endPoses(quiet = false) {
+  if (!poseSession) return;
+  const { drawn } = poseSession;
+  clearInterval(poseTimer);
+  poseSession = null;
+  poseWindow.card.remove();
+  poseWindow = null;
+  if (quiet || drawn === 0) return;
+  companion.cheer();
+  say(drawn === 1 ? "One pose drawn." : tr("%1 poses drawn.", drawn));
 }
 
 function exportPanel() {
@@ -5216,7 +5773,11 @@ async function celebrateFinish() {
   const first = await store.firstSnapshot(doc).catch(() => null);
   if (!first) return;
   const note = finishNote(first, now);
-  setTimeout(() => { if (doc) say(note, true); }, FINISH_NOTE_DELAY_MS);
+  setTimeout(() => {
+    if (!doc) return;
+    companion.cheer();
+    say(note, true);
+  }, FINISH_NOTE_DELAY_MS);
 }
 
 // --- Picking a color, with a loupe ring that shows the new color over the previous one ---------
@@ -6318,7 +6879,7 @@ function applyLayerOrder() {
 function syncLayers(structural) {
   if (doc?.manifest.animation && typeof refreshAnimationBar === "function") queueMicrotask(refreshAnimationBar);
   if (structural) applyLayerOrder();
-  layers().forEach(applyLayerProperties);
+  layers().forEach((layer) => applyLayerProperties(layer));
   if (structural) engine._cap_set_active_layer(paintTarget());
   engine._cap_set_reference_layer(layers().find((it) => it.reference)?.id || 0);
   queueCompose();
@@ -6370,6 +6931,7 @@ function restoreLayers(state) {
 
 function recordStroke() {
   history.record({ kind: "stroke" });
+  poseSession?.mark();
 }
 
 function refreshLayers() {
@@ -7559,6 +8121,21 @@ function companionPanel() {
     companionNote());
 }
 
+const TOPIC_ICONS = {
+  Palette: "palette", Values: "adjust", Light: "fx_light", Silhouette: "figure", "Your references": "references",
+  "Next step": "brush", Composition: "view", Perspective: "view",
+};
+
+// What the note is about, and a dot for each note there is, with this one lit.
+function noteHeader(tip, tips) {
+  const current = tips.indexOf(tip);
+  return h("div", { className: "note-header" },
+    h("span", { className: "note-icon", innerHTML: ICONS[TOPIC_ICONS[tip.topic] || "companion"] }),
+    h("span", { className: "caption" }, tip.topic),
+    tips.length > 1 && h("span", { className: "note-dots", role: "img", ariaLabel: `Note ${current + 1} of ${tips.length}` },
+      tips.map((_, index) => h("span", { className: index === current ? "on" : "" }))));
+}
+
 function companionNote() {
   const feedback = warmupFeedbackNote();
   if (feedback) return feedback;
@@ -7572,21 +8149,21 @@ function companionNote() {
   if (!tip) {
     body.append(beside(h("div", { className: "note-text" }, "Draw a little more, then pause. I'll have a note for you.")));
   } else {
-    body.append(beside(h("div", { className: "caption" }, tip.topic)), beside(h("div", { className: "note-text" }, tip.text)));
+    body.append(beside(noteHeader(tip, tips)), gap(h("div", { className: "note-text" }, tip.text)));
+    // What to do about the note comes first; everything else about it sits quietly below.
+    const next = tips.length > 1 && smallChip("Next", false, () => {
+      tipIndex++;
+      rerender();
+    });
     const chip = noteChip(tip);
-    if (chip) body.append(gap(h("div", { className: "chips" }, chip)));
+    if (chip || next) body.append(gap(h("div", { className: "chips" }, chip, next)));
+    body.append(gap(h("div", { className: "note-line" })));
   }
   const actions = [];
   const toggleSection = (section) => () => {
     companionSection = companionSection === section ? 0 : section;
     rerender();
   };
-  if (tips.length > 1) {
-    actions.push(smallChip("Next", false, () => {
-      tipIndex++;
-      rerender();
-    }));
-  }
   if (tip?.why) actions.push(smallChip("Why", companionSection === 1, toggleSection(1)));
   if (referenceMatch) actions.push(smallChip("Match", companionSection === 3, toggleSection(3)));
   if (report?.ideas?.length) {
@@ -7704,7 +8281,8 @@ const warmupBar = document.getElementById("warmup-bar");
 const warmupStrokes = [];
 const undoneWarmupStrokes = [];
 let strokePath = null;  // The stroke being drawn, as canvas x and y pairs.
-let warmupBubble = null;
+let warmupScore = null;
+let scoreBefore = 0;
 let lastWarmupNote = null;
 let lastWarmupMarks = [];
 
@@ -7714,8 +8292,8 @@ function sunLine(warmup, layout) {
 }
 
 // Opens a fresh square canvas for one exercise: the guide underneath, a practice layer on top.
-async function startWarmup(warmup, seed = Math.floor(Math.random() * 2 ** 31)) {
-  const layout = new WarmupLayout(seed);
+async function startWarmup(warmup, level = 2, seed = Math.floor(Math.random() * 2 ** 31)) {
+  const layout = new WarmupLayout(seed, level);
   const next = await store.create("Warm-up", "", WARMUP_SIZE, WARMUP_SIZE);
   next.warmup = warmup;
   next.layout = layout;
@@ -7725,7 +8303,7 @@ async function startWarmup(warmup, seed = Math.floor(Math.random() * 2 ** 31)) {
   next.manifest.nextLayerId = 3;
   warmupStrokes.length = 0;
   undoneWarmupStrokes.length = 0;
-  warmupBubble = null;
+  warmupScore = null;
   lastWarmupNote = null;
   lastWarmupMarks = [];
   await openDocument(next);
@@ -7762,9 +8340,9 @@ function showWarmupBar() {
     h("div", { className: "column" }, h("div", { className: "warmup-name" }, warmup.title), sun && h("div", { className: "warmup-sun" }, sun)),
     h("div", { className: "chips" },
       smallChip(lastWarmupNote === null ? "How did I do?" : "Look again", true, () => warmupFeedbackNow()),
-      smallChip("Why?", false, () => explainWarmup()),
-      smallChip("Again", false, () => startWarmup(warmup)),
-      smallChip("Another", false, () => warmupPicker(companionLook, WARMUPS[(WARMUPS.indexOf(warmup) + 1) % WARMUPS.length], warmup, (next) => startWarmup(next))),
+      smallChip("Show me how", false, () => lessonSheet(warmup, { level: doc.layout.level })),
+      smallChip("Again", false, () => startWarmup(warmup, doc.layout.level)),
+      smallChip("Another", false, () => warmupPicker(companionLook, WARMUPS[(WARMUPS.indexOf(warmup) + 1) % WARMUPS.length], startWarmup)),
       smallChip("Finish", false, () => leaveStudio())));
 }
 
@@ -7786,19 +8364,12 @@ async function warmupFeedbackNow() {
   const review = warmupReview(target.warmup.kind, new WarmupWork(strokes, pixels, width, height, target.layout));
   if (doc !== target) return;
   lastWarmupNote = review.text;
-  warmupBubble = review.text;
+  warmupScore = review.score;
+  scoreBefore = review.score === null ? 0 : practice.record(target.warmup.kind, target.layout.level, review.score);
   lastWarmupMarks = review.marks;
   setCompanionMood("idle");
+  if (review.score >= PASSING_SCORE) companion.cheer();
   showWarmupBar();
-  if (!companionVisible) setCompanionVisible(true);
-  showPanel("companion", companionPanel);
-}
-
-// The companion reminds you what the exercise is for.
-function explainWarmup() {
-  warmupBubble = doc.warmup.purpose;
-  lastWarmupMarks = [];
-  closePanel();
   if (!companionVisible) setCompanionVisible(true);
   showPanel("companion", companionPanel);
 }
@@ -7806,11 +8377,20 @@ function explainWarmup() {
 // In a warm-up, the companion's bubble tells you how the exercise went.
 function warmupFeedbackNote() {
   const warmup = doc?.warmup;
-  if (!warmup || !warmupBubble) return null;
+  if (!warmup || !lastWarmupNote) return null;
   showNoteMarks(lastWarmupMarks);
+  const score = warmupScore;
+  const harder = doc.layout.level + 1;
+  const about = score >= PASSING_SCORE && scoreBefore < PASSING_SCORE ? "Passed!"
+    : score > scoreBefore && scoreBefore > 0 ? "Your best yet"
+      : scoreBefore > 0 ? `Your best: ${Math.max(score, scoreBefore)}`
+        : `${PASSING_SCORE} or more passes it.`;
   return h("div", { className: "column" },
-    h("div", { className: "caption beside" }, warmupBubble === warmup.purpose ? `Why ${warmup.title}` : warmup.title),
-    h("div", { className: "note-text beside" }, warmupBubble));
+    score === null ? h("div", { className: "caption beside" }, warmup.title)
+      : h("div", { className: "warmup-score beside" }, h("span", { className: "serif" }, `${score}`), h("span", { className: "caption" }, about)),
+    h("div", { className: "note-text" }, lastWarmupNote),
+    score !== null && score >= PASSING_SCORE && levelsOf(warmup.kind).includes(harder)
+      && h("div", { className: "chips warmup-next" }, smallChip(`Try it on ${LEVEL_NAMES[harder - 1]}`, true, () => startWarmup(warmup, harder))));
 }
 
 // One tap from a note to the tool that helps with it.
@@ -8771,6 +9351,7 @@ async function leaveStudio() {
   finishTransform(false);
   finishLiquify(false);
   ready = false;
+  endPoses(true);
   closePanel();
   clearTimeout(saveTimer);
   if (unsaved || previewStale || doc?.fresh) save(true);
@@ -8834,6 +9415,10 @@ home = new Home(homeView, {
   openArtwork,
   newArtwork,
   startWarmup,
+  startPoseSession: async () => {
+    await newArtwork(4096, 2732, tr("Pose session"), "");
+    togglePanel("poses", posesPanel);
+  },
 });
 await home.render();
 window.addEventListener("resize", () => {

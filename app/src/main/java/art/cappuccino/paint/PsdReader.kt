@@ -15,11 +15,16 @@ class PsdImport(
     val visible: Boolean,
     val blend: Int,
     val clipped: Boolean,
-    /** Premultiplied RGBA for the whole canvas. */
-    val rgba: ByteArray,
     /** One-based index into the image's groups, or 0. */
     var group: Int = 0,
-)
+    private val decode: () -> ByteArray,
+) {
+    /**
+     * Premultiplied RGBA for the whole canvas, read again each time it's asked for. A full canvas
+     * takes tens of megabytes, so only one layer should be held at once.
+     */
+    val rgba: ByteArray get() = decode()
+}
 
 private class ChannelRecord(val id: Int, val length: Int)
 
@@ -89,13 +94,13 @@ object PsdReader {
                 groups += record.name
                 for (index in firstInGroup until layers.size) layers[index].group = groups.size
             }
-            val channels = record.channels.associate { channel ->
-                val start = input.position()
-                val pixels = if (record.isDivider) null else readChannel(input, record, channel)
-                input.position(start + channel.length)
-                channel.id to pixels
+            val start = input.position()
+            input.position(start + record.channels.sumOf { it.length })
+            if (!record.isDivider) {
+                layers += PsdImport(
+                    record.name.ifEmpty { "Layer" }, record.opacity / 255f, record.visible, BLENDS[record.blend] ?: 0, record.clipped,
+                ) { pixels(input.duplicate(), start, record, width, height) }
             }
-            if (!record.isDivider) layers += assemble(record, channels, width, height)
         }
         return layers
     }
@@ -141,6 +146,16 @@ object PsdReader {
         )
     }
 
+    private fun pixels(input: ByteBuffer, start: Int, record: LayerRecord, width: Int, height: Int): ByteArray {
+        var at = start
+        val channels = record.channels.associate { channel ->
+            input.position(at)
+            at += channel.length
+            channel.id to readChannel(input, record, channel)
+        }
+        return assemble(record, channels, width, height)
+    }
+
     private fun readChannel(input: ByteBuffer, record: LayerRecord, channel: ChannelRecord): ByteArray {
         val width = record.right - record.left
         val height = record.bottom - record.top
@@ -182,10 +197,10 @@ object PsdReader {
 
     private fun assemble(
         record: LayerRecord,
-        channels: Map<Int, ByteArray?>,
+        channels: Map<Int, ByteArray>,
         width: Int,
         height: Int,
-    ): PsdImport {
+    ): ByteArray {
         val rgba = ByteArray(width * height * 4)
         val layerWidth = record.right - record.left
         for (y in maxOf(0, record.top) until minOf(height, record.bottom)) {
@@ -200,14 +215,7 @@ object PsdReader {
                 rgba[target + 3] = alpha.toByte()
             }
         }
-        return PsdImport(
-            record.name.ifEmpty { "Layer" },
-            record.opacity / 255f,
-            record.visible,
-            BLENDS[record.blend] ?: 0,
-            record.clipped,
-            rgba,
-        )
+        return rgba
     }
 
     private fun readMerged(input: ByteBuffer, width: Int, height: Int, channels: Int): PsdImport {
@@ -230,6 +238,6 @@ object PsdReader {
             for (channel in 0..2) rgba[index * 4 + channel] = planes[channel][index]
             rgba[index * 4 + 3] = -1
         }
-        return PsdImport("Background", 1f, true, 0, false, rgba)
+        return PsdImport("Background", 1f, true, 0, false) { rgba }
     }
 }

@@ -61,6 +61,9 @@ struct BrushParams {
     bool eraser = false;
     bool alphaLock = false;
     bool smudge = false;
+    float wet = 0.0f;         // How much the brush mixes with the paint under it, from 0 to 1.
+    int paper = 0;            // 0 none, 1 sketch paper, 2 cold press, 3 canvas, 4 rough.
+    float paperDepth = 0.0f;  // How much of the paper's grain shows, from 0 to 1.
     std::vector<uint8_t> tip;  // Optional square grayscale tip, kTipSize on each side.
 };
 
@@ -130,6 +133,7 @@ public:
     // A chained commit undoes together with the one before it.
     void commitAdjustment(bool chained = false);
     // Previews a filter on the active layer. kind runs from 1, as listed in the shader.
+    // values holds eight numbers, one for each slider the filter has.
     void setFilter(bool active, int kind, const float* values, const float* color);
     void commitFilter();
     // The Curves filter's table: 256 entries of red, green, blue, and all-channel output.
@@ -226,6 +230,9 @@ private:
     void replaceLayerFromShadow(Layer& layer);
     // Smudges with one symmetry copy's stamps, each copy carrying its own paint.
     void drawSmudge(const Stamp* stamps, size_t count, const float* matrix, GLuint layerFbo, int copy);
+    // Paints with a wet brush, one stamp at a time, each mixing with what the last one picked up.
+    void drawWet(const Stamp* stamps, size_t count, const float* matrix, GLuint layerFbo, int copy);
+    void pickUpPaint(const Stamp& stamp, float reach, GLuint layerFbo, int copy);
     void drawPerspective(const float* matrix);
     void appendLine(float x1, float y1, float x2, float y2);
     void fillCanvasRect(const float* matrix, float x, float y, float width, float height);
@@ -259,6 +266,13 @@ private:
     GLint stampColor_ = -1;
     GLint stampHardness_ = -1;
     GLint stampGrain_ = -1;
+    GLint stampWet_ = -1;
+    GLint stampCarryPlace_ = -1;
+    GLint stampPaperKind_ = -1;
+    GLint stampPaperDepth_ = -1;
+    GLint stampUseClone_ = -1;
+    GLuint paperTexture_ = 0;
+    bool carrying_ = false;
     GLint canvasMatrix_ = -1;
     GLint canvasSize_ = -1;
     GLint canvasSolid_ = -1;
@@ -271,6 +285,7 @@ private:
     GLuint canvasVao_ = 0;
     GLuint filterProgram_ = 0;
     GLint filterMode_ = -1;
+    GLint filterToCanvas_ = -1;
     GLuint viewTexture_ = 0;
     GLuint viewFbo_ = 0;
     int viewWidth_ = 0;
@@ -291,6 +306,8 @@ private:
     GLuint tipTexture_ = 0;
     static constexpr int kSmudgeCopies = 8;  // The most copies symmetry makes, radial included.
     GLuint carryTexture_[kSmudgeCopies] = {};
+    // Where each copy's picked up paint sits around the stamp it came from, and how far it reaches.
+    float carryPlace_[kSmudgeCopies][3] = {};
     GLuint carryFbo_[kSmudgeCopies] = {};
     bool carryReady_[kSmudgeCopies] = {};
     GLuint smudgeProgram_ = 0;
@@ -318,11 +335,12 @@ private:
     GLint effectKind_ = -1;
     GLint effectValues_ = -1;
     GLint effectColor_ = -1;
+    GLint effectMore_ = -1;
     GLint effectUseMask_ = -1;
     GLint effectUseHide_ = -1;
     bool filterActive_ = false;
     int filterKind_ = 0;
-    float filterValues_[4] = {};
+    float filterValues_[8] = {};
     float filterColor_[3] = {};
     GLuint curvesTexture_ = 0;
     int referenceLayer_ = 0;

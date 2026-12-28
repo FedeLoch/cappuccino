@@ -313,6 +313,43 @@ private fun posed(vararg changes: Pair<Int, Triple<Float, Float, Float>>): Float
 }
 
 /** Ready poses for the 3D mannequin, in head units, as STANDARD_POSE. */
+/** A direction to the picture's right, up, and toward you, of any length. */
+private typealias Way = Triple<Float, Float, Float>
+
+/**
+ * Builds a pose from the way each bone points, so every limb keeps its standard length. Each limb
+ * is the way its upper part points, then its lower part. The pelvis stays where it stands.
+ */
+private fun pointed(
+    spine: Way, head: Way, shoulders: Way, hips: Way,
+    armRight: Pair<Way, Way>, armLeft: Pair<Way, Way>, legRight: Pair<Way, Way>, legLeft: Pair<Way, Way>,
+): FloatArray {
+    val pose = STANDARD_POSE.copyOf()
+    fun put(joint: Int, from: Int, way: Way, length: Float) {
+        val size = sqrt(way.first * way.first + way.second * way.second + way.third * way.third)
+        pose[joint * 3] = pose[from * 3] + way.first / size * length
+        pose[joint * 3 + 1] = pose[from * 3 + 1] + way.second / size * length
+        pose[joint * 3 + 2] = pose[from * 3 + 2] + way.third / size * length
+    }
+    fun opposite(way: Way) = Way(-way.first, -way.second, -way.third)
+    fun limb(root: Int, ways: Pair<Way, Way>) {
+        put(root + 1, root, ways.first, standardLength(root, root + 1))
+        put(root + 2, root + 1, ways.second, standardLength(root + 1, root + 2))
+    }
+    put(NECK, PELVIS, spine, standardLength(PELVIS, NECK))
+    put(CHIN, NECK, head, standardLength(NECK, CHIN))
+    put(HEAD_TOP, CHIN, head, standardLength(CHIN, HEAD_TOP))
+    put(3, NECK, shoulders, standardLength(NECK, 3))
+    put(6, NECK, opposite(shoulders), standardLength(NECK, 6))
+    put(10, PELVIS, hips, standardLength(PELVIS, 10))
+    put(13, PELVIS, opposite(hips), standardLength(PELVIS, 13))
+    limb(3, armRight)
+    limb(6, armLeft)
+    limb(10, legRight)
+    limb(13, legLeft)
+    return pose
+}
+
 val MANNEQUIN_POSES = listOf(
     "Stand" to STANDARD_POSE,
     "Walk" to posed(
@@ -328,4 +365,54 @@ val MANNEQUIN_POSES = listOf(
         14 to Triple(-0.55f, 3.5f, 1.8f), 15 to Triple(-0.55f, 1.95f, 1.9f),
     ),
     "Reach" to posed(4 to Triple(1.1f, 7.35f, 0.1f), 5 to Triple(1.2f, 8.5f, 0.2f)),
+    "Relaxed" to pointed(
+        Way(-0.12f, 1f, 0f), Way(0.15f, 1f, 0.1f), Way(1f, -0.22f, 0.05f), Way(1f, 0.25f, 0f),
+        Way(0.25f, -1f, -0.1f) to Way(-0.1f, -1f, 0.25f), Way(-0.55f, -0.8f, -0.25f) to Way(0.85f, -0.4f, 0.35f),
+        Way(-0.05f, -1f, 0f) to Way(-0.05f, -1f, -0.05f), Way(-0.3f, -1f, 0.35f) to Way(-0.05f, -1f, -0.2f),
+    ),
+    "Run" to pointed(
+        Way(0f, 1f, 0.4f), Way(0f, 1f, 0.3f), Way(1f, 0f, -0.35f), Way(1f, 0f, 0.25f),
+        Way(0.2f, -0.7f, -0.8f) to Way(-0.1f, -0.5f, 0.9f), Way(-0.2f, -0.6f, 0.8f) to Way(0.3f, 0.75f, 0.6f),
+        Way(0f, -0.45f, 1f) to Way(0f, -1f, -0.35f), Way(0f, -1f, -0.55f) to Way(0f, 0.1f, -1f),
+    ),
+    "Jump" to pointed(
+        Way(0.05f, 1f, -0.15f), Way(0f, 1f, 0.2f), Way(1f, 0.1f, 0f), Way(1f, 0f, 0f),
+        Way(0.7f, 0.9f, 0.1f) to Way(0.3f, 1f, 0.1f), Way(-0.8f, 0.7f, 0f) to Way(-0.4f, 1f, 0.2f),
+        Way(0.35f, -0.4f, 0.9f) to Way(0f, -1f, -0.5f), Way(-0.3f, -0.9f, -0.4f) to Way(-0.1f, -0.4f, -1f),
+    ),
+    "Crouch" to pointed(
+        Way(0f, 0.8f, 0.65f), Way(0f, 1f, 0.25f), Way(1f, 0f, 0f), Way(1f, 0f, 0f),
+        Way(0.2f, -0.75f, 0.7f) to Way(-0.45f, -0.15f, 0.9f), Way(-0.2f, -0.75f, 0.7f) to Way(0.45f, -0.35f, 0.9f),
+        Way(0.45f, 0.1f, 1f) to Way(0f, -1f, -0.45f), Way(-0.45f, 0.1f, 1f) to Way(0f, -1f, -0.45f),
+    ),
+    "Kneel" to pointed(
+        Way(0.05f, 1f, 0.1f), Way(0f, 1f, 0.35f), Way(1f, -0.1f, 0f), Way(1f, 0f, 0f),
+        Way(0.2f, -0.8f, 0.6f) to Way(-0.4f, -0.4f, 0.8f), Way(-0.25f, -1f, 0f) to Way(0f, -1f, 0.3f),
+        Way(0.2f, 0f, 1f) to Way(0f, -1f, 0f), Way(-0.1f, -1f, 0f) to Way(0f, -0.12f, -1f),
+    ),
+    "Lunge" to pointed(
+        Way(0.25f, 1f, 0.35f), Way(0.2f, 1f, 0.3f), Way(1f, 0f, 0.4f), Way(1f, 0f, 0.2f),
+        Way(0.9f, 0.2f, 0.7f) to Way(0.8f, 0.3f, 0.9f), Way(-0.9f, -0.1f, -0.6f) to Way(-0.9f, 0.1f, -0.5f),
+        Way(0.7f, -0.5f, 0.7f) to Way(0.1f, -1f, 0f), Way(-0.7f, -1f, -0.6f) to Way(-0.5f, -1f, -0.8f),
+    ),
+    "Throw" to pointed(
+        Way(-0.3f, 1f, -0.25f), Way(0f, 1f, 0.2f), Way(0.75f, 0.25f, -0.7f), Way(1f, 0f, 0.2f),
+        Way(0.6f, 0.4f, -0.8f) to Way(0.1f, 1f, -0.3f), Way(-0.6f, 0.2f, 0.9f) to Way(-0.3f, 0.3f, 1f),
+        Way(0.35f, -1f, -0.3f) to Way(0.1f, -1f, -0.35f), Way(-0.4f, -0.8f, 0.7f) to Way(-0.1f, -1f, 0.15f),
+    ),
+    "Hands on hips" to pointed(
+        Way(0.08f, 1f, 0f), Way(-0.1f, 1f, 0.05f), Way(1f, 0.12f, 0f), Way(1f, -0.15f, 0f),
+        Way(0.75f, -0.8f, -0.2f) to Way(-0.75f, -0.6f, 0.4f), Way(-0.75f, -0.8f, -0.2f) to Way(0.75f, -0.6f, 0.4f),
+        Way(0.25f, -1f, 0.1f) to Way(0.05f, -1f, -0.1f), Way(-0.1f, -1f, 0f) to Way(0f, -1f, -0.05f),
+    ),
+    "Dance" to pointed(
+        Way(0.35f, 1f, -0.15f), Way(0.35f, 1f, 0f), Way(0.9f, -0.35f, 0.3f), Way(1f, 0.25f, -0.2f),
+        Way(1f, 0.15f, 0.2f) to Way(0.6f, 0.8f, 0.2f), Way(-0.35f, 1f, 0.1f) to Way(0.55f, 0.9f, 0.1f),
+        Way(0.7f, -0.6f, 0.5f) to Way(-0.75f, -0.6f, 0.1f), Way(-0.1f, -1f, 0f) to Way(0f, -1f, -0.08f),
+    ),
+    "Lying" to pointed(
+        Way(1f, 0.12f, 0.05f), Way(1f, 0.35f, 0.1f), Way(-0.1f, 0.5f, 1f), Way(0f, 0.3f, 1f),
+        Way(0.4f, 0.1f, 1f) to Way(0.9f, 0.3f, -0.3f), Way(-0.6f, 0f, -0.8f) to Way(-0.9f, 0.1f, 0.3f),
+        Way(-0.75f, 0.8f, 0.15f) to Way(-0.35f, -1f, 0.1f), Way(-1f, 0.02f, -0.1f) to Way(-1f, -0.08f, 0f),
+    ),
 )

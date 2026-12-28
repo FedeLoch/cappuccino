@@ -1,5 +1,6 @@
 package art.cappuccino.paint
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -8,12 +9,14 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-enum class Mood { IDLE, TIP, THINKING, NAP }
+enum class Mood { IDLE, TIP, THINKING, NAP, CHEER }
 
 enum class CompanionLook(val label: String) {
     PAINT_DROP("Paint drop"),
@@ -34,6 +37,12 @@ private const val CREMA = 0xFFA87448.toInt()
 private const val STEAM = 0xFFD2C0AC.toInt()
 private const val SPARKLE = 0xFFFAC775.toInt()
 private const val MOTION_MS = 70L
+private const val BREATH_SPEED = 1.5f
+private const val BREATH_DEPTH = 0.018f
+private const val GLANCE_MS = 1800L
+private const val GLANCE_REACH = 3.6f
+private const val CHEER_MS = 2600L
+private const val HOP_DP = 14
 private const val STEAM_SPEED = 1.1f
 private const val STEAM_CYCLE = 2.8f
 private const val STEAM_SOFT = 0.22f
@@ -165,11 +174,52 @@ class CompanionView(context: Context) : View(context) {
         lineTo(0f, -30f)
     }
 
-    /** Keeps the flat white's steam moving. It rests whenever nothing should compete with your stroke. */
+    // Where the eyes are, from -1 to 1 each way, and where they're heading.
+    private var gazeX = 0f
+    private var gazeY = 0f
+    private var gazeToX = 0f
+    private var gazeToY = 0f
+    private val lookAhead = Runnable {
+        gazeToX = 0f
+        gazeToY = 0f
+    }
+    private val calmDown = Runnable { if (mood == Mood.CHEER) mood = Mood.IDLE }
+
+    /** Looks for a moment toward something [dx] and [dy] away on screen, such as your last stroke. */
+    fun glance(dx: Float, dy: Float) {
+        val reach = hypot(dx, dy)
+        if (reach < 1f) return
+        gazeToX = dx / reach
+        gazeToY = dy / reach
+        removeCallbacks(lookAhead)
+        postDelayed(lookAhead, GLANCE_MS)
+    }
+
+    /** Hops with joy, then goes back to resting. */
+    fun cheer() {
+        mood = Mood.CHEER
+        removeCallbacks(calmDown)
+        postDelayed(calmDown, CHEER_MS)
+        if (!ValueAnimator.areAnimatorsEnabled()) return
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = CHEER_MS / 3
+            addUpdateListener {
+                hop = abs(sin(it.animatedFraction * 2f * PI.toFloat())) * (1f - it.animatedFraction * 0.5f)
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private var hop = 0f
+
+    /** Breathing, glances, and steam. It rests whenever nothing should compete with your stroke. */
     private val motionLoop = object : Runnable {
         override fun run() {
-            if (look != CompanionLook.FLAT_WHITE) return
-            if (!still) {
+            if (!ValueAnimator.areAnimatorsEnabled()) return
+            if (!still && (mood != Mood.NAP || look == CompanionLook.FLAT_WHITE)) {
+                gazeX += (gazeToX - gazeX) * 0.4f
+                gazeY += (gazeToY - gazeY) * 0.4f
                 motionTime += MOTION_MS / 1000f
                 invalidate()
             }
@@ -200,6 +250,10 @@ class CompanionView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         canvas.translate(width / 2f, height / 2f)
         canvas.scale(width / 120f, width / 120f)
+        // A breath rises from the ground, and a hop stretches a little on the way up.
+        val breath = if (still || mood == Mood.NAP || peekShare > 0f) 0f else sin(motionTime * BREATH_SPEED) * BREATH_DEPTH
+        canvas.translate(0f, -hop * HOP_DP)
+        canvas.scale(1f - breath * 0.6f - hop * 0.04f, 1f + breath + hop * 0.05f, 0f, 46f)
         when (look) {
             CompanionLook.PAINT_DROP -> {
                 drawBody(canvas, drop, bodyColor)
@@ -340,6 +394,16 @@ class CompanionView(context: Context) : View(context) {
                 canvas.drawCircle(42f - PEEK_FACE_SHIFT * peekShare, -42f, 8f, fill)
                 return
             }
+            Mood.CHEER -> {
+                canvas.drawArc(-19f, y - 5f, -7f, y + 7f, 200f, 140f, false, line)
+                canvas.drawArc(7f, y - 5f, 19f, y + 7f, 200f, 140f, false, line)
+                canvas.drawArc(-8f, y + 4f, 8f, y + 20f, 0f, 180f, true, fill)
+                fill.color = SPARKLE
+                canvas.drawCircle(42f, -38f, 5f, fill)
+                canvas.drawCircle(-43f, -30f, 3.5f, fill)
+                canvas.drawCircle(48f, -20f, 3f, fill)
+                return
+            }
             Mood.THINKING -> {
                 canvas.drawCircle(-10f, y - 4f, 4.5f, fill)
                 canvas.drawCircle(16f, y - 4f, 4.5f, fill)
@@ -351,8 +415,10 @@ class CompanionView(context: Context) : View(context) {
                     canvas.drawLine(-18f, y, -8f, y, line)
                     canvas.drawLine(8f, y, 18f, y, line)
                 } else {
-                    canvas.drawCircle(-13f, y, 4.5f, fill)
-                    canvas.drawCircle(13f, y, 4.5f, fill)
+                    val x = gazeX * GLANCE_REACH
+                    val up = y + gazeY * GLANCE_REACH
+                    canvas.drawCircle(-13f + x, up, 4.5f, fill)
+                    canvas.drawCircle(13f + x, up, 4.5f, fill)
                 }
             }
         }

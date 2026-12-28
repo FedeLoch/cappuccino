@@ -88,7 +88,7 @@ fun Activity.sheet(content: View): Dialog {
     return dialog
 }
 
-private fun Context.serif(content: String, size: Float) = label(content, size, ESPRESSO).apply {
+internal fun Context.serif(content: String, size: Float) = label(content, size, ESPRESSO).apply {
     typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
 }
 
@@ -475,7 +475,7 @@ private fun Context.smallSheetBody(title: String, close: () -> Unit) = LinearLay
     )
 }
 
-private fun Context.sheetButton(content: String, tint: Int, onClick: () -> Unit) = label(content, 15f, Color.WHITE).apply {
+internal fun Context.sheetButton(content: String, tint: Int, onClick: () -> Unit) = label(content, 15f, Color.WHITE).apply {
     gravity = Gravity.CENTER
     minHeight = dp(44)
     minWidth = dp(112)
@@ -484,7 +484,7 @@ private fun Context.sheetButton(content: String, tint: Int, onClick: () -> Unit)
     setOnClickListener { onClick() }
 }
 
-private fun Activity.smallSheet(content: View): Dialog = sheet(content).apply {
+internal fun Activity.smallSheet(content: View): Dialog = sheet(content).apply {
     window?.setLayout(
         min(dp(SMALL_SHEET_WIDTH), resources.displayMetrics.widthPixels - dp(SHEET_MARGIN)),
         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -563,168 +563,6 @@ fun Activity.confirmSheet(title: String, message: String?, action: () -> Unit) {
         )
     }
     dialog = smallSheet(content)
-    dialog.show()
-}
-
-/** Four small pages from the companion the first time the app opens. */
-fun Activity.tourSheet(look: CompanionLook, finished: () -> Unit) {
-    val pages = listOf(
-        tr("Hi, I'm your companion.") to tr("I look at your art while you draw and leave small notes. Tap me to read them, or drag me out of the way."),
-        tr("Draw with your pen") to tr("Your fingers move the canvas. Two fingers tap to undo, three to redo, four to hide everything."),
-        tr("Pick any color") to tr("Hold the pen still, or hold a finger on the canvas, and the color wheel appears. It works on references too."),
-        tr("Need some quiet?") to tr("Ask me to hide and I'll peek from the toolbar's corner. Tap me when you want me back."),
-    )
-    var page = 0
-    lateinit var dialog: Dialog
-    val face = CompanionView(this).apply {
-        this.look = look
-        contentDescription = tr("Your companion")
-    }
-    val heading = serif("", 24f)
-    val text = label("", 15f, COCOA)
-    val next = sheetButton("", ACCENT) {}
-    fun show() {
-        heading.text = pages[page].first
-        text.text = pages[page].second
-        next.text = if (page == pages.lastIndex) tr("Start drawing") else tr("Next")
-    }
-    next.setOnClickListener {
-        if (page == pages.lastIndex) dialog.dismiss() else page++
-        show()
-    }
-    show()
-    val content = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(dp(28), dp(24), dp(28), dp(22))
-        addView(face, LinearLayout.LayoutParams(dp(72), dp(72)))
-        addView(heading, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10) })
-        addView(text.apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        addView(next, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18) })
-    }
-    dialog = smallSheet(content)
-    dialog.setOnDismissListener { finished() }
-    dialog.show()
-}
-
-private const val WARMUP_CARD_DP = 128
-private const val PREVIEW_PIXELS = 256
-private const val MUTED_COCOA = 0xFF9A7B66.toInt()
-
-// Previews show one steady example; each session still lays the exercise out fresh.
-private const val PREVIEW_SEED = 7
-
-/** A small picture of an exercise's guide, on white paper like the canvas. */
-private fun Context.warmupPreview(warmup: Warmup, size: Int) = ImageView(this).apply {
-    setImageBitmap(drawWarmupGuide(warmup.kind, PREVIEW_PIXELS, PREVIEW_PIXELS, WarmupLayout(PREVIEW_SEED)))
-    background = rounded(Color.WHITE, 10)
-    clipToOutline = true
-    scaleType = ImageView.ScaleType.FIT_CENTER
-    layoutParams = LinearLayout.LayoutParams(size, size)
-    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-}
-
-/**
- * Lets you pick a warm-up exercise, with the one your notes point to suggested first. Warm-ups are
- * only practice, so nothing from them is saved.
- */
-fun Activity.warmupPicker(look: CompanionLook, suggested: Warmup, current: Warmup?, pick: (Warmup) -> Unit) {
-    lateinit var dialog: Dialog
-    val about = label(tr("Hold an exercise to see what it trains."), 13f, MUTED_COCOA)
-    fun start(warmup: Warmup) {
-        dialog.dismiss()
-        pick(warmup)
-    }
-    val content = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(26), dp(22), dp(26), dp(20))
-        addView(
-            LinearLayout(context).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(
-                    CompanionView(context).apply {
-                        this.look = look
-                        contentDescription = tr("Your companion")
-                    },
-                    LinearLayout.LayoutParams(dp(52), dp(52)),
-                )
-                addView(
-                    LinearLayout(context).apply {
-                        orientation = LinearLayout.VERTICAL
-                        addView(serif(tr("Warm up"), 24f))
-                        addView(label(tr("Pick an exercise. Warm-ups are just practice, so nothing is saved."), 14f, COCOA))
-                    },
-                    LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(14) },
-                )
-            },
-        )
-        if (suggested != current) {
-            addView(
-                LinearLayout(context).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = rounded(OAT, 18)
-                    setPadding(dp(12), dp(12), dp(18), dp(12))
-                    setOnClickListener { start(suggested) }
-                    addView(warmupPreview(suggested, dp(104)))
-                    addView(
-                        LinearLayout(context).apply {
-                            orientation = LinearLayout.VERTICAL
-                            addView(label(tr("Suggested for you"), 12f, ACCENT))
-                            addView(serif(tr(suggested.title), 20f), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
-                            addView(label(tr(suggested.steps), 14f, COCOA), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
-                            addView(label(tr(suggested.purpose), 13f, MUTED_COCOA), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-                        },
-                        LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(16) },
-                    )
-                    addView(sheetButton(tr("Start"), ACCENT) { start(suggested) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
-                },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) },
-            )
-        }
-        addView(about, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
-        WARMUP_GROUPS.forEach { group ->
-            addView(label(tr(group), 13f, COCOA), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18) })
-            addView(
-                FlowRow(context, dp(10)).apply {
-                    WARMUPS.filter { it.group == group }.forEach { warmup ->
-                        addView(
-                            LinearLayout(context).apply {
-                                orientation = LinearLayout.VERTICAL
-                                background = GradientDrawable().apply {
-                                    cornerRadius = dp(16).toFloat()
-                                    setColor(OAT)
-                                    if (warmup == current) setStroke(dp(2), ACCENT)
-                                }
-                                setPadding(dp(8), dp(8), dp(8), dp(10))
-                                contentDescription = tr(warmup.title)
-                                setOnClickListener { start(warmup) }
-                                // A long press reminds you what the exercise is for, without starting it.
-                                setOnLongClickListener {
-                                    about.text = tr("%1: %2", tr(warmup.title), tr(warmup.purpose))
-                                    about.setTextColor(ESPRESSO)
-                                    true
-                                }
-                                addView(warmupPreview(warmup, dp(WARMUP_CARD_DP - 16)))
-                                addView(
-                                    label(tr(warmup.title), 13f, ESPRESSO).apply { maxLines = 2 },
-                                    LinearLayout.LayoutParams(dp(WARMUP_CARD_DP - 16), -2).apply { topMargin = dp(8) },
-                                )
-                            },
-                        )
-                    }
-                },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) },
-            )
-        }
-        addView(
-            LinearLayout(context).apply {
-                gravity = Gravity.END
-                addView(creamChip(tr("Not now")) { dialog.dismiss() })
-            },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) },
-        )
-    }
-    dialog = sheet(content)
     dialog.show()
 }
 

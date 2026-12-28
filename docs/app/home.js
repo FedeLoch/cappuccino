@@ -9,7 +9,7 @@ import {
 } from "./ui.js";
 import { ArtworkStore, canChooseFolder } from "./storage.js";
 import { WARMUPS, WARMUP_GROUPS, warmupFor } from "./warmups.js";
-import { WarmupLayout, drawWarmupGuide } from "./practice.js";
+import { DemoPlayer, LEVEL_NAMES, PASSING_SCORE, demoLayout, levelsOf, paintSolved, practice } from "./lessons.js";
 import { readPsd } from "./psd.js";
 import { LANGUAGES, language, saveLanguage, tr } from "./i18n.js";
 import { STARRED_FILTER, filterReferences, referenceBoards, referenceOptions, referencePreview } from "./references.js";
@@ -114,8 +114,7 @@ export class Home {
     const hour = new Date().getHours();
     const hello = hour < 12 ? "Good morning." : hour < 19 ? "Good afternoon." : "Good evening.";
     const row = h("div", { className: "greeting" }, face,
-      h("span", { className: viewWidth() < NARROW ? "grow" : "" }, `${hello} Ready for another layer?`),
-      creamChip("Warm up", false, () => this.offerWarmup()));
+      h("div", {}, h("div", { className: "serif greeting-hello" }, hello), h("div", {}, "Ready for another layer?")));
     requestAnimationFrame(() => new Companion(face, { look: mascot(), outline: COCOA }));
     return row;
   }
@@ -148,7 +147,7 @@ export class Home {
       // No topic yet.
     }
     const day = Math.floor(Date.now() / (24 * 60 * 60 * 1000));
-    warmupPicker(mascot(), warmupFor(topic, day), null, (warmup) => this.app.startWarmup(warmup));
+    warmupPicker(mascot(), warmupFor(topic, day, (kind) => practice.mastered(kind)), (warmup, level) => this.app.startWarmup(warmup, level));
   }
 
   renderHome(page, projects, artworks) {
@@ -158,16 +157,17 @@ export class Home {
         project.color, () => this.select(project.id), () => this.projectOptions(project))),
       this.sketchbook("Unsorted", artworks.filter((a) => !a.projectId).length, null, () => this.select("")),
       h("button", { className: "new-book", onClick: () => this.newSketchbook(projects.length) }, "New sketchbook"));
-    const books = h("div", { className: "books" }, h("div", { className: "heading" }, "Your sketchbooks"), shelf);
+    const books = h("div", { className: "books" }, h("div", { className: "heading" }, "Your sketchbooks"), shelf,
+      h("div", { className: "heading practice-heading" }, "Practice"),
+      h("div", { className: "practice" },
+        this.practiceCard("rename", "Warm up", "Five easy minutes", () => this.offerWarmup()),
+        this.practiceCard("timer", "Pose session", "Figures and heads on a timer", () => this.app.startPoseSession())));
     const portrait = viewHeight() > viewWidth();
     const top = h("div", { className: portrait ? "home-top portrait" : "home-top" });
-    if (artworks[0]) top.append(this.continueCard(artworks[0]));
+    top.append(artworks[0] ? this.continueCard(artworks[0]) : this.firstCard());
     top.append(books);
     page.append(top);
     if (artworks.length > 1) this.searchableGrid(page, artworks.slice(1), 220, "Recent");
-    if (artworks.length === 0) {
-      page.append(h("div", { className: "empty" }, "Start your first artwork with New artwork."));
-    }
   }
 
   thumbnail(art, preview) {
@@ -198,8 +198,24 @@ export class Home {
         event.preventDefault();
         this.artworkOptions(art);
       },
-    }, h("div", { className: "continue-image" }, this.thumbnail(art, true), this.moreButton(art)),
-    h("div", { className: "continue-label" }, tr("Continue %1", ""), h("span", { translate: false }, art.name)));
+    }, this.thumbnail(art, true),
+    h("div", { className: "continue-label" }, h("div", {}, "Continue"), h("div", { className: "serif", translate: false }, art.name)),
+    this.moreButton(art));
+  }
+
+  // Takes the latest artwork's place until there is one.
+  firstCard() {
+    const face = h("canvas", { className: "first-face", ariaLabel: "Your companion" });
+    requestAnimationFrame(() => new Companion(face, { look: mascot(), outline: COCOA }));
+    return h("button", { className: "continue first", onClick: () => this.showNewArtwork() }, face,
+      h("div", { className: "serif first-title" }, "Start your first artwork"),
+      h("div", {}, "A blank page, and good company."));
+  }
+
+  practiceCard(icon, title, detail, open) {
+    return h("button", { className: "practice-card", ariaLabel: title, onClick: open },
+      h("span", { className: "practice-icon" }, svg(icon, "#D85A30")),
+      h("span", {}, h("span", { className: "practice-title" }, title), h("span", { className: "practice-detail" }, detail)));
   }
 
   sketchbook(name, count, color, open, options) {
@@ -314,10 +330,10 @@ export class Home {
 
   // A grid with a quiet magnifier. The field only appears when asked for.
   searchableGrid(page, artworks, cell, title) {
-    const grid = h("div", { className: "grid-cards", style: { gridTemplateColumns: `repeat(auto-fill, ${cell}px)` } });
+    const grid = h("div", { className: "grid-cards", style: { gridTemplateColumns: `repeat(auto-fill, minmax(${cell}px, 1fr))` } });
     const fill = () => {
       const query = this.searchText.trim().toLowerCase();
-      grid.replaceChildren(...artworks.filter((a) => a.name.toLowerCase().includes(query)).map((art) => this.card(art, cell)));
+      grid.replaceChildren(...artworks.filter((a) => a.name.toLowerCase().includes(query)).map((art) => this.card(art)));
     };
     const field = h("input", {
       className: "field search", placeholder: "Search", value: this.searchText, hidden: !this.searchText,
@@ -346,15 +362,15 @@ export class Home {
     fill();
   }
 
-  card(art, width) {
+  card(art) {
     return h("div", {
-      className: "card-art", role: "button", tabIndex: 0, style: { width: `${width}px` },
+      className: "card-art", role: "button", tabIndex: 0,
       onClick: () => this.app.openArtwork(art.id),
       onContextmenu: (event) => {
         event.preventDefault();
         this.artworkOptions(art);
       },
-    }, h("div", { className: "card-image", style: { height: `${Math.floor(width * 2 / 3)}px` } }, this.thumbnail(art, false), this.moreButton(art)),
+    }, h("div", { className: "card-image" }, this.thumbnail(art, false), this.moreButton(art)),
     h("div", { className: "card-name", translate: false }, art.name),
     h("div", { className: "card-time" }, relativeTime(art.updated)));
   }
@@ -792,83 +808,100 @@ function paper(ratio, chosen) {
   return box;
 }
 
-// --- Warm-ups, as warmupPicker() in ArtworkSheets.kt --------------------------------------------
+// --- Warm-ups, from Lessons.kt ---------------------------------------------------------------------
 
 const PREVIEW_PIXELS = 256;
-const PREVIEW_SEED = 7;  // Previews show one steady example; each session still lays it out fresh.
-const MUTED_COCOA = "#9A7B66";
+const DEMO_PIXELS = 640;
 
-function warmupPreview(warmup, size) {
+// A small picture of the exercise solved, on white paper like the canvas.
+function warmupPreview(warmup) {
   const preview = h("canvas", { className: "warmup-preview", width: PREVIEW_PIXELS, height: PREVIEW_PIXELS });
-  preview.style.width = `${size}px`;
-  preview.style.height = `${size}px`;
-  const c = preview.getContext("2d");
-  c.fillStyle = "#FFFFFF";
-  c.fillRect(0, 0, PREVIEW_PIXELS, PREVIEW_PIXELS);
-  drawWarmupGuide(c, warmup.kind, PREVIEW_PIXELS, PREVIEW_PIXELS, new WarmupLayout(PREVIEW_SEED));
+  paintSolved(preview, warmup.kind);
   return preview;
 }
 
-// Lets you pick a warm-up exercise, with the one your notes point to suggested first. Warm-ups
-// are only practice, so nothing from them is saved.
-export function warmupPicker(look, suggested, current, pick) {
+// One dot for each level, filled once you pass it.
+function levelDots(kind) {
+  const levels = levelsOf(kind);
+  const done = levels.filter((level) => practice.passed(kind, level)).length;
+  return h("span", { className: "dots", role: "img", ariaLabel: `${done} of ${levels.length} levels passed` },
+    levels.map((level) => h("i", { className: practice.passed(kind, level) ? "on" : "" })));
+}
+
+// Lets you pick an exercise, one group at a time so it all fits, with the one your notes point to
+// suggested first. Each opens its lesson before it starts.
+export function warmupPicker(look, suggested, pick) {
   let close;
-  const start = (warmup) => {
+  const open = (warmup) => {
     close();
-    pick(warmup);
+    lessonSheet(warmup, { back: () => warmupPicker(look, suggested, pick), start: (level) => pick(warmup, level) });
   };
-  const about = h("div", { className: "warmup-about" }, "Hold an exercise to see what it trains.");
+  const tabs = h("div", { className: "warmup-tabs" });
+  const cards = h("div", { className: "warmup-grid" });
+  const show = (group) => {
+    tabs.replaceChildren(...WARMUP_GROUPS.map((name) => creamChip(name, name === group, () => show(name))));
+    cards.replaceChildren(...WARMUPS.filter((warmup) => warmup.group === group).map((warmup) =>
+      h("button", { className: "warmup-card", ariaLabel: warmup.title, onClick: () => open(warmup) },
+        warmupPreview(warmup), h("span", { className: "warmup-title" }, warmup.title), levelDots(warmup.kind))));
+  };
+  show(suggested.group);
   const face = h("canvas", { className: "warmup-face", ariaLabel: "Your companion" });
-  const body = h("div", { className: "sheet-body warmup-body" },
-    h("div", { className: "row" }, face,
-      h("div", { className: "grow warmup-intro" }, serif("Warm up", 24),
-        h("div", { className: "sheet-message" }, "Pick an exercise. Warm-ups are just practice, so nothing is saved."))));
-  if (suggested !== current) {
-    body.append(h("div", { className: "suggested", role: "button", tabIndex: 0, onClick: () => start(suggested) },
-      warmupPreview(suggested, 104),
-      h("div", { className: "grow suggested-text" },
-        h("div", { className: "suggested-label" }, "Suggested for you"),
+  close = sheet(h("div", { className: "sheet-body warmup-body" },
+    h("div", { className: "row" }, face, h("div", { className: "grow warmup-intro" }, serif("Warm up", 24)), creamChip("Not now", false, () => close())),
+    h("button", { className: "suggested", onClick: () => open(suggested) },
+      warmupPreview(suggested),
+      h("span", { className: "grow suggested-text" },
+        h("span", { className: "suggested-label" }, "Suggested for you"),
         serif(suggested.title, 20),
-        h("div", { className: "suggested-steps" }, suggested.steps),
-        h("div", { className: "suggested-purpose" }, suggested.purpose)),
-      sheetButton("Start", (event) => {
-        event.stopPropagation();
-        start(suggested);
-      })));
-  }
-  body.append(about);
-  for (const group of WARMUP_GROUPS) {
-    body.append(h("div", { className: "label gap18" }, group));
-    body.append(h("div", { className: "warmup-row" }, WARMUPS.filter((warmup) => warmup.group === group).map((warmup) => {
-      let held = false;
-      let timer = 0;
-      return h("button", {
-        className: warmup === current ? "warmup-card on" : "warmup-card",
-        ariaLabel: warmup.title,
-        onPointerdown: () => {
-          held = false;
-          timer = setTimeout(() => {
-            held = true;
-            about.textContent = `${warmup.title}: ${warmup.purpose}`;
-            about.style.color = ESPRESSO;
-          }, 500);
-        },
-        onPointerup: () => clearTimeout(timer),
-        onPointerleave: () => clearTimeout(timer),
-        onContextmenu: (event) => {
-          event.preventDefault();
-          about.textContent = `${warmup.title}: ${warmup.purpose}`;
-          about.style.color = ESPRESSO;
-        },
-        onClick: () => {
-          if (!held) start(warmup);
-        },
-      }, warmupPreview(warmup, 112), h("span", { className: "warmup-title" }, warmup.title));
-    })));
-  }
-  body.append(h("div", { className: "end gap18" }, creamChip("Not now", false, () => close())));
-  close = sheet(body);
-  requestAnimationFrame(() => new Companion(face, { look }));
+        h("span", { className: "suggested-steps" }, suggested.steps))),
+    tabs, cards));
+  requestAnimationFrame(() => new Companion(face, { look, outline: COCOA }));
+}
+
+// A short lesson: the exercise being solved, how to do it, and the mistake to watch for. Without
+// a start it's only a reminder while you practice.
+export function lessonSheet(warmup, { back, start, level = practice.next(warmup.kind) } = {}) {
+  let close;
+  let chosen = level;
+  const demo = h("canvas", {
+    className: "lesson-demo", width: DEMO_PIXELS, height: DEMO_PIXELS, role: "img", ariaLabel: "How it's done. Tap to play it again.", onClick: () => player.replay(),
+  });
+  const player = new DemoPlayer(demo);
+  const levels = h("div", { className: "grow chips wrap" });
+  const best = h("div", { className: "lesson-best" });
+  const render = () => {
+    player.show(warmup.kind, demoLayout(chosen));
+    if (!start) return;
+    const options = levelsOf(warmup.kind);
+    if (options.length > 1) {
+      levels.replaceChildren(...options.map((option) => {
+        const chip = creamChip(LEVEL_NAMES[option - 1], option === chosen, () => {
+          chosen = option;
+          render();
+        });
+        if (practice.passed(warmup.kind, option)) chip.append(h("span", {}, " ✓"));
+        return chip;
+      }));
+    }
+    const score = practice.best(warmup.kind, chosen);
+    best.textContent = score > 0 ? `Your best: ${score}` : `${PASSING_SCORE} or more passes it.`;
+  };
+  const part = (title, text) => [h("div", { className: "lesson-label" }, title), h("div", { className: "lesson-text" }, text)];
+  close = sheet(h("div", { className: "sheet-body lesson" },
+    h("div", { className: "lesson-top" }, demo,
+      h("div", { className: "grow" }, serif(warmup.title, 26), h("div", { className: "lesson-steps" }, warmup.steps),
+        ...part("Watch out for", warmup.watch), ...part("Why it helps", warmup.purpose))),
+    h("div", { className: "lesson-end" }, levels,
+      back && creamChip("Back", false, () => {
+        close();
+        back();
+      }),
+      sheetButton(start ? "Start" : "Got it", () => {
+        close();
+        start?.(chosen);
+      })),
+    start && best));
+  render();
 }
 
 // A small flattened picture of a PSD's visible layers on white, for its card.

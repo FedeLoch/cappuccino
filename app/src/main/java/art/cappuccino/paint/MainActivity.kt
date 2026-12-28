@@ -60,6 +60,7 @@ private const val FINISH_NOTE_DELAY_MS = 3500L
 private const val WARMUP_NOTE_DELAY_MS = 900L
 private const val WARMUP_SIZE = 2048
 private const val WARMUP_READ_WIDTH = 512
+private const val CHEER_MS = 3500L
 private const val WARMUP_BAR_DP = 620
 private const val ANIMATION_SIDE = 1280
 private const val ANIMATION_SECONDS = 6
@@ -89,7 +90,7 @@ private const val LAYER_ROW = 56
 private const val LAYER_GAP = 4
 private const val FILTER_STEPS = 240
 private const val RETIRED_LAYERS = 6
-private val LEFT_PANELS = setOf("references", "view", "tools", "sticker", "gestures", "history", "versions")
+private val LEFT_PANELS = setOf("references", "view", "tools", "sticker", "gestures", "history", "versions", "poses")
 // The bar button each panel opens from, so a panel opens on the side its button now sits.
 private val PANEL_BUTTONS = mapOf(
     "brushes" to "brushes", "erasers" to "eraser", "layers" to "layers", "references" to "references",
@@ -99,7 +100,7 @@ private val PANEL_BUTTONS = mapOf(
 )
 // The bar button to light for a panel: its own, or the one whose panel opened it.
 private val PANEL_MARKS = PANEL_BUTTONS + mapOf(
-    "filter" to "layers", "adjust" to "layers", "figure" to "study", "model" to "study",
+    "filter" to "layers", "adjust" to "layers", "figure" to "study", "model" to "study", "poses" to "study",
 )
 private const val BARS_KEY = "bars"
 private const val QUICK_KEY = "quickMenu"
@@ -120,7 +121,10 @@ private const val PICK_LAYER_IMAGE = 46
 private const val PICK_FLASH_MS = 700L
 private const val QUICK_COLORS = 4
 private const val BLEND_LIST_WIDTH = 180
-private const val PRINT_VIEW = 4
+private const val LIGHT_BALL_SIZE = 176
+private const val POSE_SIZE = 440
+private const val POSE_TICK_MS = 200L
+private val POSE_TIMES = listOf(30, 60, 120, 300)
 private const val STICKER_SIDE = 1024
 private const val STICKER_PREVIEW = 300
 private const val STICKER_PREVIEW_STEP = 4
@@ -265,7 +269,10 @@ class MainActivity : Activity(), ReferenceHost {
     private val transformHandles = ArrayList<PopupWindow>()
     private var distorting = false
     private var transformCorners: FloatArray? = null
-    private var pickerInks = false
+    private var pickerMode = 0
+    private var mixerColors: IntArray? = null
+    private var lightBase = 0
+    private var lightMood = 0
     private var inks: FloatArray? = null
     private var stickerArt: Bitmap? = null
     private var stickerAlpha: ByteArray? = null
@@ -321,7 +328,8 @@ class MainActivity : Activity(), ReferenceHost {
     private var saveWaitStart = 0L
     private val journalWriter = Executors.newSingleThreadExecutor()
     private var filter = FILTERS.first()
-    private var filterValues = FloatArray(4)
+    private var filterValues = FloatArray(FILTER_VALUES)
+    private var filterGroup = 0
     private var curves = List(CURVE_CHANNELS.size) { straightCurve() }
     private var curveChannel = 0
     private var layersButton: View? = null
@@ -354,7 +362,7 @@ class MainActivity : Activity(), ReferenceHost {
     private val figureHandles = ArrayList<PopupWindow>()
     private var toolsButton: ImageButton? = null
     private var brushTab: String? = null
-    private var brushFeelOpen = false
+    private var brushPage = 0
     private var sizeBar: SeekBar? = null
     private var opacityBar: SeekBar? = null
     private var brushButton: View? = null
@@ -373,13 +381,15 @@ class MainActivity : Activity(), ReferenceHost {
 
     private val preferences by lazy { getSharedPreferences(PREFERENCES, MODE_PRIVATE) }
     private val saveLater = Runnable { save() }
+    /** Where your last stroke ended on screen, for the companion to look at. */
+    private var lastStrokeSpot: FloatArray? = null
     private val nap = Runnable { if (!unreadTips) companion.mood = Mood.NAP }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = ArtworkStore(this)
         warmup = intent.getStringExtra(EXTRA_WARMUP)?.let { name -> WARMUPS.firstOrNull { it.kind.name == name } }
-        warmupLayout = WarmupLayout(intent.getIntExtra(EXTRA_SEED, 0))
+        warmupLayout = WarmupLayout(intent.getIntExtra(EXTRA_SEED, 0), intent.getIntExtra(EXTRA_LEVEL, 2))
         val artworkId = intent.getStringExtra(EXTRA_ARTWORK)
         PendingSaves.await()
         val loaded = artworkId?.let(store::load)
@@ -422,6 +432,7 @@ class MainActivity : Activity(), ReferenceHost {
             fadeChrome(1f)
             references.values.forEach { it.setDrawing(false) }
             if (companion.mood == Mood.NAP) companion.mood = Mood.IDLE
+            lastStrokeSpot?.let { companion.glance(it[0] - companionX - dp(28), it[1] - companionY - dp(28)) }
             handler.postDelayed(nap, NAP_DELAY_MS)
             markUnsaved(strokeOnly = true)
         }
@@ -444,7 +455,10 @@ class MainActivity : Activity(), ReferenceHost {
         canvas.onFillTap = { x, y -> fillAt(x, y) }
         canvas.onQuickMenu = { x, y -> showQuickMenu(x, y) }
         applyAssist()
-        canvas.onStrokeCommitted = { history.record(Edit.Stroke) }
+        canvas.onStrokeCommitted = {
+            history.record(Edit.Stroke)
+            poseSession?.mark()
+        }
         canvas.onStrokeRecord = { brush, samples -> journalStroke(brush, samples) }
         canvas.onPenNear = { holdSaveForPen() }
         canvas.onUndoGesture = { undoEdit() }
@@ -458,6 +472,7 @@ class MainActivity : Activity(), ReferenceHost {
         }
         canvas.onStrokePath = {
             checkPerspective(it)
+            if (it.size >= 2) lastStrokeSpot = canvas.canvasToScreen(it[it.size - 2], it[it.size - 1])
             if (warmup != null) {
                 warmupStrokes += it
                 undoneWarmupStrokes.clear()
@@ -488,6 +503,9 @@ class MainActivity : Activity(), ReferenceHost {
         canvas.post { showPrintGuides() }
         canvas.post { showGuideWindows() }
         canvas.post { showChrome() }
+        if (intent.getBooleanExtra(EXTRA_POSES, false)) {
+            canvas.post { if (!isDestroyed) togglePanel("poses", ::posesPanel) }
+        }
         window.insetsController?.apply {
             hide(WindowInsets.Type.systemBars())
             systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -582,6 +600,12 @@ class MainActivity : Activity(), ReferenceHost {
         val view = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
         val active = document.activeLayer
         val known = engineLayers.toSet()
+        // The shape, paper, and wetness you set for each brush are part of how its strokes looked.
+        entries.filterIsInstance<JournalEntry.Stroke>().map { it.brushId }.distinct()
+            .mapNotNull { BrushKind.find(it, brushes) }.forEach(::applyShape)
+        val tips = HashMap(canvas.shapeTips)
+        val follows = HashMap(canvas.followChoices)
+        val surfaces = HashMap(canvas.surfaces)
         canvas.act { engine ->
             entries.forEach { entry ->
                 when (entry) {
@@ -590,7 +614,10 @@ class MainActivity : Activity(), ReferenceHost {
                         NativeEngine.setActiveLayer(engine, entry.target)
                         beginEngineStroke(
                             engine,
-                            BrushState(kind, entry.diameter, entry.color, entry.opacity, entry.alphaLock, entry.pressureGamma),
+                            BrushState(
+                                kind, entry.diameter, entry.color, entry.opacity, entry.alphaLock, entry.pressureGamma,
+                                tip = tips[kind.id], follow = follows[kind.id], surface = surfaces[kind.id] ?: kind.surface,
+                            ),
                         )
                         NativeEngine.drawFront(engine, identity, view, 16, 16, entry.samples, FloatArray(0), true)
                     }
@@ -832,6 +859,56 @@ class MainActivity : Activity(), ReferenceHost {
         curveFromText(preferences.getString("pcurve-${kind.id}", null))
             ?: gammaCurve(preferences.getFloat("pressure-${kind.id}", preferences.getFloat("pressureGamma", 0.75f)))
 
+    /** Gives the canvas the shape and turning you picked for [kind], if you picked any. */
+    private fun applyShape(kind: BrushKind) {
+        val shape = preferences.getString("shape-${kind.id}", null)
+        if (shape == null || shape == BRUSH_SHAPES.first()) canvas.shapeTips.remove(kind.id) else canvas.shapeTips[kind.id] = shapeTip(shape, 1f - kind.hardness)
+        if (preferences.contains("follow-${kind.id}")) {
+            canvas.followChoices[kind.id] = preferences.getBoolean("follow-${kind.id}", false)
+        } else {
+            canvas.followChoices.remove(kind.id)
+        }
+        val surface = preferences.getString("surface-${kind.id}", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }
+        if (surface?.size == 3) {
+            canvas.surfaces[kind.id] = BrushSurface(surface[0], surface[1].toInt().coerceIn(PAPERS.indices), surface[2])
+        } else {
+            canvas.surfaces.remove(kind.id)
+        }
+    }
+
+    /** The shapes a brush can paint with, each as a small picture of its tip. */
+    private fun shapeRow(kind: BrushKind): View {
+        val current = preferences.getString("shape-${kind.id}", null) ?: BRUSH_SHAPES.first()
+        val grid = GridLayout(this).apply { columnCount = 5 }
+        BRUSH_SHAPES.forEach { shape ->
+            val tip = if (shape == BRUSH_SHAPES.first()) kind.tip ?: shapeTip("Round", 1f - kind.hardness) else shapeTip(shape, 1f - kind.hardness)
+            val picture = Bitmap.createBitmap(BRUSH_TIP_SIZE, BRUSH_TIP_SIZE, Bitmap.Config.ARGB_8888).apply {
+                setPixels(IntArray(tip.size) { Color.argb(tip[it].toInt() and 0xFF, 241, 239, 232) }, 0, BRUSH_TIP_SIZE, 0, 0, BRUSH_TIP_SIZE, BRUSH_TIP_SIZE)
+            }
+            grid.addView(
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    background = rounded(SURFACE_RAISED, 10).apply { if (shape == current) setStroke(dp(2), ACCENT) }
+                    setPadding(dp(4), dp(6), dp(4), dp(4))
+                    contentDescription = tr(shape)
+                    addView(ImageView(context).apply { setImageBitmap(picture) }, LinearLayout.LayoutParams(dp(30), dp(30)))
+                    addView(label(tr(shape), 10f, MUTED_TEXT).apply { gravity = Gravity.CENTER; maxLines = 1 })
+                    setOnClickListener {
+                        preferences.edit().putString("shape-${kind.id}", shape).apply()
+                        applyShape(kind)
+                        rerender("brushes", ::brushPanel)
+                    }
+                },
+                GridLayout.LayoutParams().apply {
+                    width = dp(52)
+                    setMargins(dp(2), dp(2), dp(2), dp(2))
+                },
+            )
+        }
+        return grid
+    }
+
     private fun toolFor(kind: BrushKind) = tools.getOrPut(kind.id) { ToolSettings(kind.defaultSize) }
 
     internal fun selectTool(kind: BrushKind) {
@@ -846,6 +923,7 @@ class MainActivity : Activity(), ReferenceHost {
         canvas.pressureCurve = curveTable(pressurePoints(kind))
         canvas.pressureGamma = 1f
         if (kind.mode == BrushMode.CLONE) showCloneRing() else hideCloneRing()
+        applyShape(kind)
         canvas.speedDynamics = preferences.getFloat("speed-${kind.id}", 0f)
         canvas.tiltAmount = preferences.getFloat("tilt-${kind.id}", 1f)
         if (kind.isEraser) {
@@ -1972,7 +2050,25 @@ class MainActivity : Activity(), ReferenceHost {
     private fun togglePanel(key: String, content: () -> View) {
         val reopen = panelKey != key || panel?.isShowing != true
         closePanel()
-        if (reopen) showPanel(key, content())
+        if (!reopen) return
+        showPanel(key, content())
+        if (key != "companion") panel?.contentView?.let(::unfold)
+    }
+
+    /** A panel grows softly out of the corner its button is in. */
+    private fun unfold(body: View) {
+        val window = panel ?: return
+        val spot = IntArray(2)
+        body.alpha = 0f
+        body.post {
+            body.getLocationOnScreen(spot)
+            body.pivotX = if (spot[0] + window.width / 2 < canvas.width / 2) 0f else window.width.toFloat()
+            body.pivotY = 0f
+            body.scaleX = 0.96f
+            body.scaleY = 0.96f
+            body.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(PANEL_OPEN_MS)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        }
     }
 
     private fun showPanel(key: String, content: View) {
@@ -1986,7 +2082,7 @@ class MainActivity : Activity(), ReferenceHost {
         showNoteMarks(
             when {
                 key != "companion" -> emptyList()
-                warmup != null && warmupBubble != null -> lastWarmupMarks
+                warmup != null && lastWarmupNote != null -> lastWarmupMarks
                 else -> currentTip()?.marks.orEmpty()
             },
         )
@@ -2023,7 +2119,7 @@ class MainActivity : Activity(), ReferenceHost {
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.UNSPECIFIED,
         )
-        return minOf(dp(520), canvas.height - dp(84), body.measuredHeight)
+        return minOf(dp(600), canvas.height - dp(84), body.measuredHeight)
     }
 
     private fun showViewHandles() {
@@ -2046,7 +2142,8 @@ class MainActivity : Activity(), ReferenceHost {
         if (panelKey == "layers") finishRename()
         hideHandles()
         if (panelKey == "adjust") canvas.act { NativeEngine.setAdjustment(it, false, FloatArray(6)) }
-        if (panelKey == "filter") canvas.act { NativeEngine.setFilter(it, false, 0, FloatArray(4), FloatArray(3)) }
+        if (panelKey == "filter") stopPlacingFilter()
+        if (panelKey == "filter") canvas.act { NativeEngine.setFilter(it, false, 0, FloatArray(FILTER_VALUES), FloatArray(3)) }
         if (panelKey == "color") rememberColor()
         if (panelKey == "figure") stopEditingFigure()
         if (panelKey == "model") hideModel()
@@ -2149,17 +2246,23 @@ class MainActivity : Activity(), ReferenceHost {
         if (tip == null) {
             addView(beside(label(tr("Draw a little more, then pause. I'll have a note for you."), 14f)))
         } else {
-            addView(beside(label(tr(tip.topic), 13f, MUTED_TEXT)))
-            addView(beside(label(tip.text, 14f)))
-            noteChip(tip)?.let { gapped(wrapRow(listOf(it))) }
+            addView(beside(noteHeader(tip, tips)))
+            gapped(label(tip.text, 15f).apply { setLineSpacing(0f, 1.1f) })
+            // What to do about the note comes first; everything else about it sits quietly below.
+            gapped(
+                wrapRow(
+                    listOfNotNull(
+                        noteChip(tip),
+                        smallChip(tr("Next")) {
+                            tipIndex++
+                            rerender("companion", ::companionPanel)
+                        }.takeIf { tips.size > 1 },
+                    ),
+                ),
+            )
+            gapped(View(context).apply { setBackgroundColor(SURFACE_RAISED) }.also { it.minimumHeight = dp(1) })
         }
         val actions = ArrayList<View>()
-        if (tips.size > 1) {
-            actions += smallChip(tr("Next")) {
-                tipIndex++
-                rerender("companion", ::companionPanel)
-            }
-        }
         if (tip?.why?.isNotEmpty() == true) {
             actions += smallChip(tr("Why"), companionSection == 1) {
                 companionSection = if (companionSection == 1) 0 else 1
@@ -2354,6 +2457,48 @@ class MainActivity : Activity(), ReferenceHost {
         }
     }
 
+    /** What the note is about, and a dot for each note there is, with this one lit. */
+    private fun noteHeader(tip: Tip, tips: List<Tip>): View = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(
+            ImageView(context).apply {
+                setImageResource(topicIcon(tip.topic))
+                background = rounded(SURFACE_RAISED, 14)
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            LinearLayout.LayoutParams(dp(28), dp(28)),
+        )
+        addView(label(tr(tip.topic), 13f), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        if (tips.size > 1) {
+            val current = tips.indexOf(tip)
+            addView(
+                LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    contentDescription = tr("Note %1 of %2", current + 1, tips.size)
+                    tips.indices.forEach { index ->
+                        addView(
+                            View(context).apply { background = rounded(if (index == current) ACCENT else MUTED_TEXT, 3).apply { alpha = if (index == current) 255 else 110 } },
+                            LinearLayout.LayoutParams(dp(if (index == current) 12 else 5), dp(5)).apply { marginStart = dp(4) },
+                        )
+                    }
+                },
+                LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) },
+            )
+        }
+    }
+
+    private fun topicIcon(topic: String) = when (topic) {
+        "Palette" -> R.drawable.ic_palette
+        "Values" -> R.drawable.ic_adjust
+        "Light" -> R.drawable.ic_fx_light
+        "Silhouette" -> R.drawable.ic_figure
+        "Your references" -> R.drawable.ic_references
+        "Next step" -> R.drawable.ic_brush
+        "Composition", "Perspective" -> R.drawable.ic_view
+        else -> R.drawable.ic_companion
+    }
+
     /** One tap from a note to the tool that helps with it. */
     private fun noteChip(tip: Tip): View? {
         fun toggle(active: Boolean, on: String, off: String, change: () -> Unit) = smallChip(if (active) off else on, true) {
@@ -2546,12 +2691,16 @@ class MainActivity : Activity(), ReferenceHost {
         val active = canvas.brushKind
         // Picking a brush and tuning it are side by side, so neither waits at the bottom of a scroll.
         addView(
-            segmented(listOf(tr("Library"), tr("Feel")), if (brushFeelOpen) 1 else 0) {
-                brushFeelOpen = it == 1
+            segmented(listOf(tr("Library"), tr("Look"), tr("Feel")), brushPage) {
+                brushPage = it
                 rerender("brushes", ::brushPanel)
             },
         )
-        if (brushFeelOpen) {
+        if (brushPage == 1) {
+            brushPaint(active)
+            return@apply
+        }
+        if (brushPage == 2) {
             brushFeel(active)
             return@apply
         }
@@ -2583,10 +2732,46 @@ class MainActivity : Activity(), ReferenceHost {
         gapped(label(tr("Hold a brush to add it to ★."), 12f, MUTED_TEXT))
     }
 
-    /** How the brush you're on responds: its color variety first, then pressure, speed, and tilt. */
-    private fun LinearLayout.brushFeel(active: BrushKind) {
+    /** What the brush you're on puts down: its color variety, tip, wetness, and paper. */
+    private fun LinearLayout.brushPaint(active: BrushKind) {
         gapped(label(tr(active.label), 13f))
         gapped(varietyRow(active))
+        gapped(label(tr("Shape"), 12f, MUTED_TEXT))
+        addView(shapeRow(active))
+        val follows = canvas.followChoices[active.id] ?: active.followStroke
+        gapped(
+            segmented(listOf(tr("Turn with the pen"), tr("Turn with the stroke")), if (follows) 1 else 0) {
+                preferences.edit().putBoolean("follow-${active.id}", it == 1).apply()
+                applyShape(active)
+            },
+        )
+        fun change(surface: BrushSurface) {
+            preferences.edit().putString("surface-${active.id}", "${surface.wet},${surface.paper},${surface.depth}").apply()
+            applyShape(active)
+        }
+        fun surface() = canvas.surfaces[active.id] ?: active.surface
+        if (active.mode == BrushMode.PAINT) {
+            addView(toolSlider(tr("Wet: mixes with the paint under it"), (surface().wet * 100).roundToInt()) {
+                change(surface().copy(wet = it / 100f))
+            })
+        }
+        gapped(label(tr("Paper"), 12f, MUTED_TEXT))
+        addView(
+            segmented(PAPERS.map { tr(it) }, surface().paper) {
+                change(surface().copy(paper = it))
+                rerender("brushes", ::brushPanel)
+            },
+        )
+        if (surface().paper > 0) {
+            addView(toolSlider(tr("Grain: press harder to fill it in"), (surface().depth * 100).roundToInt()) {
+                change(surface().copy(depth = it / 100f))
+            })
+        }
+    }
+
+    /** How the brush you're on answers your hand: steadiness, taper, speed, tilt, and pressure. */
+    private fun LinearLayout.brushFeel(active: BrushKind) {
+        gapped(label(tr(active.label), 13f))
         addView(toolSlider(tr("Stabilizer"), (toolFor(active).stabilizer * 100).roundToInt()) {
             toolFor(active).stabilizer = it / 100f
             canvas.stabilizerStrength = it / 100f
@@ -2763,7 +2948,7 @@ class MainActivity : Activity(), ReferenceHost {
         }
         selectTool(found.first())
         brushTab = tr("Mine")
-        brushFeelOpen = false
+        brushPage = 0
         say(if (found.size == 1) tr("Added %1 to Mine", found.first().label) else tr("Added %1 brushes to Mine", found.size))
         rerender("brushes", ::brushPanel)
     }
@@ -2789,6 +2974,7 @@ class MainActivity : Activity(), ReferenceHost {
         scatter = shape.getOrElse(6) { 0f }, sizeJitter = shape.getOrElse(7) { 0f },
         angleJitter = shape.getOrElse(8) { 0f }, shadeJitter = shape.getOrElse(9) { 0f },
         hueJitter = shape.getOrElse(10) { 0f }, strokeJitter = shape.getOrElse(11) { 0f },
+        surface = canvas.surfaces[source.id] ?: source.surface,
     )
 
     private fun brushEditor(source: BrushKind, editing: Boolean): View = column().apply {
@@ -3216,7 +3402,14 @@ class MainActivity : Activity(), ReferenceHost {
                 }
             },
         )
-        gapped(tileGrid((FILTERS + CURVES_KIND).map { kind -> iconTile(filterIcon(kind), tr(kind.label), kind === filter) { chooseFilter(kind) } }))
+        val kinds = (FILTERS + CURVES_KIND).associateBy { it.id }
+        gapped(
+            segmented(FILTER_GROUPS.map { tr(it.first) }, filterGroup) {
+                filterGroup = it
+                chooseFilter(kinds.getValue(FILTER_GROUPS[it].second.first()))
+            },
+        )
+        gapped(tileGrid(FILTER_GROUPS[filterGroup].second.map(kinds::getValue).map { kind -> iconTile(filterIcon(kind), tr(kind.label), kind === filter) { chooseFilter(kind) } }))
         gapped(label(tr(filter.about), 12f, MUTED_TEXT))
         if (filter === CURVES_KIND) {
             gapped(
@@ -3229,7 +3422,9 @@ class MainActivity : Activity(), ReferenceHost {
                 CurvesEditor(context, curves[curveChannel], CURVE_COLORS[curveChannel]) { pushFilter() },
             )
         }
-        filter.sliders.forEachIndexed { index, slider -> addView(filterSlider(slider, index)) }
+        // Its place on the canvas is set by dragging there, so those two need no sliders.
+        val placed = if (filter.place >= 0) filter.place..filter.place + 1 else IntRange.EMPTY
+        filter.sliders.forEachIndexed { index, slider -> if (index !in placed) addView(filterSlider(slider, index)) }
         if (filter.usesColor) {
             gapped(label(tr("Color"), 12f, MUTED_TEXT))
             gapped(filterColors())
@@ -3245,6 +3440,7 @@ class MainActivity : Activity(), ReferenceHost {
                     smallChip(tr("Apply"), true) {
                         panelKey = ""
                         panel?.dismiss()
+                        stopPlacingFilter()
                         commitFilter()
                     },
                     LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) },
@@ -3269,6 +3465,14 @@ class MainActivity : Activity(), ReferenceHost {
         14 -> R.drawable.ic_fx_chromatic
         15 -> R.drawable.ic_fx_glitch
         16 -> R.drawable.ic_fx_zoom
+        17 -> R.drawable.ic_fx_lamp
+        18 -> R.drawable.ic_fx_rim
+        19 -> R.drawable.ic_fx_rays
+        20 -> R.drawable.ic_fx_shadow
+        21 -> R.drawable.ic_fx_daylight
+        22 -> R.drawable.ic_fx_paper
+        23 -> R.drawable.ic_fx_impasto
+        24 -> R.drawable.ic_fx_watercolor
         else -> R.drawable.ic_fx_curves
     }
 
@@ -3335,13 +3539,27 @@ class MainActivity : Activity(), ReferenceHost {
         }
     }
 
+    /** Moves a filter's lamp, or whatever else it places, with one finger while its panel is open. */
+    private fun filterTouch(event: MotionEvent): Boolean {
+        val place = filter.place
+        if (panelKey != "filter" || place < 0) return touchBeforeFilter?.invoke(event) ?: false
+        if (event.pointerCount > 1) return true
+        val spot = canvas.screenToCanvas(event.x, event.y)
+        filterValues[place] = (spot[0] / document.width).coerceIn(0f, 1f)
+        filterValues[place + 1] = (spot[1] / document.height).coerceIn(0f, 1f)
+        pushFilter()
+        if (event.actionMasked == MotionEvent.ACTION_UP) rerender("filter", ::filterPanel)
+        return true
+    }
+
     private fun chooseFilter(kind: FilterKind) {
         if (kind === CURVES_KIND) {
             curves = List(CURVE_CHANNELS.size) { straightCurve() }
             curveChannel = 0
         }
         filter = kind
-        filterValues = FloatArray(4).also { values -> kind.sliders.forEachIndexed { i, s -> values[i] = s.start } }
+        filterGroup = FILTER_GROUPS.indexOfFirst { kind.id in it.second }.coerceAtLeast(0)
+        filterValues = FloatArray(FILTER_VALUES).also { values -> kind.sliders.forEachIndexed { i, s -> values[i] = s.start } }
         pushFilter()
         rerender("filter", ::filterPanel)
     }
@@ -3572,6 +3790,8 @@ class MainActivity : Activity(), ReferenceHost {
 
     /** Opens the 3D aid; [match] poses and places it from the figure guide. */
     internal fun openModel(shape: Int = modelShape, match: Boolean = false) {
+        // Both draw with the one 3D model.
+        endPoses(quiet = true)
         setEditingMask(false)
         modelShape = shape
         if (modelView[5] == 0f) resetModelView()
@@ -4305,10 +4525,20 @@ class MainActivity : Activity(), ReferenceHost {
         setEditingMask(false)
         closePanel()
         chooseFilter(filter)
+        touchBeforeFilter = canvas.guideTouch
+        canvas.guideTouch = ::filterTouch
         showPanel("filter", filterPanel())
     }
 
     private fun pushFilter() = showFilter(true)
+
+    /** Whatever was following touches before the filters opened, such as the clone ring. */
+    private var touchBeforeFilter: ((MotionEvent) -> Boolean)? = null
+
+    private fun stopPlacingFilter() {
+        canvas.guideTouch = touchBeforeFilter
+        touchBeforeFilter = null
+    }
 
     private fun showFilter(shown: Boolean, shadeOnly: Boolean = false) {
         val id = filter.id
@@ -4359,7 +4589,7 @@ class MainActivity : Activity(), ReferenceHost {
 
     internal fun applyFilter(kind: FilterKind, vararg values: Float) {
         filter = kind
-        filterValues = FloatArray(4).also { values.copyInto(it) }
+        filterValues = FloatArray(FILTER_VALUES).also { values.copyInto(it) }
         commitFilter()
     }
 
@@ -4798,8 +5028,9 @@ class MainActivity : Activity(), ReferenceHost {
 
     private fun colorChoices(): View = column().apply {
         addView(
-            segmented(listOf(tr("Picker"), tr("Harmony"), tr("Palettes")), colorTab) {
+            segmented(listOf(tr("Picker"), tr("Mixer"), tr("Light"), tr("Harmony"), tr("Palettes")), colorTab) {
                 colorTab = it
+                lightBase = canvas.brushColor
                 rerender("color", ::colorPanel)
             },
         )
@@ -4834,8 +5065,8 @@ class MainActivity : Activity(), ReferenceHost {
                 )
                 val header = this
                 gapped(
-                    segmented(listOf("RGB", "CMYK"), if (pickerInks) 1 else 0) {
-                        pickerInks = it == 1
+                    segmented(listOf("RGB", tr("By eye"), "CMYK"), pickerMode) {
+                        pickerMode = it
                         rerender("color", ::colorPanel)
                     },
                 )
@@ -4845,7 +5076,7 @@ class MainActivity : Activity(), ReferenceHost {
                     header.findViewWithTag<View>("printNote")?.visibility = if (printsDuller(color)) View.VISIBLE else View.INVISIBLE
                     header.findViewWithTag<View>("printed")?.background = swatchBackground(printedColor(color))
                 }
-                if (pickerInks) {
+                if (pickerMode == 2) {
                     val amounts = inks?.takeIf { inkColor(it) == canvas.brushColor } ?: toCmyk(canvas.brushColor)
                     inks = amounts
                     listOf("Cyan", "Magenta", "Yellow", "Black").forEachIndexed { index, name ->
@@ -4857,12 +5088,13 @@ class MainActivity : Activity(), ReferenceHost {
                         })
                     }
                 } else {
-                    gapped(
-                        ColorPicker(context, canvas.brushColor) {
-                            setColor(it)
-                            show(it)
-                        }.apply { minimumHeight = dp(230) },
-                    )
+                    val pick = { color: Int ->
+                        setColor(color)
+                        show(color)
+                    }
+                    val picker = if (pickerMode == 1) LightnessPicker(context, canvas.brushColor, pick) else ColorPicker(context, canvas.brushColor, pick)
+                    gapped(picker.apply { minimumHeight = dp(230) })
+                    if (pickerMode == 1) gapped(label(tr("Every color on a row looks equally light."), 12f, MUTED_TEXT))
                     gapped(
                         LinearLayout(context).apply {
                             tag = "printNote"
@@ -4889,7 +5121,9 @@ class MainActivity : Activity(), ReferenceHost {
                     addView(swatchRow(recentColors, 28))
                 }
             }
-            1 -> harmoniesFor(canvas.brushColor).forEach { harmony ->
+            1 -> colorMixer()
+            2 -> colorInLight()
+            3 -> harmoniesFor(canvas.brushColor).forEach { harmony ->
                 gapped(label(tr(harmony.name), 13f, MUTED_TEXT))
                 addView(swatchRow(harmony.colors))
             }
@@ -4927,6 +5161,106 @@ class MainActivity : Activity(), ReferenceHost {
                 }
             }
         }
+    }
+
+    /** Two paints and everything between them, mixed as pigment, with tints above and shades below. */
+    private fun LinearLayout.colorMixer() {
+        val paints = mixerColors ?: intArrayOf(canvas.brushColor, recentColors.firstOrNull { it != canvas.brushColor } ?: 0xFFF2C230.toInt())
+        mixerColors = paints
+        gapped(
+            LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                paints.forEachIndexed { index, paint ->
+                    if (index == 1) addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+                    addView(
+                        View(context).apply {
+                            background = rounded(paint, 24).apply { setStroke(dp(2), TEXT_COLOR) }
+                            contentDescription = tr("Put your color here")
+                            setOnClickListener {
+                                paints[index] = canvas.brushColor
+                                rerender("color", ::colorPanel)
+                            }
+                        },
+                        LinearLayout.LayoutParams(dp(48), dp(48)),
+                    )
+                }
+            },
+        )
+        mixGrid(paints[0], paints[1]).forEachIndexed { index, row -> gapped(swatchRow(row, if (index == 1) 44 else 28)) }
+        gapped(label(tr("These mix like paint: blue and yellow make green. Tap a circle to put your color in it, and a square to use it."), 12f, MUTED_TEXT))
+    }
+
+    /** Your color lit: its highlight, light, halftone, and shadows under six kinds of light. */
+    private fun LinearLayout.colorInLight() {
+        if (lightBase == 0) lightBase = canvas.brushColor
+        val mood = LIGHT_MOODS[lightMood]
+        gapped(
+            tileGrid(
+                LIGHT_MOODS.mapIndexed { index, choice ->
+                    smallChip(tr(choice.name), index == lightMood) {
+                        lightMood = index
+                        rerender("color", ::colorPanel)
+                    }
+                },
+                columns = 3,
+            ),
+        )
+        val steps = lightSteps(lightBase, mood)
+        gapped(
+            LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                val ball = Bitmap.createBitmap(lightBall(lightBase, mood, LIGHT_BALL_SIZE), LIGHT_BALL_SIZE, LIGHT_BALL_SIZE, Bitmap.Config.ARGB_8888)
+                addView(
+                    ImageView(context).apply {
+                        setImageBitmap(ball)
+                        background = rounded(SURFACE_RAISED, 12)
+                        clipToOutline = true
+                        contentDescription = tr("A ball of your color in this light")
+                    },
+                    LinearLayout.LayoutParams(dp(132), dp(132)),
+                )
+                addView(
+                    column().apply {
+                        steps.forEachIndexed { index, color ->
+                            addView(
+                                LinearLayout(context).apply {
+                                    gravity = Gravity.CENTER_VERTICAL
+                                    contentDescription = tr(LIGHT_STEPS[index])
+                                    setOnClickListener {
+                                        setColor(color)
+                                        rerender("color", ::colorPanel)
+                                    }
+                                    addView(
+                                        View(context).apply {
+                                            background = if (color == canvas.brushColor) swatchBackground(color) else rounded(color, 6)
+                                        },
+                                        LinearLayout.LayoutParams(dp(40), dp(20)),
+                                    )
+                                    addView(label(tr(LIGHT_STEPS[index]), 12f), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+                                },
+                                LinearLayout.LayoutParams(-1, dp(24)),
+                            )
+                        }
+                    },
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) },
+                )
+            },
+        )
+        gapped(label(tr(mood.about), 12f, MUTED_TEXT))
+        gapped(
+            wrapRow(
+                listOf(
+                    smallChip(tr("Light my color")) {
+                        lightBase = canvas.brushColor
+                        rerender("color", ::colorPanel)
+                    },
+                    smallChip(tr("Save as palette")) {
+                        store.addPalette(tr(mood.name), listOf(lightBase) + steps)
+                        say(tr("Saved in Palettes"))
+                    },
+                ),
+            ),
+        )
     }
 
     private fun hex(color: Int) = String.format("#%06X", color and 0xFFFFFF)
@@ -4968,12 +5302,18 @@ class MainActivity : Activity(), ReferenceHost {
     private fun viewPanel(): View = column().apply {
         addView(label(tr("Art direction"), 16f))
         gapped(label(tr("Check your image"), 12f, MUTED_TEXT))
-        addView(segmented(listOf(tr("Color"), tr("Gray"), tr("2 values"), tr("3 values"), tr("Print")), viewMode) {
-            viewMode = it
-            applyViewOptions()
-            rerender("view", ::viewPanel)
-        })
-        if (viewMode == PRINT_VIEW) gapped(label(tr("A close guide to CMYK print. Real results depend on the printer and paper."), 12f, MUTED_TEXT))
+        gapped(
+            tileGrid(
+                VIEW_CHECKS.map { (mode, name, _) ->
+                    smallChip(tr(name), viewMode == mode) {
+                        viewMode = mode
+                        applyViewOptions()
+                    }
+                },
+                columns = 3,
+            ),
+        )
+        VIEW_CHECKS.first { it.first == viewMode }.third.takeIf { it.isNotEmpty() }?.let { gapped(label(tr(it), 12f, MUTED_TEXT)) }
         gapped(label(tr("Composition"), 12f, MUTED_TEXT))
         gapped(
             wrapRow(
@@ -5110,7 +5450,7 @@ class MainActivity : Activity(), ReferenceHost {
         return intArrayOf(center[0].toInt() - dp(18), center[1].toInt() - dp(18))
     }
 
-    private fun setPerspectiveCount(count: Int) {
+    internal fun setPerspectiveCount(count: Int) {
         val kept = document.perspective.take(count * 2)
         document.perspective = kept + defaultVanishingPoints(count, document.width, document.height).drop(kept.size)
         perspectiveLog.reset()
@@ -5456,13 +5796,47 @@ class MainActivity : Activity(), ReferenceHost {
         }
     }
 
+    private val practice by lazy { Practice(preferences) }
+
+    private fun startWarmup(exercise: Warmup, level: Int) {
+        startActivity(warmupIntent(this, exercise, level = level))
+        finish()
+    }
+
     /** In a warm-up, the companion's bubble tells you how the exercise went. */
     private fun warmupFeedbackNote(): View? {
         val exercise = warmup ?: return null
-        val note = warmupBubble ?: return null
+        val note = lastWarmupNote ?: return null
+        val score = warmupScore
+        fun beside(view: View) = view.apply { setPaddingRelative(0, 0, dp(HIDE_BUTTON_DP), 0) }
         return column().apply {
-            addView(label(if (note == tr(exercise.purpose)) tr("Why %1", tr(exercise.title)) else tr(exercise.title), 13f, MUTED_TEXT).apply { setPaddingRelative(0, 0, dp(HIDE_BUTTON_DP), 0) })
-            addView(label(note, 14f).apply { setPaddingRelative(0, 0, dp(HIDE_BUTTON_DP), 0) })
+            if (score == null) {
+                addView(beside(label(tr(exercise.title), 13f, MUTED_TEXT)))
+            } else {
+                addView(
+                    beside(
+                        LinearLayout(context).apply {
+                            gravity = Gravity.CENTER_VERTICAL
+                            addView(label("$score", 30f).apply { typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.NORMAL) })
+                            val about = when {
+                                score >= PASSING_SCORE && scoreBefore < PASSING_SCORE -> tr("Passed!")
+                                score > scoreBefore && scoreBefore > 0 -> tr("Your best yet")
+                                scoreBefore > 0 -> tr("Your best: %1", max(score, scoreBefore))
+                                else -> tr("%1 or more passes it.", PASSING_SCORE)
+                            }
+                            addView(label(about, 13f, MUTED_TEXT), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
+                        },
+                    ),
+                )
+            }
+            addView(if (score == null) beside(label(note, 14f)) else label(note, 14f))
+            val harder = warmupLayout.level + 1
+            if (score != null && score >= PASSING_SCORE && harder in practice.levels(exercise.kind)) {
+                addView(
+                    smallChip(tr("Try it on %1", tr(LEVEL_NAMES[harder - 1])), true) { startWarmup(exercise, harder) },
+                    LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) },
+                )
+            }
         }
     }
 
@@ -5494,20 +5868,14 @@ class MainActivity : Activity(), ReferenceHost {
                         smallChip(if (lastWarmupNote == null) tr("How did I do?") else tr("Look again"), true) { warmupFeedbackNow(exercise) },
                         LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(16) },
                     )
-                    addView(smallChip(tr("Why?")) { explainWarmup(exercise) }, gap())
+                    addView(smallChip(tr("Show me how")) { lessonSheet(exercise, practice, warmupLayout.level) }, gap())
                     addView(
-                        smallChip(tr("Again")) {
-                            startActivity(warmupIntent(this@MainActivity, exercise))
-                            finish()
-                        },
+                        smallChip(tr("Again")) { startWarmup(exercise, warmupLayout.level) },
                         gap(),
                     )
                     addView(
                         smallChip(tr("Another")) {
-                            warmupPicker(companion.look, WARMUPS[(WARMUPS.indexOf(exercise) + 1) % WARMUPS.size], exercise) { next ->
-                                startActivity(warmupIntent(this@MainActivity, next))
-                                finish()
-                            }
+                            warmupPicker(companion.look, practice, WARMUPS[(WARMUPS.indexOf(exercise) + 1) % WARMUPS.size], exercise, ::startWarmup)
                         },
                         gap(),
                     )
@@ -5539,12 +5907,15 @@ class MainActivity : Activity(), ReferenceHost {
             saver.execute {
                 val review = warmupReview(exercise.kind, WarmupWork(strokes, colors, width, height, layout))
                 lastWarmupNote = review.text
-                warmupBubble = review.text
                 runOnUiThread {
                     if (isDestroyed) return@runOnUiThread
                     checkingWarmup = false
                     lastWarmupMarks = review.marks
-                    companion.mood = Mood.IDLE
+                    warmupScore = review.score
+                    scoreBefore = review.score?.let { practice.record(exercise.kind, layout.level, it) } ?: 0
+                    val passed = (review.score ?: 0) >= PASSING_SCORE
+                    companion.mood = if (passed) Mood.CHEER else Mood.IDLE
+                    if (passed) companion.postDelayed({ if (companion.mood == Mood.CHEER) companion.mood = Mood.IDLE }, CHEER_MS)
                     showWarmupBar(exercise)
                     closePanel()
                     showPanel("companion", companionPanel())
@@ -5554,15 +5925,8 @@ class MainActivity : Activity(), ReferenceHost {
     }
 
     @Volatile internal var lastWarmupNote: String? = null
-    @Volatile private var warmupBubble: String? = null
-
-    /** The companion reminds you what the exercise is for. */
-    private fun explainWarmup(exercise: Warmup) {
-        warmupBubble = tr(exercise.purpose)
-        lastWarmupMarks = emptyList()
-        closePanel()
-        showPanel("companion", companionPanel())
-    }
+    private var warmupScore: Int? = null
+    private var scoreBefore = 0
     private var lastWarmupMarks: List<NoteMark> = emptyList()
 
     /** How much each layer shows while animating, by id. Empty when the artwork isn't animated. */
@@ -6053,8 +6417,12 @@ class MainActivity : Activity(), ReferenceHost {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val shift = event.rawY - startY + scrolled
-                    if (event.actionMasked == MotionEvent.ACTION_UP) dropBlock(list, key, shift)
-                    refreshLayers()
+                    val dropped = event.actionMasked == MotionEvent.ACTION_UP
+                    // As with layers, the panel is rebuilt once this touch is delivered.
+                    handler.post {
+                        if (dropped) dropBlock(list, key, shift)
+                        refreshLayers()
+                    }
                 }
             }
             true
@@ -6281,7 +6649,10 @@ class MainActivity : Activity(), ReferenceHost {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val shift = event.rawY - startY + scrolled
-                    if (event.actionMasked == MotionEvent.ACTION_UP) dropLayerRow(list, layer, row, shift) else refreshLayers()
+                    val dropped = event.actionMasked == MotionEvent.ACTION_UP
+                    // The panel is rebuilt after this touch is delivered, not while the row being
+                    // dragged still holds it, which the scroll view can't take.
+                    handler.post { if (dropped) dropLayerRow(list, layer, row, shift) else refreshLayers() }
                 }
             }
             true
@@ -6683,6 +7054,215 @@ class MainActivity : Activity(), ReferenceHost {
                 openModel()
             },
         )
+        gapped(
+            actionRow(R.drawable.ic_timer, tr("Pose session"), tr("Draw a new pose each time the clock runs out")) {
+                closePanel()
+                showPanel("poses", posesPanel())
+            },
+        )
+        gapped(label(tr("Start with layers"), 12f, MUTED_TEXT))
+        gapped(
+            actionRow(R.drawable.ic_head, tr("Character"), tr("Sketch, line art, flat colors, shadows, and lights")) {
+                addSetup(tr("Character"), CHARACTER_LAYERS)
+            },
+        )
+        gapped(
+            actionRow(R.drawable.ic_landscape, tr("Environment"), tr("Near, middle, far, and sky, with a perspective guide")) {
+                if (addSetup(tr("Environment"), ENVIRONMENT_LAYERS) && document.perspective.isEmpty()) setPerspectiveCount(2)
+            },
+        )
+    }
+
+    /** Adds a group of named layers above the active one, ready to sketch on. One undo takes them all back. */
+    internal fun addSetup(name: String, setup: List<SetupLayer>): Boolean {
+        if (layerSlots + setup.size > maxLayers) {
+            say(tr("This canvas can hold %1 layers", maxLayers), long = true)
+            return false
+        }
+        closePanel()
+        setEditingMask(false)
+        val ids = setup.map { document.nextLayerId++ }
+        engineLayers.addAll(ids)
+        canvas.act { engine -> ids.forEach { NativeEngine.createLayer(engine, it) } }
+        editLayers {
+            // Above the active layer's whole group, so the new group doesn't split it.
+            val active = activeLayer()
+            val index = document.layers.indexOfLast { it.id == active?.id || (active != null && active.groupId != 0 && it.groupId == active.groupId) } + 1
+            val group = document.nextGroupId++
+            document.groups.add(LayerGroup(group, name))
+            document.layers.addAll(
+                index,
+                setup.mapIndexed { i, it -> LayerInfo(ids[i], tr(it.name), it.opacity, blend = it.blend, clip = it.clip, groupId = group) },
+            )
+            document.activeLayer = ids.last()
+        }
+        refreshLayers()
+        say(tr("Layers ready. You're on Sketch."))
+        return true
+    }
+
+    // --- Pose sessions ----------------------------------------------------------------------------
+
+    private var poseSubject = 0
+    private var poseSeconds = 60
+    private var poseLayers = true
+    private var poseSession: PoseSession? = null
+    private var poseWindow: PopupWindow? = null
+    private var poseImage: ImageView? = null
+    private var poseClock: android.widget.TextView? = null
+    private var poseBar: android.widget.ProgressBar? = null
+
+    private val poseTick = object : Runnable {
+        override fun run() {
+            val session = poseSession ?: return
+            session.tick(android.os.SystemClock.elapsedRealtime())
+            showPoseClock(session)
+            // The pose waits for the pen, so a stroke is never cut in two.
+            if (session.finished && !penDown) nextPose()
+            handler.postDelayed(this, POSE_TICK_MS)
+        }
+    }
+
+    private fun posesPanel(): View = column().apply {
+        addView(label(tr("Pose session"), 16f))
+        gapped(label(tr("A pose floats beside your canvas until its time is up, then a new one takes its place."), 12f, MUTED_TEXT))
+        fun choice(title: String, options: List<String>, selected: Int, pick: (Int) -> Unit) {
+            gapped(label(title, 12f, MUTED_TEXT))
+            addView(
+                segmented(options, selected) {
+                    pick(it)
+                    rerender("poses", ::posesPanel)
+                },
+            )
+        }
+        choice(tr("Draw"), listOf(tr("Figures"), tr("Heads"), tr("Forms")), poseSubject) { poseSubject = it }
+        choice(tr("Time for each"), listOf(tr("30 s"), tr("1 min"), tr("2 min"), tr("5 min")), POSE_TIMES.indexOf(poseSeconds)) { poseSeconds = POSE_TIMES[it] }
+        choice(tr("New layer for each"), listOf(tr("Off"), tr("On")), if (poseLayers) 1 else 0) { poseLayers = it == 1 }
+        gapped(
+            wrapRow(
+                listOf(
+                    smallChip(tr("Start"), true) {
+                        closePanel()
+                        startPoses()
+                    },
+                ),
+            ),
+        )
+    }
+
+    private fun startPoses() {
+        endPoses(quiet = true)
+        poseSession = PoseSession(poseSubject, poseSeconds, kotlin.random.Random.nextLong())
+        showPoseWindow()
+        nextPose()
+        handler.postDelayed(poseTick, POSE_TICK_MS)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showPoseWindow() {
+        val side = min(dp(230), canvas.height * 2 / 5)
+        val picture = ImageView(this).apply {
+            background = rounded(TEXT_COLOR, 14)
+            clipToOutline = true
+            contentDescription = tr("Pose to draw. Drag it to move it.")
+        }
+        val clock = label("", 14f)
+        val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progressTintList = ColorStateList.valueOf(ACCENT)
+        }
+        val pause = smallChip(tr("Pause")) { }
+        pause.setOnClickListener {
+            val session = poseSession ?: return@setOnClickListener
+            session.paused = !session.paused
+            pause.text = if (session.paused) tr("Resume") else tr("Pause")
+        }
+        val card = column().apply {
+            background = rounded(SURFACE, 18)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            addView(picture, LinearLayout.LayoutParams(side, side))
+            addView(bar, LinearLayout.LayoutParams(side, dp(8)).apply { topMargin = dp(6) })
+            addView(
+                LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(clock, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4) })
+                    addView(pause)
+                    addView(smallChip(tr("Next")) { if (!penDown) nextPose() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4) })
+                    addView(smallChip(tr("End")) { endPoses() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4) })
+                },
+                LinearLayout.LayoutParams(side, -2).apply { topMargin = dp(6) },
+            )
+        }
+        card.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val window = PopupWindow(card, card.measuredWidth, card.measuredHeight)
+        // Clear of the size bar, and of the layers and colors you open on the right while drawing.
+        var x = dp(64)
+        var y = dp(76)
+        var grab = floatArrayOf(0f, 0f)
+        picture.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> grab = floatArrayOf(event.rawX - x, event.rawY - y)
+                MotionEvent.ACTION_MOVE -> {
+                    x = (event.rawX - grab[0]).toInt().coerceIn(0, max(0, canvas.width - card.width))
+                    y = (event.rawY - grab[1]).toInt().coerceIn(0, max(0, canvas.height - card.height))
+                    window.update(x, y, -1, -1)
+                }
+            }
+            true
+        }
+        window.showAtLocation(canvas, Gravity.NO_GRAVITY, x, y)
+        poseWindow = window
+        poseImage = picture
+        poseClock = clock
+        poseBar = bar
+    }
+
+    private fun showPoseClock(session: PoseSession) {
+        val left = session.secondsLeft
+        poseClock?.text = "${session.count} · ${left / 60}:${(left % 60).toString().padStart(2, '0')}"
+        poseBar?.progress = (session.share * 1000).toInt()
+    }
+
+    private fun nextPose() {
+        val session = poseSession ?: return
+        val layerNeeded = poseLayers && session.needsLayer
+        val pose = session.next(android.os.SystemClock.elapsedRealtime())
+        showPoseClock(session)
+        if (layerNeeded) {
+            if (layerSlots < maxLayers) {
+                val before = activeLayer()?.id?.takeIf { it == session.layer }
+                addLayer(tr("Pose %1", session.drawn + 1))
+                session.layer = document.activeLayer
+                if (before != null) editLayers(structural = false) { layerById(before)?.visible = false }
+                refreshLayers()
+            } else if (!session.toldFull) {
+                session.toldFull = true
+                say(tr("No room for more layers, so the next poses share this one."), long = true)
+            }
+        }
+        val view = pose.view(POSE_SIZE)
+        modelRenderer.execute {
+            NativeEngine.modelShape(pose.shape)
+            pose.joints?.let { NativeEngine.modelPose(it) }
+            val pixels = java.nio.ByteBuffer.allocateDirect(POSE_SIZE * POSE_SIZE * 4).order(ByteOrder.nativeOrder())
+            NativeEngine.modelRender(view, POSE_SIZE, POSE_SIZE, pixels)
+            val bitmap = Bitmap.createBitmap(POSE_SIZE, POSE_SIZE, Bitmap.Config.ARGB_8888)
+            pixels.rewind()
+            bitmap.copyPixelsFromBuffer(pixels)
+            runOnUiThread { poseImage?.setImageBitmap(bitmap) }
+        }
+    }
+
+    private fun endPoses(quiet: Boolean = false) {
+        val session = poseSession ?: return
+        handler.removeCallbacks(poseTick)
+        poseSession = null
+        poseWindow?.dismiss()
+        poseWindow = null
+        poseImage = null
+        if (quiet || session.drawn == 0) return
+        companion.cheer()
+        say(if (session.drawn == 1) tr("One pose drawn.") else tr("%1 poses drawn.", session.drawn))
     }
 
     private fun exportPanel(): View = column().apply {
@@ -7741,7 +8321,12 @@ class MainActivity : Activity(), ReferenceHost {
         saver.execute {
             val first = store.firstSnapshot(document.id) ?: return@execute
             val note = finishNote(first, now)
-            handler.postDelayed({ if (!isDestroyed) say(note, long = true) }, FINISH_NOTE_DELAY_MS)
+            handler.postDelayed({
+                if (!isDestroyed) {
+                    companion.cheer()
+                    say(note, long = true)
+                }
+            }, FINISH_NOTE_DELAY_MS)
         }
     }
 
@@ -8245,6 +8830,7 @@ class MainActivity : Activity(), ReferenceHost {
     }
 
     override fun onPause() {
+        poseSession?.rest()
         hidePickRing()
         save(withPreview = previewStale)
         super.onPause()
@@ -8264,6 +8850,7 @@ class MainActivity : Activity(), ReferenceHost {
         printWindow?.dismiss()
         figureWindow?.dismiss()
         modelWindow?.dismiss()
+        poseWindow?.dismiss()
         modelRenderer.shutdownNow()
         noteWindow?.dismiss()
         liquifyControls?.dismiss()
@@ -8290,14 +8877,24 @@ class MainActivity : Activity(), ReferenceHost {
         const val EXTRA_PRINT = "print"
         const val EXTRA_WARMUP = "warmup"
         const val EXTRA_SEED = "seed"
+        const val EXTRA_LEVEL = "level"
+        const val EXTRA_POSES = "poses"
+        private const val PANEL_OPEN_MS = 150L
+
+        /** Opens a new artwork with the pose session ready to start. */
+        fun posesIntent(context: android.content.Context): Intent =
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_NAME, tr("Pose session"))
+                .putExtra(EXTRA_POSES, true)
 
         /** Opens a fresh canvas for one warm-up exercise. Nothing drawn there is saved. */
-        fun warmupIntent(context: android.content.Context, warmup: Warmup, seed: Int = kotlin.random.Random.nextInt()): Intent =
+        fun warmupIntent(context: android.content.Context, warmup: Warmup, seed: Int = kotlin.random.Random.nextInt(), level: Int = 2): Intent =
             Intent(context, MainActivity::class.java)
                 .putExtra(EXTRA_NAME, tr("Warm-up"))
                 .putExtra(EXTRA_WIDTH, WARMUP_SIZE)
                 .putExtra(EXTRA_HEIGHT, WARMUP_SIZE)
                 .putExtra(EXTRA_WARMUP, warmup.kind.name)
                 .putExtra(EXTRA_SEED, seed)
+                .putExtra(EXTRA_LEVEL, level)
     }
 }

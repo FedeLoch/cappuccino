@@ -1,5 +1,8 @@
 package art.cappuccino.paint
 
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
+import android.animation.StateListAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BlurMaskFilter
@@ -63,12 +66,26 @@ fun Context.label(content: String, size: Float = 14f, color: Int = TEXT_COLOR) =
         setTextColor(color)
     }
 
+/** Sinks a little while it's held, so a tap feels answered. */
+fun <T : View> T.pressable(): T = apply {
+    fun to(scale: Float, time: Long) = ObjectAnimator.ofPropertyValuesHolder(
+        this,
+        PropertyValuesHolder.ofFloat(View.SCALE_X, scale),
+        PropertyValuesHolder.ofFloat(View.SCALE_Y, scale),
+    ).setDuration(time)
+    stateListAnimator = StateListAnimator().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), to(0.95f, 70))
+        addState(intArrayOf(), to(1f, 160))
+    }
+}
+
 fun Context.chip(content: String, selected: Boolean = false, onClick: () -> Unit) =
     label(content).apply {
         gravity = Gravity.CENTER
         minHeight = dp(40)
         setPadding(dp(14), dp(8), dp(14), dp(8))
         background = rounded(if (selected) ACCENT else SURFACE_RAISED, 20)
+        pressable()
         setOnClickListener { onClick() }
     }
 
@@ -88,6 +105,7 @@ fun Context.smallChip(content: String, selected: Boolean = false, onClick: () ->
         minHeight = dp(28)
         setPadding(dp(10), dp(4), dp(10), dp(4))
         background = rounded(if (selected) ACCENT else SURFACE_RAISED, 14)
+        pressable()
         setOnClickListener { onClick() }
     }
 
@@ -118,6 +136,7 @@ fun Context.iconTile(icon: Int, title: String, selected: Boolean = false, onClic
         setPadding(dp(2), dp(7), dp(2), dp(5))
         background = rounded(if (selected) ACCENT else SURFACE_RAISED, 10)
         contentDescription = title
+        pressable()
         setOnClickListener { onClick() }
         addView(ImageView(context).apply { setImageResource(icon) }, LinearLayout.LayoutParams(dp(20), dp(20)))
         addView(
@@ -154,6 +173,7 @@ fun Context.actionRow(icon: Int, title: String, detail: String? = null, onClick:
         minimumHeight = dp(52)
         setPadding(dp(10), dp(6), dp(10), dp(6))
         background = rounded(SURFACE_RAISED, 10)
+        pressable()
         setOnClickListener { onClick() }
         addView(ImageView(context).apply { setImageResource(icon) }, LinearLayout.LayoutParams(dp(24), dp(24)))
         addView(
@@ -172,6 +192,7 @@ fun Context.toolCard(icon: Int, title: String, detail: String, selected: Boolean
         orientation = LinearLayout.VERTICAL
         setPadding(dp(10), dp(10), dp(10), dp(10))
         background = rounded(if (selected) ACCENT else SURFACE_RAISED, 12)
+        pressable()
         setOnClickListener { onClick() }
         addView(ImageView(context).apply { setImageResource(icon) }, LinearLayout.LayoutParams(dp(24), dp(24)))
         addView(label(title, 13f), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
@@ -197,6 +218,7 @@ fun Context.iconButton(icon: Int, description: String, onClick: (View) -> Unit) 
         contentDescription = description
         setBackgroundColor(Color.TRANSPARENT)
         setPadding(dp(10), dp(10), dp(10), dp(10))
+        pressable()
         setOnClickListener(onClick)
     }
 

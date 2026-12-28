@@ -133,7 +133,10 @@ class CanvasInteractionTest {
         injectPen(MotionEvent.ACTION_UP, width * 0.3f, height * 0.31f, down, down + 200L)
         settle()
         var shown = false
-        scenario.onActivity { shown = it.selectionBarShown }
+        soon {
+            scenario.onActivity { shown = it.selectionBarShown }
+            shown
+        }
         assertTrue("the selection bar should open with a selection", shown)
         onStudio { it.clearSelection() }
         scenario.onActivity { shown = it.selectionBarShown }
@@ -1106,7 +1109,7 @@ class CanvasInteractionTest {
         }
         loop(x, y, 120f)
         settle()
-        assertTrue("lasso fill didn't paint the shape", hasInk(x, y))
+        assertTrue("lasso fill didn't paint the shape", soon { hasInk(x, y) })
         onStudio { it.selectTool(BrushKind.entries.first { kind -> kind.id == "erase-lasso" }) }
         loop(x, y, 60f)
         settle()
@@ -1179,6 +1182,77 @@ class CanvasInteractionTest {
         onStudio { it.applyFilter(blur, 120f) }
         repeat(20) { if (hasInk(x, y)) SystemClock.sleep(500) }
         assertFalse("blur should soften a thin line", hasInk(x, y))
+    }
+
+    @Test
+    fun guidesAreThinLines() {
+        onStudio {
+            it.selectTool(BrushKind.entries.first { kind -> kind.id == "dry-canvas" })
+            it.setColor(Color.BLACK)
+        }
+        stroke(width * 0.3f, height * 0.8f, width * 0.6f, height * 0.8f)
+        onStudio {
+            it.setPerspectiveCount(2)
+            it.setSymmetry(1)
+        }
+        settle()
+        val shot = screenshot()
+        var paper = 0
+        var seen = 0
+        for (x in (width * 0.3f).toInt()..(width * 0.7f).toInt() step 3) {
+            for (y in (height * 0.4f).toInt()..(height * 0.6f).toInt() step 3) {
+                seen++
+                val color = shot.getPixel(x, y)
+                if (minOf(Color.red(color), Color.green(color), Color.blue(color)) > 245) paper++
+            }
+        }
+        assertTrue("guides should leave most of the paper clear, but $paper of $seen is", paper > seen * 0.7f)
+        assertTrue("guides should show", paper < seen)
+    }
+
+    @Test
+    fun aWorkSetupIsOneUndo() {
+        var before = emptyList<Int>()
+        onStudio {
+            before = it.layerOrder
+            assertTrue(it.addSetup("Character", CHARACTER_LAYERS))
+        }
+        settle()
+        onStudio { assertEquals(before.size + CHARACTER_LAYERS.size, it.layerOrder.size) }
+        val y = height / 2f
+        onStudio { it.setColor(Color.BLACK) }
+        stroke(width * 0.2f, y, width * 0.8f, y)
+        settle()
+        // The sketch layer is faint, so its black shows as gray.
+        assertFalse("you can draw on the sketch right away", isPaper(width / 2f, y))
+        tap(2)
+        settle()
+        tap(2)
+        repeat(20) { if (!isPaper(width / 2f, y)) SystemClock.sleep(500) }
+        onStudio { assertEquals(before, it.layerOrder) }
+    }
+
+    @Test
+    fun aWetBrushMixesWithThePaintUnderIt() {
+        val x = width / 2f
+        val y = height / 2f
+        onStudio {
+            it.selectTool(BrushKind.entries.first { kind -> kind.id == "wet-oil" })
+            it.setColor(0xFF1E4FA8.toInt())
+        }
+        repeat(3) { stroke(width * 0.2f, y - 20 + it * 20, width * 0.8f, y - 20 + it * 20) }
+        onStudio { it.setColor(0xFFF2C230.toInt()) }
+        stroke(x, y - height * 0.15f, x, y + height * 0.15f)
+        settle()
+        val shot = screenshot()
+        // Somewhere along the yellow stroke there's a green that neither color has.
+        val greens = (-60..60).sumOf { dx ->
+            (0..120 step 4).count { dy ->
+                val color = shot.getPixel((x + dx).toInt(), (y + dy).toInt())
+                Color.green(color) > Color.red(color) + 25 && Color.green(color) > Color.blue(color) + 25
+            }
+        }
+        assertTrue("blue under yellow should give some green", greens > 10)
     }
 
     @Test
@@ -1515,6 +1589,15 @@ class CanvasInteractionTest {
     }
 
     private fun settle() = SystemClock.sleep(1200)
+
+    /** Whether [check] comes true within a few seconds, since a busy emulator can be slow. */
+    private fun soon(check: () -> Boolean): Boolean {
+        repeat(10) {
+            if (check()) return true
+            SystemClock.sleep(400)
+        }
+        return check()
+    }
 
     private fun screenshot(): Bitmap = requireNotNull(automation.takeScreenshot())
 

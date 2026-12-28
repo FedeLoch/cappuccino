@@ -18,6 +18,15 @@ fun layerLimit(width: Int, height: Int, deviceMemoryBytes: Long): Int {
 
 enum class BrushMode { PAINT, FILL, SMUDGE, GRADIENT, LASSO, CLONE }
 
+/** The papers a brush can catch on, in the engine's order. */
+val PAPERS = listOf("None", "Sketch", "Cold press", "Canvas", "Rough")
+
+/**
+ * How a brush meets what's under it: [wet], how much it mixes with the paint already there, which of
+ * PAPERS its strokes catch on, and how much of the grain shows. Both amounts run from 0 to 1.
+ */
+data class BrushSurface(val wet: Float = 0f, val paper: Int = 0, val depth: Float = 0.8f)
+
 class BrushKind(
     val id: String,
     val label: String,
@@ -42,6 +51,7 @@ class BrushKind(
     val followStroke: Boolean = false,
     /** How far strokes thin at their ends unless you change it, from 0 to 1. */
     val taper: Float = 0f,
+    val surface: BrushSurface = BrushSurface(),
 ) {
     val isTool get() = !isEraser && mode != BrushMode.PAINT
 
@@ -49,6 +59,7 @@ class BrushKind(
     fun derived(prefix: String, eraser: Boolean, as_: BrushMode) = BrushKind(
         "$prefix$id", label, minScale, spacing, flow, pressureFlow, hardness, grain, defaultSize, eraser, as_, tip, custom,
         scatter, sizeJitter, angleJitter, if (eraser) 0f else shadeJitter, if (eraser) 0f else hueJitter, 0f, followStroke, taper,
+        surface.copy(wet = 0f),
     )
 
     /** Stamp alpha that builds up to about [opacity] across one stamp width. */
@@ -387,6 +398,25 @@ class BrushKind(
             "snow", "Snow", 0.6f, 1f, 0.9f, 0.2f, 0.5f, 0f, 50f, tip = puffs(listOf(intArrayOf(64, 64, 60))),
             scatter = 1.4f, sizeJitter = 0.8f, shadeJitter = 0.1f,
         )
+        private val GRAPHITE = BrushKind(
+            "graphite", "Graphite", 0.45f, 0.06f, 0.6f, 0.85f, 0.75f, 0f, 18f, surface = BrushSurface(paper = 1, depth = 0.95f),
+        )
+        private val WATERCOLOR = BrushKind(
+            "watercolor", "Watercolor", 0.55f, 0.07f, 0.12f, 0.4f, 0.55f, 0f, 180f, surface = BrushSurface(0.45f, 2, 0.6f),
+        )
+        private val WET_OIL = BrushKind(
+            "wet-oil", "Wet oil", 0.7f, 0.05f, 0.9f, 0.2f, 0.7f, 0f, 110f, tip = oilTip(),
+            strokeJitter = 0.05f, followStroke = true, surface = BrushSurface(0.7f, 3, 0.35f),
+        )
+        private val SOFT_BLEND = BrushKind(
+            "soft-blend", "Soft blend", 0.75f, 0.06f, 0.35f, 0.6f, 0.15f, 0f, 150f, surface = BrushSurface(0.75f),
+        )
+        private val DRY_CANVAS = BrushKind(
+            "dry-canvas", "Dry canvas", 0.75f, 0.07f, 0.7f, 0.5f, 0.7f, 0f, 120f, tip = dryAcrylicTip(),
+            followStroke = true, surface = BrushSurface(paper = 3, depth = 1f),
+        )
+        /** Brushes that mix with the paint under them. */
+        val WET_BRUSHES = listOf(WATERCOLOR, WET_OIL, SOFT_BLEND, DRY_CANVAS)
         val INK_BRUSHES = listOf(CALLIGRAPHY, DRY_INK, STIPPLE)
         val GRAIN_BRUSHES = listOf(CRAYON, PASTEL, SPATTER, NOISE, ROUGH_INK, ROUGH_ROUND, GRUNGE)
         val ELEMENT_BRUSHES = listOf(CLOUDS, STARS, SNOW)
@@ -462,13 +492,13 @@ class BrushKind(
         )
         val PAINT_BRUSHES = listOf(INK, LINER, FINE_PENCIL, PENCIL, SOFT_PENCIL, CHARCOAL, CHALK, MARKER, SOFT, WASH)
         val BRUSH_FAMILIES = listOf(
-            "Sketch" to PAINT_BRUSHES.take(7),
+            "Sketch" to PAINT_BRUSHES.take(7) + GRAPHITE,
             "Ink" to INK_BRUSHES,
-            "Paint" to PAINT_BRUSHES.drop(7) + TEXTURE_BRUSHES + listOf(GOUACHE, OIL),
+            "Paint" to WET_BRUSHES + PAINT_BRUSHES.drop(7) + TEXTURE_BRUSHES + listOf(GOUACHE, OIL),
             "Texture" to GRAIN_BRUSHES,
             "Elements" to ELEMENT_BRUSHES + SCATTER_BRUSHES,
         )
-        val entries = PAINT_BRUSHES + TEXTURE_BRUSHES + listOf(GOUACHE, OIL) + INK_BRUSHES + GRAIN_BRUSHES + ELEMENT_BRUSHES + SCATTER_BRUSHES + listOf(SMUDGE, CLONE, FILL, GRADIENT, LASSO_FILL) + ERASERS
+        val entries = PAINT_BRUSHES + GRAPHITE + WET_BRUSHES + TEXTURE_BRUSHES + listOf(GOUACHE, OIL) + INK_BRUSHES + GRAIN_BRUSHES + ELEMENT_BRUSHES + SCATTER_BRUSHES + listOf(SMUDGE, CLONE, FILL, GRADIENT, LASSO_FILL) + ERASERS
     }
 }
 
@@ -523,6 +553,19 @@ data class LayerGroup(
 
 val VIEW_MODES = listOf("Color", "Grayscale", "Two values", "Three values")
 
+/** Ways to look at the artwork, by the engine's number, and what each one is for. */
+val VIEW_CHECKS = listOf(
+    Triple(0, "Color", ""),
+    Triple(5, "Squint", "Only the big shapes stay. If it still reads, the design is strong."),
+    Triple(1, "Gray", "Values without color. Most of an image's strength lives here."),
+    Triple(2, "2 values", "Light against dark, as in a notan study."),
+    Triple(3, "3 values", "Dark, middle, and light: your big value groups."),
+    Triple(6, "Value zones", "Eight steps of value, each in its own color, so close values show apart."),
+    Triple(7, "Temperature", "Orange leans warm and blue leans cool. Warm light wants cool shadows."),
+    Triple(8, "Saturation", "White is strongest. Keep it where you want the eye to land."),
+    Triple(4, "Print", "A close guide to CMYK print. Real results depend on the printer and paper."),
+)
+
 val GUIDES = listOf("None", "Thirds", "Golden", "Grid", "Isometric", "Views", "Frames")
 
 /**
@@ -534,7 +577,10 @@ val GUIDES = listOf("None", "Thirds", "Golden", "Grid", "Isometric", "Views", "F
 class FilterSlider(val label: String, val low: Float, val high: Float, val start: Float, val unit: String = "%")
 
 /** A filter's label, its engine number, one line on what it does, and its sliders in order. */
-class FilterKind(val label: String, val id: Int, val about: String, val sliders: List<FilterSlider>, val usesColor: Boolean = false)
+class FilterKind(val label: String, val id: Int, val about: String, val sliders: List<FilterSlider>, val usesColor: Boolean = false) {
+    /** Where its place on the canvas starts among its sliders, across and then down, or -1 without one. */
+    val place = sliders.indexOfFirst { it.label == "Across" }
+}
 
 val FILTERS = listOf(
     FilterKind("Blur", 1, "Softens the whole layer.", listOf(FilterSlider("Radius", 0f, 120f, 12f, "px"))),
@@ -616,14 +662,100 @@ val FILTERS = listOf(
         ),
     ),
     FilterKind(
-        "Perspective blur", 16, "Streaks toward a point, as when a camera zooms.",
+        "Perspective blur", 16, "Streaks toward a point, as when a camera zooms. Drag on the canvas to move it.",
         listOf(
             FilterSlider("Amount", 0f, 300f, 60f, "px"),
             FilterSlider("Across", 0f, 1f, 0.5f),
             FilterSlider("Down", 0f, 1f, 0.5f),
         ),
     ),
+    FilterKind(
+        "Lamp", 17, "Places a light in your color on the canvas. Drag on the canvas to move it.",
+        listOf(
+            FilterSlider("Across", 0f, 1f, 0.35f), FilterSlider("Down", 0f, 1f, 0.3f),
+            FilterSlider("Radius", 0.05f, 1.2f, 0.45f), FilterSlider("Brightness", 0f, 2f, 1f, "times"),
+            FilterSlider("Height", 0.05f, 1.5f, 0.5f), FilterSlider("Roundness", 4f, 300f, 80f, "px"),
+            FilterSlider("Darkness around it", 0f, 1f, 0.7f),
+        ),
+        usesColor = true,
+    ),
+    FilterKind(
+        "Rim light", 18, "Lights the edges that face the light with your color, to lift a figure off its background.",
+        listOf(
+            FilterSlider("Light from", 0f, 6.2832f, 2.36f, "dir"), FilterSlider("Width", 2f, 160f, 36f, "px"),
+            FilterSlider("Strength", 0f, 2f, 1f, "times"), FilterSlider("Softness", 0f, 1f, 0.4f),
+        ),
+        usesColor = true,
+    ),
+    FilterKind(
+        "Light rays", 19, "The bright parts stream away from a point. Drag on the canvas to move it.",
+        listOf(
+            FilterSlider("Across", 0f, 1f, 0.5f), FilterSlider("Down", 0f, 1f, 0.1f),
+            FilterSlider("Length", 0.05f, 1f, 0.6f), FilterSlider("Strength", 0f, 2f, 1.3f, "times"),
+            FilterSlider("Threshold", 0f, 0.95f, 0.5f),
+        ),
+        usesColor = true,
+    ),
+    FilterKind(
+        "Cast shadow", 20, "Drops the layer's shape behind it, away from the light.",
+        listOf(
+            FilterSlider("Light from", 0f, 6.2832f, 2.36f, "dir"), FilterSlider("Length", 0f, 400f, 60f, "px"),
+            FilterSlider("Softness", 0f, 160f, 24f, "px"), FilterSlider("Strength", 0f, 1f, 0.6f),
+        ),
+        usesColor = true,
+    ),
+    FilterKind(
+        "Time of day", 21, "Relights a scene from sunrise to night, with haze that thickens toward the top.",
+        listOf(FilterSlider("Hour", 0f, 1f, 0.5f, "hour"), FilterSlider("Haze", 0f, 1f, 0.15f), FilterSlider("Strength", 0f, 1f, 1f)),
+    ),
+    FilterKind(
+        "Paper", 22, "Sets the layer on lit paper or canvas.",
+        listOf(
+            FilterSlider("Surface", 0f, 3f, 1f, "paper"), FilterSlider("Grain size", 0.5f, 4f, 1.5f, "times"),
+            FilterSlider("Depth", 0f, 1f, 0.5f), FilterSlider("Light from", 0f, 6.2832f, 2.36f, "dir"),
+        ),
+    ),
+    FilterKind(
+        "Impasto", 23, "Gives brush marks thickness, so they catch the light like oil paint.",
+        listOf(
+            FilterSlider("Thickness", 0f, 3f, 1f, "times"), FilterSlider("Ridge width", 0.5f, 8f, 2f, "gamma"),
+            FilterSlider("Light from", 0f, 6.2832f, 2.36f, "dir"), FilterSlider("Gloss", 0f, 1f, 0.35f),
+        ),
+    ),
+    FilterKind(
+        "Watercolor", 24, "Pools pigment at the edges and settles it into the paper.",
+        listOf(
+            FilterSlider("Edge width", 2f, 80f, 18f, "px"), FilterSlider("Edge darkness", 0f, 1f, 0.6f),
+            FilterSlider("Granulation", 0f, 1f, 0.4f), FilterSlider("Wander", 0f, 80f, 14f, "px"),
+        ),
+    ),
 )
+
+/** A layer a work setup adds: its name, blend, opacity, and whether it clips to the one below. */
+class SetupLayer(val name: String, val blend: Int = 0, val opacity: Float = 1f, val clip: Boolean = false)
+
+/** Layers for a character, from the bottom up. */
+val CHARACTER_LAYERS = listOf(
+    SetupLayer("Flat colors"), SetupLayer("Shadows", BLEND_MODES.indexOf("Multiply"), 0.7f, true),
+    SetupLayer("Lights", BLEND_MODES.indexOf("Soft light"), 0.9f, true), SetupLayer("Line art"), SetupLayer("Sketch", opacity = 0.4f),
+)
+
+/** Layers for a place, from the far sky to what's near. */
+val ENVIRONMENT_LAYERS = listOf(
+    SetupLayer("Sky"), SetupLayer("Far"), SetupLayer("Middle"), SetupLayer("Near"),
+    SetupLayer("Glow", BLEND_MODES.indexOf("Screen"), 0.8f), SetupLayer("Sketch", opacity = 0.4f),
+)
+
+/** The filter panel's tabs, each with its filters by number. */
+val FILTER_GROUPS = listOf(
+    "Color" to listOf(9, 6, 10, 11, 5),
+    "Light" to listOf(17, 18, 20, 8, 19, 12, 21, 7),
+    "Texture" to listOf(22, 23, 24, 4, 13),
+    "Focus" to listOf(1, 2, 16, 3, 14, 15),
+)
+
+/** How many slider values the engine takes for a filter. */
+const val FILTER_VALUES = 8
 
 /** Curves has no sliders: you shape it by dragging points on its line. */
 val CURVES_KIND = FilterKind(
@@ -711,9 +843,12 @@ const val LIGHT_FILTER = 8
 /** Where light comes from, by eighths of a turn counterclockwise from the right. */
 val LIGHT_DIRECTIONS = listOf("right", "upper right", "top", "upper left", "left", "lower left", "bottom", "lower right")
 
+/** The time of day filter's hours, from one end of its slider to the other. */
+val DAY_HOURS = listOf("sunrise", "morning", "noon", "golden hour", "sunset", "dusk", "night")
+
 /** The engine's values for a filter: the light filter wants roundness, height, strength, then direction. */
 fun engineFilterValues(kind: FilterKind, values: FloatArray): FloatArray =
-    if (kind.id == LIGHT_FILTER) floatArrayOf(values[2], values[1], values[3], values[0]) else values.copyOf()
+    if (kind.id == LIGHT_FILTER) floatArrayOf(values[2], values[1], values[3], values[0], 0f, 0f, 0f, 0f) else values.copyOf(FILTER_VALUES)
 
 /** How a filter slider's value reads beside it. */
 fun filterValueText(slider: FilterSlider, value: Float): String = when (slider.unit) {
@@ -725,6 +860,8 @@ fun filterValueText(slider: FilterSlider, value: Float): String = when (slider.u
     "signed" -> (if (value > 0.005f) "+" else "") + "${Math.round(value * 100)}"
     "tones" -> if (value < 0.34f) "shadows" else if (value > 0.66f) "highlights" else "midtones"
     "hue" -> "${Math.round(value * 360)}°"
+    "hour" -> DAY_HOURS[Math.round(value * (DAY_HOURS.size - 1))]
+    "paper" -> PAPERS[Math.round(value) + 1]
     "dir" -> LIGHT_DIRECTIONS[Math.floorMod(Math.round(value / (Math.PI / 4)).toInt(), 8)]
     else -> "${Math.round((value - slider.low) / (slider.high - slider.low) * 100)}%"
 }
@@ -883,3 +1020,54 @@ fun curveText(points: List<FloatArray>) = points.joinToString(";") { "${it[0]},$
 fun curveFromText(text: String?): MutableList<FloatArray>? = text?.split(";")?.mapNotNull { pair ->
     pair.split(",").takeIf { it.size == 2 }?.let { (x, y) -> floatArrayOf(x.toFloatOrNull() ?: return@mapNotNull null, y.toFloatOrNull() ?: return@mapNotNull null) }
 }?.takeIf { it.size >= 2 }?.toMutableList()
+
+/** Shapes any brush can paint with instead of its own tip. "Own" keeps the brush's tip. */
+val BRUSH_SHAPES = listOf("Own", "Round", "Square", "Flat", "Oval", "Triangle", "Star", "Leaf", "Bristles")
+
+/**
+ * A brush tip, [BRUSH_TIP_SIZE] on each side, in one of [BRUSH_SHAPES]. [softness] from 0 to 1
+ * blurs its edge, so soft brushes stay soft in any shape. The engine reads 0.42 of the tip's width
+ * from its middle as the brush's radius, so shapes reach about that far.
+ */
+fun shapeTip(shape: String, softness: Float): ByteArray {
+    val size = BRUSH_TIP_SIZE
+    val edge = 0.04f + softness.coerceIn(0f, 1f) * 0.45f
+    return ByteArray(size * size) { index ->
+        val x = ((index % size) + 0.5f - size / 2f) / (0.42f * size)
+        val y = ((index / size) + 0.5f - size / 2f) / (0.42f * size)
+        val distance = shapeDistance(shape, x, y)
+        val coverage = ((edge - distance) / (2f * edge)).coerceIn(0f, 1f)
+        (coverage * coverage * (3f - 2f * coverage) * 255f).toInt().toByte()
+    }
+}
+
+/** How far a point is outside a shape, negative inside, where 1 is the brush's radius. */
+private fun shapeDistance(shape: String, x: Float, y: Float): Float {
+    val ax = kotlin.math.abs(x)
+    val ay = kotlin.math.abs(y)
+    return when (shape) {
+        "Square" -> max(ax, ay) - 0.82f
+        "Flat" -> max(ax - 1f, ay - 0.2f)
+        "Oval" -> (kotlin.math.hypot(x, y * 2f) - 1f) * 0.5f
+        "Triangle" -> {
+            // Points up; the engine's rows run down, so up is negative y.
+            val k = kotlin.math.sqrt(3f)
+            max(ax * k / 2f + y / 2f, -y) - 0.5f
+        }
+        "Star" -> {
+            val turn = kotlin.math.atan2(y, x) + (Math.PI / 2).toFloat()
+            val spoke = (2 * Math.PI / 5).toFloat()
+            val within = kotlin.math.abs(((turn % spoke) + spoke) % spoke - spoke / 2f) / (spoke / 2f)
+            (kotlin.math.hypot(x, y) - (0.42f + 0.58f * within * within)) * 0.6f
+        }
+        "Leaf" -> max(kotlin.math.hypot(x, y - 0.75f), kotlin.math.hypot(x, y + 0.75f)) - 1.25f
+        "Bristles" -> BRISTLES.minOf { (bx, by, r) -> kotlin.math.hypot(x - bx, y - by) - r }
+        else -> kotlin.math.hypot(x, y) - 1f
+    }
+}
+
+/** Where the bristles of the bristle shape sit, and how thick each is. */
+private val BRISTLES = listOf(
+    Triple(-0.88f, 0.06f, 0.13f), Triple(-0.6f, -0.08f, 0.16f), Triple(-0.3f, 0.07f, 0.14f), Triple(0f, -0.05f, 0.17f),
+    Triple(0.3f, 0.08f, 0.13f), Triple(0.58f, -0.06f, 0.16f), Triple(0.86f, 0.04f, 0.12f),
+)

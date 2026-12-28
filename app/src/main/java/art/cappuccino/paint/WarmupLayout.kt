@@ -13,9 +13,16 @@ import kotlin.math.sqrt
  * Everything a warm-up places on the canvas, made fresh from one [seed] each session, so the same
  * exercise never repeats exactly: where the dots and boxes go, which shapes you trace, how the
  * mannequins pose, how big the forms are, and where each sun sits.
+ *
+ * [level] runs from 1 to 3: higher ones ask for longer lines, more shapes, or tighter spots.
  */
-class WarmupLayout(val seed: Int) {
+class WarmupLayout(val seed: Int, val level: Int = 2) {
     private val random = Random(seed.toLong())
+
+    private fun <T> byLevel(easy: T, medium: T, hard: T) = when (level) { 1 -> easy; 3 -> hard; else -> medium }
+
+    /** What the newer studies place: tubes, angles, swatches, ridges, and heads. */
+    internal val study = StudyLayout(seed, level)
 
     private fun between(low: Float, high: Float) = low + random.nextFloat() * (high - low)
 
@@ -42,11 +49,11 @@ class WarmupLayout(val seed: Int) {
     val dots: List<Pair<Spot, Spot>> = run {
         val pairs = ArrayList<Pair<Spot, Spot>>()
         var tries = 0
-        while (pairs.size < 6 && tries < 600) {
+        while (pairs.size < byLevel(4, 6, 7) && tries < 900) {
             tries++
             val start = Spot(between(0.14f, 0.92f), between(0.08f, 0.9f))
             val angle = between(0f, 2f * PI.toFloat())
-            val length = between(0.22f, 0.58f)
+            val length = byLevel(0.15f to 0.32f, 0.22f to 0.58f, 0.42f to 0.7f).let { (low, high) -> between(low, high) }
             val end = Spot(start.x + cos(angle) * length, start.y + sin(angle) * length)
             if (end.x !in 0.14f..0.92f || end.y !in 0.08f..0.9f) continue
             val ends = pairs.flatMap { listOf(it.first, it.second) }
@@ -56,31 +63,40 @@ class WarmupLayout(val seed: Int) {
         pairs
     }
 
-    val hatchBoxes: List<FloatArray> = boxes(between(3f, 4.99f).toInt(), 0.14f, 0.3f, 0.18f, 0.42f)
+    val hatchBoxes: List<FloatArray> = when (level) {
+        1 -> boxes(3, 0.12f, 0.2f, 0.12f, 0.2f)
+        3 -> boxes(3, 0.22f, 0.34f, 0.28f, 0.42f)
+        else -> boxes(between(3f, 4.99f).toInt(), 0.14f, 0.3f, 0.18f, 0.42f)
+    }
 
-    val ellipseBoxes: List<FloatArray> = boxes(between(5f, 7.99f).toInt(), 0.1f, 0.3f, 0.1f, 0.32f)
+    val ellipseBoxes: List<FloatArray> = when (level) {
+        1 -> boxes(4, 0.2f, 0.3f, 0.2f, 0.3f)
+        3 -> boxes(9, 0.07f, 0.26f, 0.07f, 0.2f)
+        else -> boxes(between(5f, 7.99f).toInt(), 0.1f, 0.3f, 0.1f, 0.32f)
+    }
 
-    /** Five boxes for a value scale, in a row, a column, or a gentle step. */
+    /** Boxes for a value scale, more of them the harder it is, in a row, a column, or a gentle step. */
     val valueBoxes: List<FloatArray> = run {
-        val size = between(0.11f, 0.16f)
+        val count = byLevel(4, 5, 8)
+        val size = byLevel(0.13f to 0.18f, 0.11f to 0.16f, 0.075f to 0.095f).let { (low, high) -> between(low, high) }
         val gap = between(0.01f, 0.03f)
-        val run = size * 5 + gap * 4
+        val run = size * count + gap * (count - 1)
         when (random.nextInt(3)) {
             0 -> {
                 val left = between(0.05f, 0.95f - run)
                 val top = between(0.15f, 0.85f - size)
-                List(5) { floatArrayOf(left + it * (size + gap), top, left + it * (size + gap) + size, top + size) }
+                List(count) { floatArrayOf(left + it * (size + gap), top, left + it * (size + gap) + size, top + size) }
             }
             1 -> {
                 val left = between(0.15f, 0.85f - size)
                 val top = between(0.05f, 0.95f - run)
-                List(5) { floatArrayOf(left, top + it * (size + gap), left + size, top + it * (size + gap) + size) }
+                List(count) { floatArrayOf(left, top + it * (size + gap), left + size, top + it * (size + gap) + size) }
             }
             else -> {
                 val left = between(0.05f, 0.95f - run)
-                val rise = between(0.04f, 0.08f)
-                val top = between(0.1f + rise * 4, 0.9f - size)
-                List(5) { floatArrayOf(left + it * (size + gap), top - it * rise, left + it * (size + gap) + size, top - it * rise + size) }
+                val rise = between(0.04f, 0.08f) * 4f / (count - 1)
+                val top = between(0.1f + rise * (count - 1), 0.9f - size)
+                List(count) { floatArrayOf(left + it * (size + gap), top - it * rise, left + it * (size + gap) + size, top - it * rise + size) }
             }
         }
     }
@@ -88,10 +104,10 @@ class WarmupLayout(val seed: Int) {
     /** Shapes to trace: a few motifs, each placed, sized, and turned at random. */
     val tracePaths: List<List<Spot>> = run {
         val cells = listOf(Spot(0.27f, 0.27f), Spot(0.73f, 0.27f), Spot(0.27f, 0.73f), Spot(0.73f, 0.73f)).shuffled(random)
-        val motifs = TRACE_MOTIFS.shuffled(random).take(4)
+        val motifs = TRACE_MOTIFS.shuffled(random).take(byLevel(2, 4, 4))
         motifs.indices.flatMap { index ->
             val cell = cells[index]
-            val scale = between(0.75f, 1.05f)
+            val scale = byLevel(0.9f to 1.05f, 0.75f to 1.05f, 0.5f to 0.7f).let { (low, high) -> between(low, high) }
             val angle = between(-0.5f, 0.5f)
             val center = Spot(cell.x + between(-0.03f, 0.03f), cell.y + between(-0.03f, 0.03f))
             motifs[index]().map { path -> path.map { place(it, center, scale * 0.42f, angle) } }
@@ -100,7 +116,7 @@ class WarmupLayout(val seed: Int) {
 
     /** Mannequins to fill as silhouettes, in varied poses, sizes, and spacing. */
     internal val figures: List<Figure> = run {
-        val count = 4 + random.nextInt(3)
+        val count = byLevel(3, 4 + random.nextInt(3), 6)
         val ground = between(0.72f, 0.86f)
         val slot = 0.84f / count
         List(count) { index ->
@@ -112,7 +128,7 @@ class WarmupLayout(val seed: Int) {
 
     /** Spheres resting on one ground, each sized on its own. */
     val spheres: List<FloatArray> = run {
-        val count = 2 + random.nextInt(3)
+        val count = byLevel(2, 2 + random.nextInt(3), 4)
         val ground = between(0.6f, 0.72f)
         val slot = 0.86f / count
         List(count) { index ->
@@ -182,7 +198,7 @@ class WarmupLayout(val seed: Int) {
     val vanishLeft = Spot(between(0.03f, 0.15f), horizon)
     val vanishRight = Spot(between(0.85f, 0.97f), horizon)
     val corners: List<FloatArray> = run {
-        val count = 2 + random.nextInt(2)
+        val count = byLevel(1, 2 + random.nextInt(2), 4)
         val slot = 0.56f / count
         List(count) { index ->
             val x = 0.22f + slot * (index + 0.5f) + between(-slot * 0.2f, slot * 0.2f)
@@ -211,7 +227,8 @@ class WarmupLayout(val seed: Int) {
 
     /** Half a vase-like outline to mirror across the middle line. */
     val mirrorHalf: List<Spot> = run {
-        val knots = List(6) { index -> Spot(0.5f - between(0.06f, 0.28f), 0.16f + index * 0.136f) }
+        val count = byLevel(4, 6, 9)
+        val knots = List(count) { index -> Spot(0.5f - between(0.06f, 0.28f), 0.16f + index * 0.68f / (count - 1)) }
         List(101) { index ->
             val t = index / 100f * (knots.size - 1)
             val i = t.toInt().coerceAtMost(knots.size - 2)
@@ -223,22 +240,21 @@ class WarmupLayout(val seed: Int) {
 
     /** Writing lines for lettering, one row per word: left, cap line, x-height, baseline, and right. */
     val letterRows: List<FloatArray> = run {
-        val tall = between(0.12f, 0.16f)
+        val rows = byLevel(2, 3, 5)
+        val tall = byLevel(0.16f to 0.19f, 0.12f to 0.16f, 0.075f to 0.09f).let { (low, high) -> between(low, high) }
         val small = tall * between(0.5f, 0.62f)
-        val gap = (0.78f - LETTER_ROWS * tall) / (LETTER_ROWS - 1)
-        List(LETTER_ROWS) { index ->
+        val gap = (0.78f - rows * tall) / (rows - 1)
+        List(rows) { index ->
             val cap = 0.12f + index * (tall + gap)
             floatArrayOf(0.1f, cap, cap + tall - small, cap + tall, 0.9f)
         }
     }
 
     /** A word to letter on each row. */
-    val letterWords: List<String> = LETTER_WORDS.shuffled(random).take(LETTER_ROWS)
+    val letterWords: List<String> = LETTER_WORDS.shuffled(random).take(letterRows.size)
 
     private fun abs(value: Float) = kotlin.math.abs(value)
 }
-
-private const val LETTER_ROWS = 3
 
 /** Words with both tall and small letters, so each row practices both heights. */
 private val LETTER_WORDS = listOf(

@@ -22,6 +22,7 @@ struct Stamp {
     float alpha;
     float shade = 1.0f;  // Below 1 darkens the brush color, above 1 lightens it.
     float hue = 0.0f;    // Turns the brush color around the color wheel, in whole turns.
+    float pressure = 1.0f;  // How hard the pen pressed, from 0 to 1, for paper grain.
 };
 
 constexpr float kMaxHueTurn = 0.08f;

@@ -252,6 +252,33 @@ function posed(changes) {
   return pose;
 }
 
+// A pose built from directions, so every limb keeps its length, as pointed() in Figure.kt. Each limb
+// is the way its upper part points, then its lower part. The pelvis stays where it stands.
+function pointed(spine, head, shoulders, hips, armRight, armLeft, legRight, legLeft) {
+  const pose = [...STANDARD_POSE];
+  const put = (joint, from, way, length) => {
+    const size = Math.hypot(...way);
+    for (let i = 0; i < 3; i++) pose[joint * 3 + i] = pose[from * 3 + i] + way[i] / size * length;
+  };
+  const opposite = (way) => way.map((value) => -value);
+  const limb = (root, [upper, lower]) => {
+    put(root + 1, root, upper, standardLength(root, root + 1));
+    put(root + 2, root + 1, lower, standardLength(root + 1, root + 2));
+  };
+  put(NECK, PELVIS, spine, standardLength(PELVIS, NECK));
+  put(CHIN, NECK, head, standardLength(NECK, CHIN));
+  put(HEAD_TOP, CHIN, head, standardLength(CHIN, HEAD_TOP));
+  put(3, NECK, shoulders, standardLength(NECK, 3));
+  put(6, NECK, opposite(shoulders), standardLength(NECK, 6));
+  put(10, PELVIS, hips, standardLength(PELVIS, 10));
+  put(13, PELVIS, opposite(hips), standardLength(PELVIS, 13));
+  limb(3, armRight);
+  limb(6, armLeft);
+  limb(10, legRight);
+  limb(13, legLeft);
+  return pose;
+}
+
 // Ready poses for the 3D mannequin, as MANNEQUIN_POSES in Figure.kt.
 export const MANNEQUIN_POSES = [
   ["Stand", STANDARD_POSE],
@@ -260,7 +287,118 @@ export const MANNEQUIN_POSES = [
   ["Sit", posed([[4, [1, 4.75, 0.6]], [5, [0.85, 4, 1.5]], [7, [-1, 4.75, 0.6]], [8, [-0.85, 4, 1.5]],
     [11, [0.55, 3.5, 1.8]], [12, [0.55, 1.95, 1.9]], [14, [-0.55, 3.5, 1.8]], [15, [-0.55, 1.95, 1.9]]])],
   ["Reach", posed([[4, [1.1, 7.35, 0.1]], [5, [1.2, 8.5, 0.2]]])],
+  ["Relaxed", pointed(
+    [-0.12, 1, 0], [0.15, 1, 0.1], [1, -0.22, 0.05], [1, 0.25, 0],
+    [[0.25, -1, -0.1], [-0.1, -1, 0.25]], [[-0.55, -0.8, -0.25], [0.85, -0.4, 0.35]],
+    [[-0.05, -1, 0], [-0.05, -1, -0.05]], [[-0.3, -1, 0.35], [-0.05, -1, -0.2]])],
+  ["Run", pointed(
+    [0, 1, 0.4], [0, 1, 0.3], [1, 0, -0.35], [1, 0, 0.25],
+    [[0.2, -0.7, -0.8], [-0.1, -0.5, 0.9]], [[-0.2, -0.6, 0.8], [0.3, 0.75, 0.6]],
+    [[0, -0.45, 1], [0, -1, -0.35]], [[0, -1, -0.55], [0, 0.1, -1]])],
+  ["Jump", pointed(
+    [0.05, 1, -0.15], [0, 1, 0.2], [1, 0.1, 0], [1, 0, 0],
+    [[0.7, 0.9, 0.1], [0.3, 1, 0.1]], [[-0.8, 0.7, 0], [-0.4, 1, 0.2]],
+    [[0.35, -0.4, 0.9], [0, -1, -0.5]], [[-0.3, -0.9, -0.4], [-0.1, -0.4, -1]])],
+  ["Crouch", pointed(
+    [0, 0.8, 0.65], [0, 1, 0.25], [1, 0, 0], [1, 0, 0],
+    [[0.2, -0.75, 0.7], [-0.45, -0.15, 0.9]], [[-0.2, -0.75, 0.7], [0.45, -0.35, 0.9]],
+    [[0.45, 0.1, 1], [0, -1, -0.45]], [[-0.45, 0.1, 1], [0, -1, -0.45]])],
+  ["Kneel", pointed(
+    [0.05, 1, 0.1], [0, 1, 0.35], [1, -0.1, 0], [1, 0, 0],
+    [[0.2, -0.8, 0.6], [-0.4, -0.4, 0.8]], [[-0.25, -1, 0], [0, -1, 0.3]],
+    [[0.2, 0, 1], [0, -1, 0]], [[-0.1, -1, 0], [0, -0.12, -1]])],
+  ["Lunge", pointed(
+    [0.25, 1, 0.35], [0.2, 1, 0.3], [1, 0, 0.4], [1, 0, 0.2],
+    [[0.9, 0.2, 0.7], [0.8, 0.3, 0.9]], [[-0.9, -0.1, -0.6], [-0.9, 0.1, -0.5]],
+    [[0.7, -0.5, 0.7], [0.1, -1, 0]], [[-0.7, -1, -0.6], [-0.5, -1, -0.8]])],
+  ["Throw", pointed(
+    [-0.3, 1, -0.25], [0, 1, 0.2], [0.75, 0.25, -0.7], [1, 0, 0.2],
+    [[0.6, 0.4, -0.8], [0.1, 1, -0.3]], [[-0.6, 0.2, 0.9], [-0.3, 0.3, 1]],
+    [[0.35, -1, -0.3], [0.1, -1, -0.35]], [[-0.4, -0.8, 0.7], [-0.1, -1, 0.15]])],
+  ["Hands on hips", pointed(
+    [0.08, 1, 0], [-0.1, 1, 0.05], [1, 0.12, 0], [1, -0.15, 0],
+    [[0.75, -0.8, -0.2], [-0.75, -0.6, 0.4]], [[-0.75, -0.8, -0.2], [0.75, -0.6, 0.4]],
+    [[0.25, -1, 0.1], [0.05, -1, -0.1]], [[-0.1, -1, 0], [0, -1, -0.05]])],
+  ["Dance", pointed(
+    [0.35, 1, -0.15], [0.35, 1, 0], [0.9, -0.35, 0.3], [1, 0.25, -0.2],
+    [[1, 0.15, 0.2], [0.6, 0.8, 0.2]], [[-0.35, 1, 0.1], [0.55, 0.9, 0.1]],
+    [[0.7, -0.6, 0.5], [-0.75, -0.6, 0.1]], [[-0.1, -1, 0], [0, -1, -0.08]])],
+  ["Lying", pointed(
+    [1, 0.12, 0.05], [1, 0.35, 0.1], [-0.1, 0.5, 1], [0, 0.3, 1],
+    [[0.4, 0.1, 1], [0.9, 0.3, -0.3]], [[-0.6, 0, -0.8], [-0.9, 0.1, 0.3]],
+    [[-0.75, 0.8, 0.15], [-0.35, -1, 0.1]], [[-1, 0.02, -0.1], [-1, -0.08, 0]])],
 ];
+
+// --- Timed pose practice, as PoseSession.kt -------------------------------------------------------
+
+const MIDDLE = 3.75;  // Half the height of a standing figure, in heads.
+const FORMS = [2, 4, 3, 2, 4];  // The box, sphere, and cylinder.
+
+// The view model3d.h takes for a pose, in a square picture size pixels on each side.
+export function poseView(pose, size) {
+  // Raised arms and jumps reach further than standing does, so those poses sit back a little.
+  const reach = pose.joints ? Math.max(...pose.joints.map((v, i) => Math.abs(v - (i % 3 === 1 ? MIDDLE : 0)))) : MIDDLE;
+  const fill = pose.shape === 0 ? 0.86 * MIDDLE / Math.max(reach, MIDDLE) : pose.shape === 1 ? 0.72 : 0.6;
+  return [pose.yaw, pose.pitch, 0.4, size / 2, size / 2, size * fill, pose.light, pose.lightHeight, 0];
+}
+
+// subject is 0 for figures, 1 for heads, and 2 for simple forms.
+export class PoseSession {
+  constructor(subject, seconds) {
+    this.subject = subject;
+    this.seconds = seconds;
+    this.deck = [];
+    this.spent = 0;
+    this.lastTick = 0;
+    this.count = 0;  // How many poses have been shown, counting the one on screen.
+    this.drawn = 0;  // How many you drew something for.
+    this.marked = false;
+    this.paused = false;
+    this.layer = 0;  // The layer this session made last.
+    this.toldFull = false;
+  }
+
+  get share() { return Math.min(1, this.spent / (this.seconds * 1000)); }
+  get finished() { return this.spent >= this.seconds * 1000; }
+  get secondsLeft() { return Math.max(0, Math.ceil(this.seconds - this.spent / 1000)); }
+  // Whether the pose coming up needs a layer: the first one does, and any after one you drew.
+  get needsLayer() { return this.layer === 0 || this.marked; }
+
+  tick(now) {
+    if (!this.paused && this.lastTick) this.spent += now - this.lastTick;
+    this.lastTick = now;
+  }
+
+  // Stops counting until the next tick, as while the page is hidden.
+  rest() { this.lastTick = 0; }
+
+  // Call when a stroke lands. A pose you skip without drawing doesn't count.
+  mark() {
+    if (!this.marked) this.drawn++;
+    this.marked = true;
+  }
+
+  next(now) {
+    this.marked = false;
+    this.count++;
+    this.spent = 0;
+    this.lastTick = now;
+    const between = (low, high) => low + Math.random() * (high - low);
+    // Every pose comes up once before any repeats.
+    if (!this.deck.length) {
+      this.deck = Array.from({ length: this.subject === 0 ? MANNEQUIN_POSES.length : FORMS.length }, (_, i) => i);
+      for (let i = this.deck.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [this.deck[i], this.deck[j]] = [this.deck[j], this.deck[i]];
+      }
+    }
+    const index = this.deck.shift();
+    const light = { light: between(0, 6.2832), lightHeight: between(0.5, 1) };
+    if (this.subject === 0) return { shape: 0, joints: MANNEQUIN_POSES[index][1], yaw: between(-2.6, 2.6), pitch: between(-0.25, 0.45), ...light };
+    if (this.subject === 1) return { shape: 1, joints: null, yaw: between(-1.2, 1.2), pitch: between(-0.5, 0.5), ...light };
+    return { shape: FORMS[index], joints: null, yaw: between(-3.1, 3.1), pitch: between(0.1, 0.9), ...light };
+  }
+}
 
 // Draws the guide on the overlay. toScreen maps canvas pixels to overlay pixels; unit is one
 // density-independent pixel there.

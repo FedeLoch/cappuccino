@@ -281,6 +281,7 @@ function kind(id, label, minScale, spacing, flow, pressureFlow, hardness, grain,
     id, label, minScale, spacing, flow, pressureFlow, hardness, grain, size,
     eraser: false, mode: "paint", tip: null,
     scatter: 0, sizeJitter: 0, angleJitter: 0, shadeJitter: 0, hueJitter: 0, strokeJitter: 0, taper: 0,
+    wet: 0, paper: 0, paperDepth: 0.8,
     ...extra,
   };
 }
@@ -352,11 +353,22 @@ const SNOW = kind("snow", "Snow", 0.6, 1, 0.9, 0.2, 0.5, 0, 50, {
   tip: puffs([[64, 64, 60]]), scatter: 1.4, sizeJitter: 0.8, shadeJitter: 0.1,
 });
 
+// Brushes that catch on paper, and brushes that mix with the paint under them.
+const GRAPHITE = kind("graphite", "Graphite", 0.45, 0.06, 0.6, 0.85, 0.75, 0, 18, { paper: 1, paperDepth: 0.95 });
+const WATERCOLOR = kind("watercolor", "Watercolor", 0.55, 0.07, 0.12, 0.4, 0.55, 0, 180, { wet: 0.45, paper: 2, paperDepth: 0.6 });
+const WET_OIL = kind("wet-oil", "Wet oil", 0.7, 0.05, 0.9, 0.2, 0.7, 0, 110, {
+  tip: oilTip(), strokeJitter: 0.05, followStroke: true, wet: 0.7, paper: 3, paperDepth: 0.35,
+});
+const SOFT_BLEND = kind("soft-blend", "Soft blend", 0.75, 0.06, 0.35, 0.6, 0.15, 0, 150, { wet: 0.75 });
+const DRY_CANVAS = kind("dry-canvas", "Dry canvas", 0.75, 0.07, 0.7, 0.5, 0.7, 0, 120, {
+  tip: dryAcrylicTip(), followStroke: true, paper: 3, paperDepth: 1,
+});
+
 const PAINT_BRUSHES = [INK, LINER, FINE_PENCIL, PENCIL, SOFT_PENCIL, CHARCOAL, CHALK, MARKER, SOFT, WASH];
 export const BRUSH_FAMILIES = [
-  ["Sketch", PAINT_BRUSHES.slice(0, 7)],
+  ["Sketch", [...PAINT_BRUSHES.slice(0, 7), GRAPHITE]],
   ["Ink", [CALLIGRAPHY, DRY_INK, STIPPLE]],
-  ["Paint", [...PAINT_BRUSHES.slice(7), SPONGE, DRY_BRUSH, ACRYLIC, DRY_ACRYLIC, GOUACHE, OIL]],
+  ["Paint", [WATERCOLOR, WET_OIL, SOFT_BLEND, DRY_CANVAS, ...PAINT_BRUSHES.slice(7), SPONGE, DRY_BRUSH, ACRYLIC, DRY_ACRYLIC, GOUACHE, OIL]],
   ["Texture", [CRAYON, PASTEL, SPATTER, NOISE, ROUGH_INK, ROUGH_ROUND, GRUNGE]],
   ["Elements", [CLOUDS, STARS, SNOW, LEAVES, GRASS, ROCKS, PARTICLES]],
 ];
@@ -396,7 +408,7 @@ function derived(prefix, source, eraser, mode) {
   const id = prefix + source.id;
   if (!derivedKinds.has(id)) {
     derivedKinds.set(id, {
-      ...source, id, eraser, mode, strokeJitter: 0,
+      ...source, id, eraser, mode, strokeJitter: 0, wet: 0,
       shadeJitter: eraser ? 0 : source.shadeJitter, hueJitter: eraser ? 0 : source.hueJitter,
     });
   }

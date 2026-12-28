@@ -32,12 +32,13 @@ private const val SEARCH_FROM = 6
 private const val CREATE_BACKUP = 43
 private const val OPEN_BACKUP = 44
 private const val OPEN_PSD = 45
+private const val PRACTICE_HEIGHT = 92
 private const val COVER_COLUMNS = 3
 private const val COVER_ROW_WIDTH = 640
 private const val COVER_SIZE = 88
 private const val COVER_HEIGHT = 104
-private const val CONTINUE_WIDTH = 380
-private const val CONTINUE_HEIGHT = 250
+private const val CONTINUE_WIDTH = 420
+private const val CONTINUE_HEIGHT = 268
 
 /** Shows projects, the artworks inside them, and each project's reference library. */
 class GalleryActivity : Activity() {
@@ -149,25 +150,18 @@ class GalleryActivity : Activity() {
         val books = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(label(tr("Your sketchbooks"), 14f, COCOA))
-            addView(row(shelf), spaced())
+            addView(row(shelf), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            addView(label(tr("Practice"), 14f, COCOA), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+            addView(practice(), LinearLayout.LayoutParams(-1, dp(PRACTICE_HEIGHT)).apply { topMargin = dp(10) })
         }
+        val first = artworks.firstOrNull()?.let(::continueCard) ?: firstCard()
         if (portrait) {
-            artworks.firstOrNull()?.let { latest ->
-                root.addView(
-                    continueCard(latest),
-                    LinearLayout.LayoutParams(-1, dp(CONTINUE_HEIGHT)).apply { topMargin = dp(16) },
-                )
-            }
+            root.addView(first, LinearLayout.LayoutParams(-1, dp(CONTINUE_HEIGHT)).apply { topMargin = dp(16) })
             root.addView(books, spaced())
         } else {
             root.addView(
                 LinearLayout(this).apply {
-                    artworks.firstOrNull()?.let { latest ->
-                        addView(
-                            continueCard(latest),
-                            LinearLayout.LayoutParams(dp(CONTINUE_WIDTH), dp(CONTINUE_HEIGHT)).apply { marginEnd = dp(20) },
-                        )
-                    }
+                    addView(first, LinearLayout.LayoutParams(dp(CONTINUE_WIDTH), dp(CONTINUE_HEIGHT)).apply { marginEnd = dp(24) })
                     addView(books, LinearLayout.LayoutParams(0, -2, 1f))
                 },
                 spaced(),
@@ -178,34 +172,85 @@ class GalleryActivity : Activity() {
         }
     }
 
-    private fun continueCard(art: ArtworkInfo) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = rounded(Color.WHITE, 14).apply { setStroke(dp(1), OAT) }
-        setPadding(dp(10), dp(10), dp(10), dp(10))
+    /** The latest artwork, edge to edge, with its name over a soft shade. */
+    private fun continueCard(art: ArtworkInfo) = FrameLayout(this).apply {
+        background = rounded(Color.WHITE, 16)
+        clipToOutline = true
+        contentDescription = tr("Continue %1", art.name)
         addView(
-            FrameLayout(context).apply {
-                addView(
-                    ImageView(context).apply {
-                        scaleType = ImageView.ScaleType.CENTER_CROP
-                        background = rounded(Color.WHITE, 8)
-                        clipToOutline = true
-                        contentDescription = art.name
-                        thumbnails.show(store.previewFile(art.id), resources.displayMetrics.widthPixels, this)
-                    },
-                )
-                addView(moreButton(art), moreSpot())
+            ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                thumbnails.show(store.previewFile(art.id), resources.displayMetrics.widthPixels, this)
             },
-            LinearLayout.LayoutParams(-1, 0, 1f),
+            FrameLayout.LayoutParams(-1, -1),
         )
         addView(
-            label(tr("Continue %1", art.name), 15f, ESPRESSO),
-            LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) },
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.BOTTOM
+                background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xE62A1D16.toInt(), 0x992A1D16.toInt(), 0x002A1D16))
+                setPadding(dp(18), dp(40), dp(18), dp(14))
+                addView(label(tr("Continue"), 12f, LATTE))
+                addView(wordmark(art.name, 22f).apply { setTextColor(FOAM); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            },
+            FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM),
         )
+        addView(moreButton(art), moreSpot())
+        pressable()
         setOnClickListener { openStudio(art.id) }
         setOnLongClickListener {
             artworkOptions(art)
             true
         }
+    }
+
+    /** Takes the latest artwork's place until there is one. */
+    private fun firstCard() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        background = rounded(FOAM, 16)
+        addView(homeCompanion(), LinearLayout.LayoutParams(dp(84), dp(84)))
+        addView(wordmark(tr("Start your first artwork"), 22f), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10) })
+        addView(label(tr("A blank page, and good company."), 14f, COCOA), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
+        pressable()
+        setOnClickListener { showNewArtwork() }
+    }
+
+    /** Short exercises, a tap away. */
+    private fun practice() = LinearLayout(this).apply {
+        addView(practiceCard(R.drawable.ic_rename, tr("Warm up"), tr("Five easy minutes")) { offerWarmup() }, LinearLayout.LayoutParams(0, -1, 1f))
+        addView(
+            practiceCard(R.drawable.ic_timer, tr("Pose session"), tr("Figures and heads on a timer")) {
+                startActivity(MainActivity.posesIntent(this@GalleryActivity).putExtra(MainActivity.EXTRA_PROJECT, ""))
+            },
+            LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(10) },
+        )
+    }
+
+    private fun practiceCard(icon: Int, title: String, detail: String, onClick: () -> Unit) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(FOAM, 14)
+        setPadding(dp(14), dp(8), dp(12), dp(8))
+        contentDescription = title
+        addView(
+            ImageView(context).apply {
+                setImageResource(icon)
+                setColorFilter(ACCENT)
+                background = rounded(OAT, 22)
+                setPadding(dp(11), dp(11), dp(11), dp(11))
+            },
+            LinearLayout.LayoutParams(dp(44), dp(44)),
+        )
+        addView(
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label(title, 16f, ESPRESSO))
+                if (resources.configuration.screenWidthDp >= NARROW_DP) addView(label(detail, 12f, COCOA).apply { maxLines = 2 })
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) },
+        )
+        pressable()
+        setOnClickListener { onClick() }
     }
 
     /** The button looks small, but its touch area stays easy to hit. */
@@ -220,17 +265,15 @@ class GalleryActivity : Activity() {
         setOnClickListener { artworkOptions(art) }
     }
 
+    private fun homeCompanion() = CompanionView(this).apply {
+        look = CompanionLook.valueOf(getSharedPreferences("studio", MODE_PRIVATE).getString("mascot", null) ?: CompanionLook.COFFEE_DROP.name)
+        outline = COCOA
+        contentDescription = tr("Your companion")
+    }
+
     private fun greeting() = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        val preferences = getSharedPreferences("studio", MODE_PRIVATE)
-        addView(
-            CompanionView(context).apply {
-                look = CompanionLook.valueOf(preferences.getString("mascot", null) ?: CompanionLook.COFFEE_DROP.name)
-                outline = COCOA
-                contentDescription = tr("Your companion")
-            },
-            LinearLayout.LayoutParams(dp(36), dp(36)),
-        )
+        addView(homeCompanion(), LinearLayout.LayoutParams(dp(48), dp(48)))
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val greeting = when {
             hour < 12 -> tr("Good morning.")
@@ -238,13 +281,12 @@ class GalleryActivity : Activity() {
             else -> tr("Good evening.")
         }
         addView(
-            label(tr("%1 Ready for another layer?", greeting), 14f, COCOA),
-            (if (resources.configuration.screenWidthDp < NARROW_DP) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-2, -2))
-                .apply { marginStart = dp(8) },
-        )
-        addView(
-            creamChip(tr("Warm up")) { offerWarmup() }.apply { isSingleLine = true },
-            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) },
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(wordmark(greeting, 18f))
+                addView(label(tr("Ready for another layer?"), 14f, COCOA))
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(10) },
         )
     }
 
@@ -252,8 +294,9 @@ class GalleryActivity : Activity() {
         val preferences = getSharedPreferences("studio", MODE_PRIVATE)
         val look = CompanionLook.valueOf(preferences.getString("mascot", null) ?: CompanionLook.COFFEE_DROP.name)
         val day = (System.currentTimeMillis() / DAY_MS).toInt()
-        warmupPicker(look, warmupFor(preferences.getString("warmupTopic", null), day), null) { warmup ->
-            startActivity(MainActivity.warmupIntent(this, warmup))
+        val practice = Practice(preferences)
+        warmupPicker(look, practice, warmupFor(preferences.getString("warmupTopic", null), day, practice::mastered), null) { warmup, level ->
+            startActivity(MainActivity.warmupIntent(this, warmup, level = level))
         }
     }
 
@@ -274,6 +317,7 @@ class GalleryActivity : Activity() {
         minimumWidth = dp(170)
         minimumHeight = dp(104)
         contentDescription = tr("Open %1", name)
+        pressable()
         setOnClickListener { onClick() }
     }
 
@@ -380,7 +424,10 @@ class GalleryActivity : Activity() {
             }.exceptionOrNull()
             runOnUiThread {
                 if (failure != null) {
-                    say(tr("Couldn't import this PSD. Use an 8-bit RGB file."), long = true)
+                    say(
+                        if (failure is OutOfMemoryError) tr("This PSD is too big to open here.") else tr("Couldn't import this PSD. Use an 8-bit RGB file."),
+                        long = true,
+                    )
                 }
                 render()
             }
@@ -412,9 +459,15 @@ class GalleryActivity : Activity() {
     }
 
     private fun grid(cellWidth: Int) = GridLayout(this).apply {
-        val available = resources.displayMetrics.widthPixels - dp(48)
-        columnCount = max(1, available / (cellWidth + dp(12)))
+        columnCount = gridColumns(cellWidth)
     }
+
+    private fun gridWidth() = resources.displayMetrics.widthPixels - dp(48)
+
+    private fun gridColumns(cellWidth: Int) = max(1, (gridWidth() + dp(12)) / (cellWidth + dp(12)))
+
+    /** Stretches cells of at least [cellWidth] so each row ends at the page's edge. */
+    private fun gridCell(cellWidth: Int) = gridColumns(cellWidth).let { (gridWidth() + dp(12)) / it - dp(12) }
 
     private fun renderArtworks() {
         val artworks = store.artworks().filter { selected == ALL || it.projectId == selected }
@@ -430,7 +483,10 @@ class GalleryActivity : Activity() {
         val layout = grid(cell)
         fun fill() {
             layout.removeAllViews()
-            findArtworks(artworks, searchText).forEach { layout.addView(card(it, cell)) }
+            val width = gridCell(cell)
+            findArtworks(artworks, searchText).forEachIndexed { index, art ->
+                layout.addView(card(art, width, last = index % layout.columnCount == layout.columnCount - 1))
+            }
         }
         val field = EditText(this)
         fieldStyle(field, tr("Search"))
@@ -478,18 +534,18 @@ class GalleryActivity : Activity() {
         root.addView(layout, spaced())
     }
 
-    private fun card(art: ArtworkInfo, width: Int) = LinearLayout(this).apply {
+    private fun card(art: ArtworkInfo, width: Int, last: Boolean) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         layoutParams = GridLayout.LayoutParams().apply {
             this.width = width
-            setMargins(0, 0, dp(12), dp(16))
+            setMargins(0, 0, if (last) 0 else dp(12), dp(18))
         }
         addView(
             FrameLayout(context).apply {
                 addView(
                     ImageView(context).apply {
                         scaleType = ImageView.ScaleType.CENTER_CROP
-                        background = rounded(Color.WHITE, 8)
+                        background = rounded(Color.WHITE, 12)
                         clipToOutline = true
                         contentDescription = art.name
                         setImageBitmap(BitmapFactory.decodeFile(store.thumbnail(art.id).path))
@@ -499,6 +555,7 @@ class GalleryActivity : Activity() {
             },
             LinearLayout.LayoutParams(-1, width * 2 / 3),
         )
+        pressable()
         addView(label(art.name, 14f, ESPRESSO), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         addView(label(DateUtils.getRelativeTimeSpanString(art.updated).toString(), 12f, COCOA))
         setOnClickListener { openStudio(art.id) }

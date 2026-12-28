@@ -64,13 +64,11 @@ internal fun drawExtraGuide(canvas: Canvas, kind: WarmupKind, layout: WarmupLayo
     }
 }
 
-/**
- * Reads each letter stroke against its row: whether it sits on the baseline and stops at the
- * x-height or the cap line, whichever it's nearest.
- */
-internal fun letteringReview(work: WarmupWork): WarmupReview {
+/** A letter's stroke, the row it's on, and how far it misses its lines as a share of the row's height. */
+internal class PlacedLetter(val stroke: FloatArray, val row: Int, val error: Float)
+
+internal fun letterErrors(work: WarmupWork): List<PlacedLetter>? {
     val rows = work.layout.letterRows
-    class Placed(val stroke: FloatArray, val error: Float)
     val placed = work.strokes.filter { it.size >= 4 }.mapNotNull { stroke ->
         val ys = stroke.filterIndexed { index, _ -> index % 2 == 1 }
         val xs = stroke.filterIndexed { index, _ -> index % 2 == 0 }
@@ -79,13 +77,22 @@ internal fun letteringReview(work: WarmupWork): WarmupReview {
         val middle = (top + bottom) / 2f
         val row = rows.firstOrNull { middle in it[1] - (it[3] - it[1]) * 0.3f..it[3] + (it[3] - it[1]) * 0.3f } ?: return@mapNotNull null
         val tall = row[3] - row[1]
-        if (xs.max() - xs.min() > tall * 3f) return@mapNotNull null
+        // Dots and crossbars don't have a height to judge.
+        if (xs.max() - xs.min() > tall * 3f || bottom - top < (row[3] - row[2]) * 0.3f) return@mapNotNull null
         // Descenders reach below on purpose, so only strokes ending near the baseline count there.
         val base = if (bottom < row[3] + tall * 0.25f) abs(bottom - row[3]) else 0f
         val reach = minOf(abs(top - row[1]), abs(top - row[2]))
-        Placed(stroke, (base + reach) / tall)
+        PlacedLetter(stroke, rows.indexOf(row), (base + reach) / tall)
     }
-    if (placed.size < 3) return WarmupReview(tr("Letter a word on its lines first, then ask me again."), emptyList())
+    return placed.takeIf { it.size >= 3 }
+}
+
+/**
+ * Reads each letter stroke against its row: whether it sits on the baseline and stops at the
+ * x-height or the cap line, whichever it's nearest.
+ */
+internal fun letteringReview(work: WarmupWork): WarmupReview {
+    val placed = letterErrors(work) ?: return WarmupReview(tr("Letter a word on its lines first, then ask me again."), emptyList())
     val mean = placed.map { it.error }.average()
     val worst = placed.maxBy { it.error }
     val marks = if (worst.error > 0.15f) {
@@ -103,10 +110,10 @@ internal fun letteringReview(work: WarmupWork): WarmupReview {
     return WarmupReview(text, marks)
 }
 
-private fun degrees(radians: Double) = radians * 180 / PI
+internal fun degrees(radians: Double) = radians * 180 / PI
 
 /** How far a line's direction is from pointing at [target], in degrees, ignoring which way it runs. */
-private fun aimError(stroke: FloatArray, target: Spot): Double {
+internal fun aimError(stroke: FloatArray, target: Spot): Double {
     val ax = stroke[0]
     val ay = stroke[1]
     val bx = stroke[stroke.size - 2]
@@ -119,21 +126,27 @@ private fun aimError(stroke: FloatArray, target: Spot): Double {
     return degrees(difference)
 }
 
-private fun FloatArray.span() = hypot(this[size - 2] - this[0], this[size - 1] - this[1])
+internal fun FloatArray.span() = hypot(this[size - 2] - this[0], this[size - 1] - this[1])
 
-/** Reads each box edge against the vanishing points, and the upright edges against true vertical. */
-internal fun perspectiveReview(work: WarmupWork): WarmupReview {
+private fun boxEdges(work: WarmupWork) = work.strokes.filter { it.size >= 4 && it.span() > 0.03f }
+
+/** How far each drawn edge is from its vanishing point, or from upright, in degrees. */
+internal fun edgeErrors(work: WarmupWork): List<Double>? {
     val layout = work.layout
-    val lines = work.strokes.filter { it.size >= 4 && it.span() > 0.03f }
-    if (lines.isEmpty()) return WarmupReview(tr("Draw the edges of a box first, then ask me again."), emptyList())
-    val errors = lines.map { stroke ->
+    return boxEdges(work).map { stroke ->
         val dx = abs(stroke[stroke.size - 2] - stroke[0])
         if (dx < stroke.span() * 0.2f) {
             degrees(atan2(dx.toDouble(), abs(stroke[stroke.size - 1] - stroke[1]).toDouble()))
         } else {
             minOf(aimError(stroke, layout.vanishLeft), aimError(stroke, layout.vanishRight))
         }
-    }
+    }.ifEmpty { null }
+}
+
+/** Reads each box edge against the vanishing points, and the upright edges against true vertical. */
+internal fun perspectiveReview(work: WarmupWork): WarmupReview {
+    val errors = edgeErrors(work) ?: return WarmupReview(tr("Draw the edges of a box first, then ask me again."), emptyList())
+    val lines = boxEdges(work)
     val mean = errors.average()
     val worst = lines[errors.indices.maxBy { errors[it] }]
     val marks = if (errors.max() > 4) listOf(NoteMark(tr("Aim at a vanishing point"), MarkShape.LINE, worst[0], worst[1], worst[worst.size - 2], worst[worst.size - 1])) else emptyList()
@@ -145,12 +158,12 @@ internal fun perspectiveReview(work: WarmupWork): WarmupReview {
     return WarmupReview(text, marks)
 }
 
-/** Reads the blend as strips from its dark end to its light end, looking for order and smooth steps. */
-internal fun gradientReview(work: WarmupWork): WarmupReview {
+/** The blend cut into strips from its dark end to its light end, each with its mean value. */
+internal fun blendStrips(work: WarmupWork): List<Pair<FloatArray, Float>> {
     val box = work.layout.blendBox
     val horizontal = box[2] - box[0] > box[3] - box[1]
     val strips = 16
-    val values = List(strips) { index ->
+    return List(strips) { index ->
         val from = index / strips.toFloat()
         val to = (index + 1) / strips.toFloat()
         val area = if (horizontal) {
@@ -160,6 +173,11 @@ internal fun gradientReview(work: WarmupWork): WarmupReview {
         }
         area to meanBox(work, area)
     }.let { if (work.layout.blendDarkFirst) it else it.reversed() }
+}
+
+/** Reads the blend as strips from its dark end to its light end, looking for order and smooth steps. */
+internal fun gradientReview(work: WarmupWork): WarmupReview {
+    val values = blendStrips(work)
     val levels = values.map { it.second }
     if (levels.all { it > 0.95f }) return WarmupReview(tr("Paint the blend first, then ask me again."), emptyList())
     val range = levels.last() - levels.first()
@@ -183,7 +201,7 @@ internal fun gradientReview(work: WarmupWork): WarmupReview {
     return WarmupReview(text, marks)
 }
 
-private fun meanBox(work: WarmupWork, area: FloatArray): Float {
+internal fun meanBox(work: WarmupWork, area: FloatArray): Float {
     var total = 0f
     var count = 0
     val left = (area[0] * work.width).toInt().coerceIn(0, work.width - 1)

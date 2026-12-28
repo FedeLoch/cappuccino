@@ -52,7 +52,6 @@ const WEB_SPANISH = {
   "Couldn't open that artwork": "No se pudo abrir esa obra",
   "Your artworks are in “%1”.": "Tus obras están en “%1”.",
   "Let Cappuccino open that folder again to see them.": "Deja que Cappuccino vuelva a abrir esa carpeta para verlas.",
-  "Start your first artwork with New artwork.": "Empieza tu primera obra con Nueva obra.",
   "Your artworks are saved in “%1”.": "Tus obras se guardan en “%1”.",
   "Your artworks are saved in this browser.": "Tus obras se guardan en este navegador.",
   "Save artworks in another folder": "Guardar obras en otra carpeta",
@@ -85,7 +84,8 @@ const templates = table
     const pattern = english.split(/(%\d)/).map((part) => {
       if (/^%\d$/.test(part)) {
         marks.push(Number(part.slice(1)));
-        return "(.+?)";
+        // A value never runs past the end of a sentence, so a mark can't swallow the one before it.
+        return "((?:(?![.!?] ).)+?)";
       }
       return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     }).join("");
@@ -111,12 +111,20 @@ function translateLine(text) {
   const sentences = text.split(/(?<=[.!?])\s+/);
   if (sentences.length < 2) return null;
   let changed = false;
-  const result = sentences.map((sentence) => {
-    const next = translateOne(sentence);
-    if (next === null) return sentence;
-    changed = true;
-    return next;
-  }).join(" ");
+  const parts = [];
+  // A line in the table may hold several sentences, so the longest run that's known goes first.
+  for (let from = 0; from < sentences.length;) {
+    let to = sentences.length;
+    let next = null;
+    while (to > from && next === null) {
+      next = translateOne(sentences.slice(from, to).join(" "));
+      if (next === null) to--;
+    }
+    changed ||= next !== null;
+    parts.push(next ?? sentences[from]);
+    from = next === null ? from + 1 : to;
+  }
+  const result = parts.join(" ");
   return changed ? result : null;
 }
 

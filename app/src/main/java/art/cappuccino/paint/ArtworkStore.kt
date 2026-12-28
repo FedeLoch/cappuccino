@@ -56,6 +56,14 @@ class ArtworkDocument(
     val thumbnailHeight get() = ArtworkStore.thumbnailHeight(width, height)
 }
 
+/** Layer pixels that are read one at a time while saving, for artworks too big to hold at once. */
+class RegionsOnDemand(private val ids: List<Int>, private val read: (Int) -> LayerRegion) : AbstractMap<Int, LayerRegion>() {
+    override val entries: Set<Map.Entry<Int, LayerRegion>> = object : AbstractSet<Map.Entry<Int, LayerRegion>>() {
+        override val size get() = ids.size
+        override fun iterator() = ids.asSequence().map { id -> java.util.AbstractMap.SimpleImmutableEntry(id, read(id)) }.iterator()
+    }
+}
+
 class ArtworkSnapshot(
     val layers: List<LayerInfo>,
     val activeLayer: Int,
@@ -215,6 +223,9 @@ class ArtworkStore(context: Context) {
                 shadeJitter = item.optDouble("shadeJitter", 0.0).toFloat(),
                 hueJitter = item.optDouble("hueJitter", 0.0).toFloat(),
                 strokeJitter = item.optDouble("strokeJitter", 0.0).toFloat(),
+                surface = BrushSurface(
+                    item.optDouble("wet", 0.0).toFloat(), item.optInt("paper").coerceIn(PAPERS.indices), item.optDouble("paperDepth", 0.8).toFloat(),
+                ),
             )
         }
     }
@@ -239,7 +250,10 @@ class ArtworkStore(context: Context) {
                     .put("angleJitter", it.angleJitter.toDouble())
                     .put("shadeJitter", it.shadeJitter.toDouble())
                     .put("hueJitter", it.hueJitter.toDouble())
-                    .put("strokeJitter", it.strokeJitter.toDouble()),
+                    .put("strokeJitter", it.strokeJitter.toDouble())
+                    .put("wet", it.surface.wet.toDouble())
+                    .put("paper", it.surface.paper)
+                    .put("paperDepth", it.surface.depth.toDouble()),
             )
         }
         writeAtomically(brushesFile, array.toString().toByteArray())
@@ -805,31 +819,35 @@ class ArtworkStore(context: Context) {
             width = image.width, height = image.height,
             groups = groups.toMutableList(), nextGroupId = groups.size + 1,
         )
-        val pixels = image.layers.mapIndexed { index, layer ->
-            index + 1 to LayerRegion(0, 0, image.width, image.height, ByteBuffer.wrap(layer.rgba))
-        }.toMap()
         val thumbnailHeight = document.thumbnailHeight
         val thumbnail = Bitmap.createBitmap(THUMBNAIL_WIDTH, thumbnailHeight, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(thumbnail)
         canvas.drawColor(android.graphics.Color.WHITE)
         val target = android.graphics.RectF(0f, 0f, THUMBNAIL_WIDTH.toFloat(), thumbnailHeight.toFloat())
         val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
-        image.layers.filter { it.visible }.forEach { layer ->
-            val bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
-            bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(layer.rgba))
-            paint.alpha = (layer.opacity * 255).toInt()
-            canvas.drawBitmap(bitmap, null, target, paint)
-            bitmap.recycle()
-        }
         val buffer = pixelBuffer(THUMBNAIL_WIDTH, thumbnailHeight)
-        thumbnail.copyPixelsToBuffer(buffer)
-        thumbnail.recycle()
+        // Each layer is read only when it's written, and joins the thumbnail on its way.
+        val pixels = RegionsOnDemand(infos.map { it.id }) { id ->
+            val layer = image.layers[id - 1]
+            val rgba = layer.rgba
+            if (layer.visible) {
+                val bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+                bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
+                paint.alpha = (layer.opacity * 255).toInt()
+                canvas.drawBitmap(bitmap, null, target, paint)
+                bitmap.recycle()
+                buffer.rewind()
+                thumbnail.copyPixelsToBuffer(buffer)
+            }
+            LayerRegion(0, 0, image.width, image.height, ByteBuffer.wrap(rgba))
+        }
         save(
             document,
             ArtworkSnapshot(
                 infos, document.activeLayer, document.nextLayerId, pixels, buffer, groups, groups.size + 1,
             ),
         )
+        thumbnail.recycle()
         return id
     }
 

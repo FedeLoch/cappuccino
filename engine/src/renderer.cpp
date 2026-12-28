@@ -15,7 +15,7 @@ constexpr int kCarrySize = 128;
 constexpr float kTint[4] = {0.17f, 0.07f, 0.04f, 0.3f};
 constexpr float kPaper[3] = {1.0f, 1.0f, 1.0f};
 constexpr float kBackground[3] = {0.16f, 0.15f, 0.15f};
-constexpr int kStampFloats = 7;  // x, y, local x, local y, alpha, shade, and hue per vertex.
+constexpr int kStampFloats = 8;  // x, y, local x, local y, alpha, shade, hue, and pressure per vertex.
 constexpr int kLiquifyCells = 256;  // Grid cells along the canvas's longer side.
 constexpr int kIsometricGuide = 4;
 constexpr int kViewsGuide = 5;
@@ -26,6 +26,9 @@ constexpr int kClipHideUnit = 5;
 constexpr int kDestUnit = 6;
 constexpr int kCurvesUnit = 7;  // The Curves filter's lookup table.
 constexpr int kCloneUnit = 8;   // The layer as it was before a clone stroke.
+constexpr int kCarryUnit = 9;   // The paint a wet brush has picked up.
+constexpr int kPaperUnit = 10;  // The paper heights, one kind of paper in each channel.
+constexpr int kPaperSize = 512;
 
 constexpr char kStampVertex[] = R"(#version 300 es
 layout(location = 0) in vec2 aPosition;
@@ -33,8 +36,11 @@ layout(location = 1) in vec2 aLocal;
 layout(location = 2) in float aAlpha;
 layout(location = 3) in float aShade;
 layout(location = 4) in float aHue;
+layout(location = 5) in float aPressure;
 uniform mat4 uMatrix;
 out vec2 vLocal;
+out vec2 vCanvas;
+out float vPressure;
 out float vAlpha;
 out float vShade;
 out float vHue;
@@ -43,6 +49,8 @@ void main() {
     vAlpha = aAlpha;
     vShade = aShade;
     vHue = aHue;
+    vPressure = aPressure;
+    vCanvas = aPosition;
     gl_Position = uMatrix * vec4(aPosition, 0.0, 1.0);
 })";
 
@@ -52,6 +60,8 @@ in vec2 vLocal;
 in float vAlpha;
 in float vShade;
 in float vHue;
+in vec2 vCanvas;
+in float vPressure;
 uniform vec3 uColor;
 uniform float uHardness;
 uniform float uGrain;
@@ -65,9 +75,59 @@ uniform sampler2D uClone;
 uniform float uUseClone;
 uniform vec2 uCloneOffset;
 uniform vec2 uCloneSize;
+// A wet brush mixes its color with the paint it has picked up, uWet of the way at most.
+uniform float uWet;
+uniform sampler2D uCarry;
+uniform vec3 uCarryPlace;  // The stamp's middle, and how far the picked up paint reaches.
+// Paper: which kind, and how much of its grain shows. Pressing harder fills the valleys.
+uniform sampler2D uPaper;
+uniform vec4 uPaperKind;
+uniform float uPaperDepth;
 out vec4 fragColor;
 float noise(vec2 cell) {
     return fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+}
+// Pigments: a color becomes how much it reflects in eight bands of light, the bands mix as paint
+// does (Kubelka-Munk), and the result turns back into a color. Same numbers as Pigment.kt.
+void toBands(vec3 c, out vec4 low, out vec4 high) {
+    const vec4 cyanLow = vec4(0.944, 0.965, 1.0, 1.0), cyanHigh = vec4(1.0, 0.605, 0.019, 0.012);
+    const vec4 magentaLow = vec4(1.0, 1.0, 0.743, 0.012), magentaHigh = vec4(0.012, 0.418, 0.982, 1.0);
+    const vec4 yellowLow = vec4(0.012, 0.012, 0.281, 0.894), yellowHigh = vec4(1.0, 1.0, 0.956, 0.943);
+    const vec4 redLow = vec4(0.053, 0.031, 0.012, 0.012), redHigh = vec4(0.012, 0.377, 1.0, 1.0);
+    const vec4 greenLow = vec4(0.012, 0.012, 0.234, 1.0), greenHigh = vec4(1.0, 0.566, 0.03, 0.012);
+    const vec4 blueLow = vec4(1.0, 1.0, 0.699, 0.092), blueHigh = vec4(0.012, 0.012, 0.028, 0.036);
+    float least = min(c.r, min(c.g, c.b));
+    vec3 rest = c - least;
+    // What two channels share is cyan, magenta, or yellow; what's left over is red, green, or blue.
+    float c2 = min(rest.g, rest.b), m2 = min(rest.r, rest.b), y2 = min(rest.r, rest.g);
+    vec3 pure = rest - vec3(m2 + y2, c2 + y2, c2 + m2);
+    low = least + c2 * cyanLow + m2 * magentaLow + y2 * yellowLow + pure.r * redLow + pure.g * greenLow + pure.b * blueLow;
+    high = least + c2 * cyanHigh + m2 * magentaHigh + y2 * yellowHigh + pure.r * redHigh + pure.g * greenHigh + pure.b * blueHigh;
+    low = clamp(low, 0.004, 1.0);
+    high = clamp(high, 0.004, 1.0);
+}
+vec3 fromBands(vec4 low, vec4 high) {
+    return vec3(
+        dot(low, vec4(0.0191, 0.0573, -0.1138, -0.2797)) + dot(high, vec4(-0.0253, 0.5604, 0.6472, 0.1348)),
+        dot(low, vec4(-0.0161, -0.0672, 0.08, 0.3797)) + dot(high, vec4(0.4739, 0.1889, -0.0289, -0.0103)),
+        dot(low, vec4(0.1153, 0.6345, 0.3413, 0.0085)) + dot(high, vec4(-0.0539, -0.0347, -0.0096, -0.0015)));
+}
+vec4 absorb(vec4 r) { return (1.0 - r) * (1.0 - r) / (2.0 * r); }
+vec4 reflectBack(vec4 k) { return 1.0 + k - sqrt(k * k + 2.0 * k); }
+vec3 mixPigment(vec3 from, vec3 to, float t) {
+    vec3 a = pow(from, vec3(2.2)), b = pow(to, vec3(2.2));
+    const vec3 weights = vec3(0.2126, 0.7152, 0.0722);
+    // Unlike a single mix in Pigment.kt, stamps mix again and again, so the amounts stay as they are.
+    float wa = (1.0 - t) * sqrt(max(dot(a, weights), 0.01));
+    float wb = t * sqrt(max(dot(b, weights), 0.01));
+    float share = wb / max(wa + wb, 1e-6);
+    vec4 aLow, aHigh, bLow, bHigh;
+    toBands(a, aLow, aHigh);
+    toBands(b, bLow, bHigh);
+    vec3 mixed = fromBands(reflectBack(mix(absorb(aLow), absorb(bLow), share)), reflectBack(mix(absorb(aHigh), absorb(bHigh), share)));
+    // The bands can't hold every screen color exactly, so what each one lost is put back.
+    mixed += mix(a - fromBands(aLow, aHigh), b - fromBands(bLow, bHigh), share);
+    return pow(clamp(mixed, 0.0, 1.0), vec3(1.0 / 2.2));
 }
 void main() {
     float distance = length(vLocal);
@@ -77,6 +137,13 @@ void main() {
     float alpha = vAlpha * coverage * grain;
     if (uUseTip > 0.5) {
         alpha = vAlpha * grain * texture(uTip, vLocal * 0.42 + 0.5).r * step(distance, 1.2);
+    }
+    if (uPaperDepth > 0.0) {
+        float height = dot(texture(uPaper, vCanvas / 768.0), uPaperKind);
+        float filled = mix(1.2, 0.12 + 0.95 * vPressure, uPaperDepth);
+        float caught = smoothstep(height - 0.16, height + 0.16, filled);
+        // Overlapping stamps would fill the valleys, so each one lays only its share there.
+        alpha *= caught >= 0.999 ? 1.0 : 1.0 - pow(1.0 - caught, clamp(uSpacing * 3.0, 0.05, 1.0));
     }
     if (uUseMask > 0.5) {
         // About 1 / uSpacing stamps overlap each spot, so each one takes a share that adds up to
@@ -92,6 +159,12 @@ void main() {
         base = clamp(base * cos(turn) + cross(gray, base) * sin(turn) + gray * dot(gray, base) * (1.0 - cos(turn)), 0.0, 1.0);
     }
     vec3 color = vShade < 1.0 ? base * vShade : mix(base, vec3(1.0), vShade - 1.0);
+    if (uWet > 0.0) {
+        vec4 carried = texture(uCarry, (vCanvas - uCarryPlace.xy) / uCarryPlace.z * 0.5 + 0.5);
+        // How much paint is left after a whole brush width, shared among the stamps that cross it.
+        float kept = pow(uWet, max(uSpacing * 2.0, 0.02));
+        if (carried.a > 0.02) color = mixPigment(color, clamp(carried.rgb / carried.a, 0.0, 1.0), kept * carried.a);
+    }
     fragColor = vec4(color * alpha, alpha);
     if (uUseClone > 0.5) fragColor = texture(uClone, (gl_FragCoord.xy + uCloneOffset) / uCloneSize) * alpha;
 })";
@@ -193,7 +266,9 @@ void main() {
 })";
 
 // Kinds: 1 blur, 2 motion blur, 3 sharpen, 4 noise, 5 gradient map, 6 levels, 7 depth fade, 8 light,
-// 9 curves.
+// 9 curves, 10 color balance, 11 recolor, 12 bloom, 13 halftone, 14 chromatic, 15 glitch, 16 zoom,
+// 17 lamp, 18 rim light, 19 light rays, 20 cast shadow, 21 time of day, 22 paper, 23 impasto,
+// 24 watercolor.
 constexpr char kEffectFragment[] = R"(#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -205,6 +280,8 @@ uniform float uUseHide;
 uniform vec2 uSize;
 uniform int uKind;
 uniform vec4 uValues;
+uniform vec4 uMore;  // The fifth slider on.
+uniform sampler2D uPaper;
 uniform vec3 uColor;
 // Curves: red, green, and blue each map one channel; alpha maps all three first.
 uniform sampler2D uCurves;
@@ -242,9 +319,8 @@ float noise(vec2 cell) {
 // the edge the roundness reaches, in pixels; the light's height in radians; strength; and where
 // the light comes from on screen, in radians: 0 from the right, a quarter turn from the top.
 // uColor.y at 1 gives only the shading, for a layer of its own.
-vec4 light(vec4 source) {
-    if (source.a <= 0.0) return source;
-    vec2 texel = max(uValues.x, 1.0) / uSize;
+vec3 puffed(float radius) {
+    vec2 texel = max(radius, 1.0) / uSize;
     vec2 inward = vec2(0.0);
     for (int i = 1; i < kSamples; ++i) {
         float share = sqrt(float(i) / float(kSamples));
@@ -254,7 +330,11 @@ vec4 light(vec4 source) {
     }
     inward *= 3.0 / float(kSamples);
     // The surface leans away from the inside, most at the edges, flat in the middle.
-    vec3 normal = normalize(vec3(-inward.x * 2.2, -inward.y * 2.2, 1.0));
+    return normalize(vec3(-inward.x * 2.2, -inward.y * 2.2, 1.0));
+}
+vec4 light(vec4 source) {
+    if (source.a <= 0.0) return source;
+    vec3 normal = puffed(uValues.x);
     // Layer rows run from the top of the canvas, so up on screen is down in the texture.
     vec2 from = vec2(cos(uValues.w), -sin(uValues.w));
     vec3 toward = vec3(from * cos(uValues.y), sin(uValues.y));
@@ -348,7 +428,165 @@ vec3 rgbOf(vec3 c) {
     vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
     return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
 }
+vec3 screen(vec3 a, vec3 b) { return 1.0 - (1.0 - clamp(a, 0.0, 1.0)) * (1.0 - clamp(b, 0.0, 1.0)); }
+// Where light comes from on screen, as a step in the texture, whose rows run from the top.
+vec2 toLight(float angle) { return vec2(cos(angle), -sin(angle)); }
+// Lamp: a colored light you place on the canvas. Values: across, down, reach as a share of the
+// canvas's width, and brightness; then its height, how round shapes are, and how dark the rest gets.
+vec4 lamp(vec4 source) {
+    if (source.a <= 0.0) return source;
+    vec3 color = source.rgb / source.a;
+    float reach = max(uValues.z, 0.02) * uSize.x;
+    vec2 away = (uValues.xy - vUv) * uSize;
+    vec3 toward = normalize(vec3(away, max(uMore.x, 0.02) * reach));
+    float fall = length(away) / reach;
+    fall = 1.0 / (1.0 + 3.0 * fall * fall);
+    vec3 normal = puffed(uMore.y);
+    float lit = max(dot(normal, toward), 0.0) * fall;
+    vec3 night = mix(vec3(luma(color)), color, 0.8) * vec3(0.62, 0.7, 0.92);
+    vec3 dark = mix(color, night * 0.45, uMore.z * (1.0 - clamp(lit * 1.3, 0.0, 1.0)));
+    vec3 glow = uColor * lit * uValues.w * mix(color, vec3(1.0), 0.3);
+    float shine = pow(max(normalize(toward + vec3(0.0, 0.0, 1.0)).z * dot(normal, normalize(toward + vec3(0.0, 0.0, 1.0))), 0.0), 24.0);
+    glow += uColor * shine * fall * uValues.w * 0.12;
+    return vec4(screen(dark, glow) * source.a, source.a);
+}
+// Rim light: the edges that face the light catch your color. Values: direction, width in pixels,
+// strength, and softness.
+vec4 rim(vec4 source) {
+    if (source.a <= 0.0) return source;
+    vec2 stride = toLight(uValues.x) * uValues.y / uSize / 24.0;
+    float open = 0.0;
+    for (int i = 1; i <= 24; ++i) open += 1.0 - texture(uTexture, vUv + stride * float(i)).a;
+    open /= 24.0;
+    float caught = pow(clamp(open, 0.0, 1.0), mix(0.45, 2.2, uValues.w));
+    vec3 color = source.rgb / source.a;
+    return vec4(screen(color, uColor * caught * uValues.z * mix(vec3(1.0), color, 0.25)) * source.a, source.a);
+}
+// Light rays: the bright parts stream away from a point. Values: across, down, length, strength;
+// then how bright a spot must be to send rays.
+vec4 rays(vec4 source) {
+    vec2 stride = (uValues.xy - vUv) * uValues.z / float(kSamples);
+    // A different start for each pixel hides the steps between samples.
+    vec2 at = vUv + stride * noise(gl_FragCoord.xy);
+    float total = 0.0;
+    float strength = 1.0;
+    for (int i = 0; i < kSamples; ++i) {
+        vec4 here = texture(uTexture, at);
+        total += max(luma(here.rgb) - uMore.x * here.a, 0.0) * strength;
+        strength *= 0.965;
+        at += stride;
+    }
+    vec3 glow = uColor * total / float(kSamples) * uValues.w * 3.0;
+    float alpha = clamp(max(source.a, max(glow.r, max(glow.g, glow.b))), 0.0, 1.0);
+    return vec4(source.rgb + glow * (1.0 - source.rgb), alpha);
+}
+// Cast shadow: the layer's shape falls away from the light, behind it, in a dark version of your
+// color. Values: direction, length in pixels, softness in pixels, and strength.
+vec4 castShadow(vec4 source) {
+    vec2 back = vUv + toLight(uValues.x) * uValues.y / uSize;
+    float total = 0.0;
+    float weight = 0.0;
+    for (int i = 0; i < kSamples; ++i) {
+        float share = sqrt(float(i) / float(kSamples));
+        float turn = float(i) * 2.39996;
+        float amount = exp(-2.0 * share * share);
+        total += texture(uTexture, back + vec2(cos(turn), sin(turn)) * share * uValues.z / uSize).a * amount;
+        weight += amount;
+    }
+    float shade = total / weight * uValues.w * (1.0 - source.a);
+    vec3 dark = mix(vec3(0.08, 0.09, 0.16), uColor, 0.35) * 0.6;
+    return vec4(source.rgb + dark * shade, source.a + shade);
+}
+// Time of day: warm or cool light on the brights, its opposite in the darks, and haze that thickens
+// toward the top of the picture, where far things sit. Values: the hour, haze, and strength.
+vec4 daylight(vec4 source) {
+    if (source.a <= 0.0) return source;
+    const vec3 lights[7] = vec3[7](vec3(1.12, 0.86, 0.82), vec3(1.12, 1.02, 0.86), vec3(1.05, 1.03, 0.98),
+        vec3(1.24, 0.98, 0.66), vec3(1.2, 0.72, 0.55), vec3(0.66, 0.74, 1.08), vec3(0.42, 0.52, 0.82));
+    const vec3 shades[7] = vec3[7](vec3(0.72, 0.7, 0.98), vec3(0.82, 0.9, 1.06), vec3(0.92, 0.96, 1.04),
+        vec3(0.7, 0.62, 0.88), vec3(0.5, 0.42, 0.74), vec3(0.34, 0.4, 0.72), vec3(0.2, 0.26, 0.5));
+    const vec3 skies[7] = vec3[7](vec3(0.95, 0.76, 0.76), vec3(0.93, 0.92, 0.88), vec3(0.8, 0.89, 0.97),
+        vec3(0.99, 0.82, 0.55), vec3(0.86, 0.5, 0.47), vec3(0.36, 0.43, 0.66), vec3(0.13, 0.17, 0.32));
+    float hour = clamp(uValues.x, 0.0, 1.0) * 6.0;
+    int from = int(min(floor(hour), 5.0));
+    float t = smoothstep(0.0, 1.0, hour - float(from));
+    vec3 color = source.rgb / source.a;
+    float value = luma(color);
+    vec3 tint = mix(mix(shades[from], shades[from + 1], t), mix(lights[from], lights[from + 1], t), smoothstep(0.1, 0.8, value));
+    vec3 graded = clamp(color * tint, 0.0, 1.0);
+    graded = mix(graded, mix(skies[from], skies[from + 1], t), uValues.y * (0.2 + 0.7 * (1.0 - vUv.y)));
+    return vec4(mix(color, graded, uValues.z) * source.a, source.a);
+}
+float paperHeight(vec2 at, float kind) {
+    vec4 heights = texture(uPaper, at);
+    return kind < 0.5 ? heights.r : kind < 1.5 ? heights.g : kind < 2.5 ? heights.b : heights.a;
+}
+// Paper: the layer sits on a lit surface. Values: which paper, grain size, depth, light direction.
+vec4 paper(vec4 source) {
+    if (source.a <= 0.0) return source;
+    float scale = 512.0 * max(uValues.y, 0.25);
+    vec2 at = vUv * uSize / scale;
+    vec2 way = toLight(uValues.w) * 2.0 / 512.0;
+    float slope = paperHeight(at - way, uValues.x) - paperHeight(at + way, uValues.x);
+    float height = paperHeight(at, uValues.x);
+    vec3 color = source.rgb / source.a;
+    color *= 1.0 + slope * uValues.z * 0.9;
+    color = mix(color, color * (0.8 + 0.3 * height), uValues.z * 0.6);
+    return vec4(clamp(color, 0.0, 1.0) * source.a, source.a);
+}
+// Impasto: brush marks stand up from the canvas and catch the light. Values: thickness, how wide a
+// ridge is in pixels, light direction, and gloss.
+float ridge(vec2 at) {
+    vec4 here = texture(uTexture, at);
+    return luma(here.rgb) + here.a * 0.35;
+}
+vec4 impasto(vec4 source) {
+    if (source.a <= 0.0) return source;
+    vec2 texel = max(uValues.y, 0.5) / uSize;
+    vec2 slope = vec2(ridge(vUv + vec2(texel.x, 0.0)) - ridge(vUv - vec2(texel.x, 0.0)),
+                      ridge(vUv + vec2(0.0, texel.y)) - ridge(vUv - vec2(0.0, texel.y)));
+    vec3 normal = normalize(vec3(-slope * uValues.x * 4.0, 1.0));
+    vec3 toward = normalize(vec3(toLight(uValues.z), 0.9));
+    float flatLit = toward.z;
+    float lit = max(dot(normal, toward), 0.0);
+    vec3 color = source.rgb / source.a * (1.0 + (lit - flatLit) * 1.1);
+    vec3 halfway = normalize(toward + vec3(0.0, 0.0, 1.0));
+    float shine = pow(max(dot(normal, halfway), 0.0), 40.0) - pow(halfway.z, 40.0);
+    color += max(shine, 0.0) * uValues.w * 0.8;
+    return vec4(clamp(color, 0.0, 1.0) * source.a, source.a);
+}
+// Watercolor: pigment gathers at the edges and settles into the paper. Values: how wide the edge is
+// in pixels, how dark, granulation, and how far the edges wander.
+vec4 watercolor() {
+    vec2 at = vUv * uSize / 900.0;
+    vec2 wander = vec2(texture(uPaper, at * 0.35).g, texture(uPaper, at * 0.35 + 0.37).g) - 0.5;
+    vec2 place = vUv + wander * uValues.w / uSize;
+    vec4 source = texture(uTexture, place);
+    if (source.a <= 0.0) return source;
+    float inside = 0.0;
+    for (int i = 1; i < kSamples; ++i) {
+        float share = sqrt(float(i) / float(kSamples));
+        float turn = float(i) * 2.39996;
+        inside += texture(uTexture, place + vec2(cos(turn), sin(turn)) * share * uValues.x / uSize).a;
+    }
+    float edge = clamp(1.0 - inside / float(kSamples - 1), 0.0, 1.0);
+    float pooled = smoothstep(0.1, 0.55, edge) * uValues.y;
+    float grain = (texture(uPaper, at * 1.4).g - 0.5) * uValues.z;
+    vec3 color = source.rgb / source.a;
+    // More pigment multiplies the color by itself, so it deepens instead of turning gray.
+    color = pow(max(color, vec3(0.002)), vec3(1.0 + pooled * 1.6 - grain * 1.2));
+    float alpha = source.a * clamp(mix(1.0, 0.82, uValues.y) + pooled * 0.18 - max(grain, 0.0) * 0.25, 0.0, 1.0);
+    return vec4(clamp(color, 0.0, 1.0) * alpha, alpha);
+}
 vec4 effect(vec4 source) {
+    if (uKind == 17) return lamp(source);
+    if (uKind == 18) return rim(source);
+    if (uKind == 19) return rays(source);
+    if (uKind == 20) return castShadow(source);
+    if (uKind == 21) return daylight(source);
+    if (uKind == 22) return paper(source);
+    if (uKind == 23) return impasto(source);
+    if (uKind == 24) return watercolor();
     if (uKind == 8) return light(source);
     if (uKind == 12) return bloom(source);
     if (uKind == 13) return halftone(source);
@@ -538,13 +776,63 @@ void main() {
 })";
 
 constexpr char kFilterFragment[] = R"(#version 300 es
-precision mediump float;
+precision highp float;
 in vec2 vUv;
 uniform sampler2D uTexture;
 uniform int uMode;
+// Takes a place on screen to the canvas, where 0 to 1 is the paper: only the paper is changed.
+uniform mat3 uToCanvas;
 out vec4 fragColor;
+float onPaper(vec2 at) {
+    vec2 place = (uToCanvas * vec3(at * 2.0 - 1.0, 1.0)).xy;
+    return place.x >= 0.0 && place.x <= 1.0 && place.y >= 0.0 && place.y <= 1.0 ? 1.0 : 0.0;
+}
 void main() {
     vec3 color = texture(uTexture, vUv).rgb;
+    if (onPaper(vUv) < 0.5) {
+        fragColor = vec4(color, 1.0);
+        return;
+    }
+    if (uMode == 5) {
+        // Squint: only the big shapes and values are left, as when you half close your eyes.
+        vec2 size = vec2(textureSize(uTexture, 0));
+        vec2 texel = min(size.x, size.y) * 0.022 / size;
+        vec3 total = color;
+        float weight = 1.0;
+        for (int i = 1; i < 64; ++i) {
+            float share = sqrt(float(i) / 64.0);
+            float turn = float(i) * 2.39996;
+            vec2 at = vUv + vec2(cos(turn), sin(turn)) * share * texel;
+            float amount = exp(-2.5 * share * share) * onPaper(at);
+            total += texture(uTexture, at).rgb * amount;
+            weight += amount;
+        }
+        fragColor = vec4(total / weight, 1.0);
+        return;
+    }
+    if (uMode == 6) {
+        // Value zones: eight even steps of value, each in its own color, from deep blue to white.
+        const vec3 zones[8] = vec3[8](vec3(0.1, 0.08, 0.25), vec3(0.16, 0.2, 0.55), vec3(0.1, 0.42, 0.6), vec3(0.12, 0.58, 0.48),
+            vec3(0.45, 0.7, 0.3), vec3(0.9, 0.76, 0.25), vec3(0.95, 0.55, 0.3), vec3(1.0, 0.95, 0.88));
+        float level = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        fragColor = vec4(zones[int(min(level * 8.0, 7.0))], 1.0);
+        return;
+    }
+    if (uMode == 7) {
+        // Temperature: orange where a color leans warm, blue where it leans cool, at its own value.
+        float level = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        float warm = clamp((color.r - color.b) * 1.8, -1.0, 1.0);
+        vec3 lean = warm > 0.0 ? vec3(1.0, 0.5, 0.15) : vec3(0.15, 0.5, 1.0);
+        fragColor = vec4(mix(vec3(level), lean * (0.35 + 0.75 * level), abs(warm)), 1.0);
+        return;
+    }
+    if (uMode == 8) {
+        // Saturation: white where color is strongest, black where it's gray.
+        float high = max(color.r, max(color.g, color.b));
+        float low = min(color.r, min(color.g, color.b));
+        fragColor = vec4(vec3(high > 0.0 ? (high - low) / high * smoothstep(0.02, 0.2, high) : 0.0), 1.0);
+        return;
+    }
     if (uMode == 4) {
         // Mixes the typical colors of printed inks, the same as printedColor in Cmyk.kt.
         float k = 1.0 - max(color.r, max(color.g, color.b));
@@ -615,6 +903,90 @@ void createTarget(int width, int height, GLuint& texture, GLuint& fbo) {
     // even one no sampler reads, so the new target's first draw would go missing.
     glBindTexture(GL_TEXTURE_2D, 0);
 #endif
+}
+
+uint32_t tiledHash(int cx, int cy, int cells, uint32_t seed) {
+    uint32_t h = static_cast<uint32_t>((cx % cells + cells) % cells) * 374761393u +
+                 static_cast<uint32_t>((cy % cells + cells) % cells) * 668265263u + seed * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+
+// Smooth noise around 0.5 that repeats every [cells] cells across the paper. It slopes a different
+// way at each corner, so no grid shows through.
+float tiledNoise(float x, float y, int cells, uint32_t seed) {
+    static constexpr float kSlopes[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {0.7071f, 0.7071f}, {-0.7071f, 0.7071f}, {0.7071f, -0.7071f}, {-0.7071f, -0.7071f}};
+    const float px = x * cells, py = y * cells;
+    const int cx = static_cast<int>(std::floor(px)), cy = static_cast<int>(std::floor(py));
+    const float dx = px - cx, dy = py - cy;
+    const auto corner = [&](int ox, int oy) {
+        const float* slope = kSlopes[tiledHash(cx + ox, cy + oy, cells, seed) & 7u];
+        return slope[0] * (dx - ox) + slope[1] * (dy - oy);
+    };
+    const float tx = dx * dx * dx * (dx * (dx * 6.0f - 15.0f) + 10.0f);
+    const float ty = dy * dy * dy * (dy * (dy * 6.0f - 15.0f) + 10.0f);
+    const float top = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * tx;
+    const float bottom = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * tx;
+    return 0.5f + (top + (bottom - top) * ty) * 0.8f;
+}
+
+// Rounded bumps of uneven size, one in each cell, highest in their middle.
+float tiledBumps(float x, float y, int cells, uint32_t seed) {
+    const float px = x * cells, py = y * cells;
+    const int cx = static_cast<int>(std::floor(px)), cy = static_cast<int>(std::floor(py));
+    float nearest = 4.0f;
+    for (int oy = -1; oy <= 1; ++oy) {
+        for (int ox = -1; ox <= 1; ++ox) {
+            const uint32_t h = tiledHash(cx + ox, cy + oy, cells, seed);
+            const float dx = cx + ox + (h & 0xFFu) / 255.0f - px;
+            const float dy = cy + oy + ((h >> 8) & 0xFFu) / 255.0f - py;
+            nearest = std::min(nearest, dx * dx + dy * dy);
+        }
+    }
+    return 1.0f - std::min(nearest, 1.0f);
+}
+
+// The heights of four papers, one in each channel: fine sketch paper, cold-press watercolor paper,
+// woven canvas, and rough paper. Each is spread evenly from 0 to 1, so a brush at half pressure
+// covers about half of any of them.
+std::vector<uint8_t> paperHeights() {
+    constexpr float kTurn = 6.2831853f;
+    const size_t count = static_cast<size_t>(kPaperSize) * kPaperSize;
+    std::vector<uint8_t> out(count * 4);
+    std::vector<float> heights(count);
+    for (int kind = 0; kind < 4; ++kind) {
+        for (size_t i = 0; i < count; ++i) {
+            const float x = static_cast<float>(i % kPaperSize) / kPaperSize;
+            const float y = static_cast<float>(i / kPaperSize) / kPaperSize;
+            float h = 0.0f;
+            if (kind == 0) {
+                h = tiledNoise(x, y, 170, 1) * 0.6f + tiledNoise(x, y, 85, 2) * 0.4f;
+            } else if (kind == 1) {
+                // Low rounded bumps, pressed a little out of place.
+                const float wx = x + (tiledNoise(x, y, 22, 3) - 0.5f) * 0.03f, wy = y + (tiledNoise(x, y, 22, 10) - 0.5f) * 0.03f;
+                h = tiledBumps(wx, wy, 48, 4) * 0.4f + tiledNoise(wx, wy, 34, 5) * 0.7f + tiledNoise(x, y, 110, 11) * 0.3f;
+            } else if (kind == 2) {
+                const float warp = std::sin(kTurn * 48.0f * x), weft = std::sin(kTurn * 48.0f * y);
+                const bool over = (static_cast<int>(x * 96.0f) + static_cast<int>(y * 96.0f)) % 2 == 0;
+                h = (over ? std::fabs(warp) : std::fabs(weft)) * 0.7f + tiledNoise(x, y, 128, 6) * 0.35f;
+            } else {
+                const float wx = x + (tiledNoise(x, y, 14, 7) - 0.5f) * 0.05f, wy = y + (tiledNoise(x, y, 14, 12) - 0.5f) * 0.05f;
+                h = tiledBumps(wx, wy, 26, 8) * 0.45f + tiledNoise(wx, wy, 20, 9) * 0.9f + tiledNoise(x, y, 80, 13) * 0.4f;
+            }
+            heights[i] = h;
+        }
+        constexpr int kBins = 4096;
+        const auto [least, most] = std::minmax_element(heights.begin(), heights.end());
+        const float low = *least;
+        const float scale = (kBins - 1) / std::max(*most - low, 1e-6f);
+        std::vector<uint32_t> below(kBins, 0);
+        for (const float h : heights) ++below[static_cast<int>((h - low) * scale)];
+        for (int i = 1; i < kBins; ++i) below[i] += below[i - 1];
+        for (size_t i = 0; i < count; ++i) {
+            out[i * 4 + kind] = static_cast<uint8_t>(below[static_cast<int>((heights[i] - low) * scale)] * 255.0f / count);
+        }
+    }
+    return out;
 }
 
 void multiply(const float* a, const float* b, float* out) {
@@ -695,6 +1067,27 @@ Renderer::Renderer(int canvasWidth, int canvasHeight) : width_(canvasWidth), hei
     glUniform1i(glGetUniformLocation(stampProgram_, "uClone"), kCloneUnit);
     glUniform2f(glGetUniformLocation(stampProgram_, "uCloneSize"), static_cast<float>(width_),
                 static_cast<float>(height_));
+    glUniform1i(glGetUniformLocation(stampProgram_, "uCarry"), kCarryUnit);
+    glUniform1i(glGetUniformLocation(stampProgram_, "uPaper"), kPaperUnit);
+    stampWet_ = glGetUniformLocation(stampProgram_, "uWet");
+    stampCarryPlace_ = glGetUniformLocation(stampProgram_, "uCarryPlace");
+    stampPaperKind_ = glGetUniformLocation(stampProgram_, "uPaperKind");
+    stampPaperDepth_ = glGetUniformLocation(stampProgram_, "uPaperDepth");
+    stampUseClone_ = glGetUniformLocation(stampProgram_, "uUseClone");
+    {
+        const std::vector<uint8_t> heights = paperHeights();
+        glGenTextures(1, &paperTexture_);
+        glActiveTexture(GL_TEXTURE0 + kPaperUnit);
+        glBindTexture(GL_TEXTURE_2D, paperTexture_);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kPaperSize, kPaperSize, 0, GL_RGBA, GL_UNSIGNED_BYTE, heights.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glActiveTexture(GL_TEXTURE0);
+    }
     canvasProgram_ = link(kCanvasVertex, kCanvasFragment);
     canvasMatrix_ = glGetUniformLocation(canvasProgram_, "uMatrix");
     canvasSize_ = glGetUniformLocation(canvasProgram_, "uSize");
@@ -772,12 +1165,14 @@ Renderer::Renderer(int canvasWidth, int canvasHeight) : width_(canvasWidth), hei
     effectKind_ = glGetUniformLocation(effectProgram_, "uKind");
     effectValues_ = glGetUniformLocation(effectProgram_, "uValues");
     effectColor_ = glGetUniformLocation(effectProgram_, "uColor");
+    effectMore_ = glGetUniformLocation(effectProgram_, "uMore");
     effectUseMask_ = glGetUniformLocation(effectProgram_, "uUseMask");
     effectUseHide_ = glGetUniformLocation(effectProgram_, "uUseHide");
     glUseProgram(effectProgram_);
     glUniform1i(glGetUniformLocation(effectProgram_, "uMask"), 2);
     glUniform1i(glGetUniformLocation(effectProgram_, "uHide"), kHideUnit);
     glUniform1i(glGetUniformLocation(effectProgram_, "uCurves"), kCurvesUnit);
+    glUniform1i(glGetUniformLocation(effectProgram_, "uPaper"), kPaperUnit);
     {
         // Starts straight: every value maps to itself.
         uint8_t straight[256 * 4];
@@ -826,6 +1221,7 @@ Renderer::Renderer(int canvasWidth, int canvasHeight) : width_(canvasWidth), hei
 
     filterProgram_ = link(kFilterVertex, kFilterFragment);
     filterMode_ = glGetUniformLocation(filterProgram_, "uMode");
+    filterToCanvas_ = glGetUniformLocation(filterProgram_, "uToCanvas");
 
     glGenVertexArrays(1, &vao_);
     glGenBuffers(1, &vbo_);
@@ -845,6 +1241,9 @@ Renderer::Renderer(int canvasWidth, int canvasHeight) : width_(canvasWidth), hei
                           reinterpret_cast<const void*>(5 * sizeof(float)));
     glVertexAttribPointer(4, 1, GL_FLOAT, GL_FALSE, kStampFloats * sizeof(float),
                           reinterpret_cast<const void*>(6 * sizeof(float)));
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 1, GL_FLOAT, GL_FALSE, kStampFloats * sizeof(float),
+                          reinterpret_cast<const void*>(7 * sizeof(float)));
     glGenVertexArrays(1, &canvasVao_);
     glGenVertexArrays(1, &liquifyVao_);
     glGenBuffers(1, &liquifyVertices_);
@@ -880,6 +1279,8 @@ Renderer::~Renderer() {
     glDeleteProgram(adjustProgram_);
     glDeleteTextures(1, &stampMaskTexture_);
     glDeleteTextures(1, &tipTexture_);
+    glDeleteTextures(1, &paperTexture_);
+    glDeleteTextures(1, &curvesTexture_);
     glDeleteFramebuffers(kSmudgeCopies, carryFbo_);
     glDeleteTextures(kSmudgeCopies, carryTexture_);
     if (viewFbo_ != 0) {
@@ -1515,6 +1916,10 @@ void Renderer::useFilter(const float* matrix, bool preview, const Layer& layer) 
     glUniform2f(effectSize_, static_cast<float>(width_), static_cast<float>(height_));
     glUniform1i(effectKind_, filterKind_);
     glUniform4fv(effectValues_, 1, filterValues_);
+    glUniform4fv(effectMore_, 1, filterValues_ + 4);
+    glActiveTexture(GL_TEXTURE0 + kPaperUnit);
+    glBindTexture(GL_TEXTURE_2D, paperTexture_);
+    glActiveTexture(GL_TEXTURE0);
     glUniform3fv(effectColor_, 1, filterColor_);
     glUniform1f(effectUseMask_, selectionActive_ ? 1.0f : 0.0f);
     if (preview) {
@@ -1799,7 +2204,7 @@ void Renderer::appendLine(float x1, float y1, float x2, float y2) {
     const float corners[6][2] = {{x1 - nx, y1 - ny}, {x2 - nx, y2 - ny}, {x2 + nx, y2 + ny},
                                  {x1 - nx, y1 - ny}, {x2 + nx, y2 + ny}, {x1 + nx, y1 + ny}};
     for (const auto& corner : corners) {
-        vertices_.insert(vertices_.end(), {corner[0], corner[1], 0.0f, 0.0f, 0.55f, 1.0f, 0.0f});
+        vertices_.insert(vertices_.end(), {corner[0], corner[1], 0.0f, 0.0f, 0.55f, 1.0f, 0.0f, 1.0f});
     }
 }
 
@@ -1819,6 +2224,10 @@ void Renderer::drawPerspective(const float* matrix) {
     glUniform1f(stampGrain_, 0.0f);
     glUniform1f(stampUseMask_, 0.0f);
     glUniform1f(stampUseTip_, 0.0f);
+    // The last brush may have been wet, on paper, or a clone; lines are plain.
+    glUniform1f(stampUseClone_, 0.0f);
+    glUniform1f(stampPaperDepth_, 0.0f);
+    glUniform1f(stampWet_, 0.0f);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glBindVertexArray(vao_);
@@ -1967,6 +2376,17 @@ void Renderer::drawScene(const float* matrix, int bufferWidth, int bufferHeight,
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glUseProgram(filterProgram_);
     glUniform1i(filterMode_, viewMode_);
+    // The flat part of the view matrix, turned around, and then as a share of the canvas.
+    const float a = matrix[0], b = matrix[4], c = matrix[1], d = matrix[5];
+    const float turn = a * d - b * c;
+    const float inverse = turn != 0.0f ? 1.0f / turn : 0.0f;
+    const float wide = inverse / static_cast<float>(width_), tall = inverse / static_cast<float>(height_);
+    const float toCanvas[9] = {
+        d * wide, -c * tall, 0.0f,
+        -b * wide, a * tall, 0.0f,
+        (b * matrix[13] - d * matrix[12]) * wide, (c * matrix[12] - a * matrix[13]) * tall, 1.0f,
+    };
+    glUniformMatrix3fv(filterToCanvas_, 1, GL_FALSE, toCanvas);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, viewTexture_);
     glBindVertexArray(canvasVao_);
@@ -2129,6 +2549,7 @@ void Renderer::drawStamps(const std::vector<Stamp>& stamps, const float* matrix)
             vertices_.push_back(stamp.alpha);
             vertices_.push_back(stamp.shade);
             vertices_.push_back(stamp.hue);
+            vertices_.push_back(stamp.pressure);
         }
     }
     glUseProgram(stampProgram_);
@@ -2140,7 +2561,16 @@ void Renderer::drawStamps(const std::vector<Stamp>& stamps, const float* matrix)
     glUniform1f(stampUseTip_, brush_.tip.empty() ? 0.0f : 1.0f);
     glUniform1f(stampSpacing_, std::clamp(brush_.shape.spacingRatio, 0.01f, 1.0f));
     const bool cloning = cloning_ && !brush_.eraser;
-    glUniform1f(glGetUniformLocation(stampProgram_, "uUseClone"), cloning ? 1.0f : 0.0f);
+    glUniform1f(stampUseClone_, cloning ? 1.0f : 0.0f);
+    const bool onPaper = brush_.paper > 0 && brush_.paperDepth > 0.0f;
+    glUniform1f(stampPaperDepth_, onPaper ? brush_.paperDepth : 0.0f);
+    glUniform4f(stampPaperKind_, brush_.paper == 1, brush_.paper == 2, brush_.paper == 3, brush_.paper == 4);
+    if (onPaper) {
+        glActiveTexture(GL_TEXTURE0 + kPaperUnit);
+        glBindTexture(GL_TEXTURE_2D, paperTexture_);
+        glActiveTexture(GL_TEXTURE0);
+    }
+    glUniform1f(stampWet_, carrying_ ? brush_.wet : 0.0f);
     if (cloning) {
         glUniform2f(glGetUniformLocation(stampProgram_, "uCloneOffset"), cloneOffset_[0], cloneOffset_[1]);
         glActiveTexture(GL_TEXTURE0 + kCloneUnit);
@@ -2170,6 +2600,56 @@ void Renderer::drawQuad(const float* matrix) {
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
+void Renderer::pickUpPaint(const Stamp& stamp, float reach, GLuint layerFbo, int copy) {
+    // Whole pixels only, and how far that moved the middle is kept: a rounding repeated at every
+    // stamp would drag the paint sideways.
+    const int side = std::max(2, static_cast<int>(std::ceil(reach * 2.0f)));
+    const int left = static_cast<int>(std::floor(stamp.x - side * 0.5f));
+    const int top = static_cast<int>(std::floor(stamp.y - side * 0.5f));
+    carryPlace_[copy][0] = left + side * 0.5f - stamp.x;
+    carryPlace_[copy][1] = top + side * 0.5f - stamp.y;
+    carryPlace_[copy][2] = side * 0.5f;
+    // Near the canvas's edge only part of the reach has paint, so it lands in the matching part.
+    const int fromLeft = std::clamp(left, 0, width_), fromRight = std::clamp(left + side, 0, width_);
+    const int fromTop = std::clamp(top, 0, height_), fromBottom = std::clamp(top + side, 0, height_);
+    const auto place = [&](int offset) { return static_cast<int>(std::lround(static_cast<float>(offset) * kCarrySize / side)); };
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, layerFbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, carryFbo_[copy]);
+    if (fromRight - fromLeft < side || fromBottom - fromTop < side) {
+        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    if (fromRight > fromLeft && fromBottom > fromTop) {
+        glBlitFramebuffer(fromLeft, fromTop, fromRight, fromBottom, place(fromLeft - left), place(fromTop - top),
+                          place(fromRight - left), place(fromBottom - top), GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, layerFbo);
+}
+
+void Renderer::drawWet(const Stamp* stamps, size_t count, const float* matrix, GLuint layerFbo, int copy) {
+    std::vector<Stamp> one(1);
+    carrying_ = true;
+    for (size_t index = 0; index < count; ++index) {
+        const Stamp& stamp = stamps[index];
+        const float reach = std::max({stamp.radiusX, stamp.radiusY, 1.0f}) * 1.2f;
+        // The brush starts by loading the paint under it, then keeps what each stamp left behind.
+        if (!carryReady_[copy]) pickUpPaint(stamp, reach, layerFbo, copy);
+        carryReady_[copy] = true;
+        glActiveTexture(GL_TEXTURE0 + kCarryUnit);
+        glBindTexture(GL_TEXTURE_2D, carryTexture_[copy]);
+        glActiveTexture(GL_TEXTURE0);
+        glUseProgram(stampProgram_);
+        glUniform3f(stampCarryPlace_, stamp.x + carryPlace_[copy][0], stamp.y + carryPlace_[copy][1], carryPlace_[copy][2]);
+        one[0] = stamp;
+        drawStamps(one, matrix);
+        pickUpPaint(stamp, reach, layerFbo, copy);
+    }
+    glActiveTexture(GL_TEXTURE0 + kCarryUnit);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    carrying_ = false;
+}
+
 void Renderer::drawSmudge(const Stamp* stamps, size_t count, const float* matrix, GLuint layerFbo,
                           int copy) {
     glUseProgram(smudgeProgram_);
@@ -2197,6 +2677,7 @@ void Renderer::drawSmudge(const Stamp* stamps, size_t count, const float* matrix
                 vertex[4] = stamp.alpha;
                 vertex[5] = 1.0f;
                 vertex[6] = 0.0f;
+                vertex[7] = 1.0f;
             }
             glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STREAM_DRAW);
             glUniform1f(erase, 1.0f);
@@ -2382,12 +2863,14 @@ void Renderer::drawFront(const float* projection, const float* view, int bufferW
     stamps_.clear();
     for (int i = 0; i < sampleCount; ++i) stroke_->add(samples[i], stamps_);
     if (end) stroke_->finish(stamps_);
-    // Smudge carries paint from stamp to stamp, so it can't be drawn again and doesn't taper.
-    const bool tapers = brush_.shape.taper > 0.0f && !brush_.smudge;
+    const bool wet = brush_.wet > 0.0f && !brush_.smudge && !brush_.eraser && !cloning_ && !layer->isMask;
+    // Smudge and wet brushes carry paint from stamp to stamp, so they can't be drawn again and
+    // don't taper at the end.
+    const bool tapers = brush_.shape.taper > 0.0f && !brush_.smudge && !wet;
     if (tapers) strokeStamps_.insert(strokeStamps_.end(), stamps_.begin(), stamps_.end());
 
     predictedStamps_.clear();
-    if (!end && predictedCount > 0 && !brush_.eraser && !brush_.smudge && !cloning_ && !layer->isMask) {
+    if (!end && predictedCount > 0 && !brush_.eraser && !brush_.smudge && !wet && !cloning_ && !layer->isMask) {
         StrokeBuilder prediction = *stroke_;
         for (int i = 0; i < predictedCount; ++i) prediction.add(predicted[i], predictedStamps_);
         prediction.finish(predictedStamps_);
@@ -2410,6 +2893,14 @@ void Renderer::drawFront(const float* projection, const float* view, int bufferW
                 drawSmudge(stamps_.data() + copy * perCopy, perCopy, toCanvas, layer->fbo,
                            static_cast<int>(copy));
             }
+        } else if (wet) {
+            const size_t copies = std::min<size_t>(mirrors_.size() + 1, kSmudgeCopies);
+            const size_t perCopy = stamps_.size() / (mirrors_.size() + 1);
+            maskStamps_ = selectionActive_;
+            for (size_t copy = 0; copy < copies; ++copy) {
+                drawWet(stamps_.data() + copy * perCopy, perCopy, toCanvas, layer->fbo, static_cast<int>(copy));
+            }
+            maskStamps_ = false;
         } else {
             maskStamps_ = selectionActive_;
             drawStamps(stamps_, toCanvas);

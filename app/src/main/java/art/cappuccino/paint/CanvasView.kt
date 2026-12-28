@@ -59,6 +59,11 @@ class BrushState(
     val taper: Float = 0f,
     /** For clone strokes: how far from the brush, in canvas pixels, they copy from. */
     val cloneOffset: FloatArray? = null,
+    /** A shape you picked for this brush, used instead of its own tip. */
+    val tip: ByteArray? = null,
+    /** Whether the tip turns with the stroke, when you've set it for this brush. */
+    val follow: Boolean? = null,
+    val surface: BrushSurface = kind.surface,
 )
 
 private const val SLOW_MS = 32L
@@ -97,7 +102,8 @@ internal fun beginEngineStroke(engine: Long, brush: BrushState) {
         kind.pressureFlow, kind.hardness, kind.grain, kind.isEraser, brush.alphaLock,
         kind.mode == BrushMode.SMUDGE, brush.pressureGamma,
         kind.scatter, kind.sizeJitter, kind.angleJitter, kind.stampShade(brush.variety), kind.stampHue(brush.variety),
-        kind.followStroke, if (kind.mode == BrushMode.PAINT) brush.taper else 0f, kind.tip,
+        brush.follow ?: kind.followStroke, if (kind.mode == BrushMode.PAINT) brush.taper else 0f,
+        brush.surface.wet, brush.surface.paper, brush.surface.depth, brush.tip ?: kind.tip,
     )
 }
 
@@ -131,6 +137,18 @@ class CanvasView(
     var pressureGamma = 0.75f
     /** This brush's pressure curve: the pen's pressure, 0 to 255, to what the brush feels. */
     var pressureCurve: IntArray? = null
+    /** Shapes picked for brushes, by brush id, used instead of their own tips. */
+    val shapeTips = HashMap<String, ByteArray>()
+    /** Brushes whose tip turns with the stroke, or doesn't, by your choice, by brush id. */
+    val followChoices = HashMap<String, Boolean>()
+
+    /** Wet mixing and paper you've set for brushes, by brush id. */
+    val surfaces = HashMap<String, BrushSurface>()
+
+    private fun brushState(kind: BrushKind, color: Int, cloneOffset: FloatArray? = null) = BrushState(
+        kind, brushDiameter, color, brushOpacity, alphaLock, pressureGamma, colorVariety, brushTaper, cloneOffset,
+        shapeTips[kind.id], followChoices[kind.id], surfaces[kind.id] ?: kind.surface,
+    )
     /** Where the clone tool copies from, in canvas pixels, until a stroke fixes its distance. */
     var cloneSource: FloatArray? = null
         set(value) {
@@ -877,14 +895,14 @@ class CanvasView(
             RenderOp.Stroke(
                 begin = true,
                 end = true,
-                brush = BrushState(kind, brushDiameter, color, brushOpacity, alphaLock, pressureGamma, colorVariety, brushTaper),
+                brush = brushState(kind, color),
                 view = viewValues(),
                 samples = samples,
                 predicted = FloatArray(0),
             ),
         )
         renderer.commit()
-        onStrokeRecord(BrushState(kind, brushDiameter, color, brushOpacity, alphaLock, pressureGamma, colorVariety, brushTaper), samples)
+        onStrokeRecord(brushState(kind, color), samples)
         onStrokeCommitted()
         onStrokeEnd()
         if (!kind.isEraser) onStrokePath(shape)
@@ -932,7 +950,7 @@ class CanvasView(
             filled += it.size
         }
         strokeSamples.clear()
-        onStrokeRecord(BrushState(strokeKind, brushDiameter, strokeColor, brushOpacity, alphaLock, pressureGamma, colorVariety, brushTaper), recorded)
+        onStrokeRecord(brushState(strokeKind, strokeColor), recorded)
         onStrokeCommitted()
         onStrokeEnd()
         if (!strokeKind.isEraser) onStrokePath(strokePath.copyOf(strokePathSize))
@@ -957,7 +975,7 @@ class CanvasView(
         val op = RenderOp.Stroke(
             begin = begin,
             end = end,
-            brush = BrushState(strokeKind, brushDiameter, strokeColor, brushOpacity, alphaLock, pressureGamma, colorVariety, brushTaper, cloneOffset?.copyOf()),
+            brush = brushState(strokeKind, strokeColor, cloneOffset?.copyOf()),
             view = viewValues(),
             samples = samples,
             predicted = predicted?.let { readSamples(it, stabilize = false) } ?: FloatArray(0),
