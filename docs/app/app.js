@@ -5048,6 +5048,8 @@ function changeModel(now = false) {
   if (!modelLive) {
     modelLive = true;
     engine._cap_clear_layer_pixels(modelLayer);
+    // Without a new frame, the figure would also stay on screen where it was.
+    queueCompose();
   }
   modelDragging = true;
   showModelPreview();

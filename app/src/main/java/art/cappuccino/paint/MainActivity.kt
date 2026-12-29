@@ -181,12 +181,13 @@ class MainActivity : Activity(), ReferenceHost {
     private var modelWindow: PopupWindow? = null
     private var modelShape = 0
     private var modelPose = 0
-    private var modelMoving = false
+    internal var modelMoving = false
     private val modelView = FloatArray(9)
     private val modelRequest = AtomicInteger()
     private var modelShownRequest = 0
     private var modelLayer = 0
     private var modelLive = false
+    private var modelChanges = 0
     private var modelTouching = false
     private val modelSettle = Runnable { drawModelLayer() }
     private val analyzer = Executors.newSingleThreadExecutor { work ->
@@ -4014,6 +4015,7 @@ class MainActivity : Activity(), ReferenceHost {
             drawModelLayer()
             return
         }
+        modelChanges++
         if (!modelLive) {
             modelLive = true
             val id = modelLayer
@@ -4030,13 +4032,20 @@ class MainActivity : Activity(), ReferenceHost {
         val width = document.width
         val height = document.height
         modelRequest.incrementAndGet()
+        val changes = modelChanges
         // After any shape or pose change already queued for the model.
         modelRenderer.execute {
             runOnUiThread {
+                // It's moving again, so this would leave a copy behind; it lands when that move ends.
+                if (changes != modelChanges) return@runOnUiThread
                 val view = modelView.copyOf()
                 canvas.act {
                     NativeEngine.modelPlace(it, id, view, width, height, true)
                     runOnUiThread {
+                        if (changes != modelChanges) {
+                            canvas.act { engine -> NativeEngine.clearLayerPixels(engine, id) }
+                            return@runOnUiThread
+                        }
                         modelLive = false
                         modelPreview?.let { preview ->
                             preview.bitmap = null
@@ -4219,7 +4228,7 @@ class MainActivity : Activity(), ReferenceHost {
     }
 
     /** Turns or moves the model with one finger while its panel is open. */
-    private fun modelTouch(event: MotionEvent): Boolean {
+    internal fun modelTouch(event: MotionEvent): Boolean {
         if (event.pointerCount > 1) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

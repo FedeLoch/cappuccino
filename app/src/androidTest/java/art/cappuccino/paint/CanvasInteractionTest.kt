@@ -478,6 +478,46 @@ class CanvasInteractionTest {
     }
 
     @Test
+    fun aMovingModelLeavesNoCopyBehind() {
+        onStudio {
+            it.openModel(3)
+            it.modelMoving = true
+        }
+        settle()
+        val shaded = height / 2f + width * 0.14f
+        assertFalse("the sphere should start in the middle", isPaper(width / 2f, shaded))
+        fun touch(action: Int, x: Float) = scenario.onActivity {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, x, height / 2f, 0)
+            it.modelTouch(event)
+            event.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN, width / 2f)
+        for (step in 1..5) touch(MotionEvent.ACTION_MOVE, width / 2f - width * 0.6f * step / 5)
+        settle()
+        assertTrue("only the moving sphere should show, not where it was", isPaper(width / 2f, shaded))
+        touch(MotionEvent.ACTION_UP, width / 2f - width * 0.6f)
+        settle()
+        assertTrue("nothing should stay behind once it lands", isPaper(width / 2f, shaded))
+        // Back to the middle, and off again before that move has finished landing.
+        touch(MotionEvent.ACTION_DOWN, width * 0.2f)
+        touch(MotionEvent.ACTION_MOVE, width * 0.8f)
+        touch(MotionEvent.ACTION_UP, width * 0.8f)
+        touch(MotionEvent.ACTION_DOWN, width * 0.8f)
+        touch(MotionEvent.ACTION_MOVE, width * 0.2f)
+        settle()
+        assertTrue("a quick second move should leave no copy either", isPaper(width / 2f, shaded))
+        touch(MotionEvent.ACTION_UP, width * 0.2f)
+        settle()
+        onStudio { it.modelTouch(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 0f, 0f, 0)) }
+        onStudio { it.modelTouch(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_MOVE, width * 0.6f, 0f, 0)) }
+        onStudio { it.modelTouch(MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, width * 0.6f, 0f, 0)) }
+        onStudio { it.placeModel() }
+        settle()
+        assertFalse("the sphere should land where it was left", isPaper(width / 2f, shaded))
+    }
+
+    @Test
     fun theFigureGuideSavesWithTheArtwork() {
         onStudio { it.openFigureGuide(face = false) }
         var body = emptyList<Float>()
