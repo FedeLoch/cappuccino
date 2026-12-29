@@ -138,6 +138,7 @@ fun Context.iconTile(icon: Int, title: String, selected: Boolean = false, onClic
         contentDescription = title
         pressable()
         setOnClickListener { onClick() }
+        explained(title)
         addView(ImageView(context).apply { setImageResource(icon) }, LinearLayout.LayoutParams(dp(20), dp(20)))
         addView(
             label(title, 10f).apply {
@@ -220,6 +221,7 @@ fun Context.iconButton(icon: Int, description: String, onClick: (View) -> Unit) 
         setPadding(dp(10), dp(10), dp(10), dp(10))
         pressable()
         setOnClickListener(onClick)
+        explained(description)
     }
 
 fun Context.pill(vertical: Boolean = false) = LinearLayout(this).apply {

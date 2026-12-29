@@ -317,7 +317,7 @@ export const MANNEQUIN_POSES = [
     [[0.35, -1, -0.3], [0.1, -1, -0.35]], [[-0.4, -0.8, 0.7], [-0.1, -1, 0.15]])],
   ["Hands on hips", pointed(
     [0.08, 1, 0], [-0.1, 1, 0.05], [1, 0.12, 0], [1, -0.15, 0],
-    [[0.75, -0.8, -0.2], [-0.75, -0.6, 0.4]], [[-0.75, -0.8, -0.2], [0.75, -0.6, 0.4]],
+    [[0.8, -0.8, -0.45], [-0.7, -0.75, 0.35]], [[-0.8, -0.8, -0.45], [0.7, -0.75, 0.35]],
     [[0.25, -1, 0.1], [0.05, -1, -0.1]], [[-0.1, -1, 0], [0, -1, -0.05]])],
   ["Dance", pointed(
     [0.35, 1, -0.15], [0.35, 1, 0], [0.9, -0.35, 0.3], [1, 0.25, -0.2],
@@ -332,17 +332,19 @@ export const MANNEQUIN_POSES = [
 // --- Timed pose practice, as PoseSession.kt -------------------------------------------------------
 
 const MIDDLE = 3.75;  // Half the height of a standing figure, in heads.
-const FORMS = [2, 4, 3, 2, 4];  // The box, sphere, and cylinder.
+const FORMS = [2, 4, 3, 7];  // The box, cylinder, sphere, and cone.
+// How the hand model can be posed, in the order of HandPose in human.h.
+export const HAND_POSES = ["At rest", "Open palm", "Fist", "Pointing", "Gripping"];
 
 // The view model3d.h takes for a pose, in a square picture size pixels on each side.
 export function poseView(pose, size) {
   // Raised arms and jumps reach further than standing does, so those poses sit back a little.
   const reach = pose.joints ? Math.max(...pose.joints.map((v, i) => Math.abs(v - (i % 3 === 1 ? MIDDLE : 0)))) : MIDDLE;
-  const fill = pose.shape === 0 ? 0.86 * MIDDLE / Math.max(reach, MIDDLE) : pose.shape === 1 ? 0.72 : 0.6;
+  const fill = pose.shape === 0 ? 0.86 * MIDDLE / Math.max(reach, MIDDLE) : pose.shape === 1 || pose.shape === 6 ? 0.78 : 0.6;
   return [pose.yaw, pose.pitch, 0.4, size / 2, size / 2, size * fill, pose.light, pose.lightHeight, 0];
 }
 
-// subject is 0 for figures, 1 for heads, and 2 for simple forms.
+// subject is 0 for figures, 1 for heads, 2 for hands, and 3 for simple forms.
 export class PoseSession {
   constructor(subject, seconds) {
     this.subject = subject;
@@ -386,16 +388,17 @@ export class PoseSession {
     const between = (low, high) => low + Math.random() * (high - low);
     // Every pose comes up once before any repeats.
     if (!this.deck.length) {
-      this.deck = Array.from({ length: this.subject === 0 ? MANNEQUIN_POSES.length : FORMS.length }, (_, i) => i);
+      this.deck = Array.from({ length: [MANNEQUIN_POSES, [0, 1], HAND_POSES, FORMS][this.subject].length }, (_, i) => i);
       for (let i = this.deck.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [this.deck[i], this.deck[j]] = [this.deck[j], this.deck[i]];
       }
     }
     const index = this.deck.shift();
-    const light = { light: between(0, 6.2832), lightHeight: between(0.5, 1) };
+    const light = { body: Math.random() < 0.5 ? 0 : 1, hand: 0, light: between(0, 6.2832), lightHeight: between(0.5, 1) };
     if (this.subject === 0) return { shape: 0, joints: MANNEQUIN_POSES[index][1], yaw: between(-2.6, 2.6), pitch: between(-0.25, 0.45), ...light };
     if (this.subject === 1) return { shape: 1, joints: null, yaw: between(-1.2, 1.2), pitch: between(-0.5, 0.5), ...light };
+    if (this.subject === 2) return { shape: 6, joints: null, yaw: between(-3.1, 3.1), pitch: between(-0.4, 0.4), ...light, hand: index };
     return { shape: FORMS[index], joints: null, yaw: between(-3.1, 3.1), pitch: between(0.1, 0.9), ...light };
   }
 }

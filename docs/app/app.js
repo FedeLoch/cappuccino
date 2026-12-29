@@ -6,6 +6,7 @@
 // on the next animation frame. Nothing here allocates per sample or per frame except the arrays
 // the browser itself returns from getCoalescedEvents() and getPredictedEvents().
 
+import { installDemos } from "./demos.js";
 import { LANGUAGES, language, saveLanguage, tr, translatePage } from "./i18n.js";
 import createEngine from "./engine.js";
 import ICONS from "./icons.js";
@@ -33,7 +34,7 @@ import {
 } from "./pigment.js";
 import { reshapeShape, shapeAnchors, snapShape } from "./shapes.js";
 import {
-  BODY_JOINTS, FACE_POINTS, MANNEQUIN_POSES, PoseSession, analyzeBody, analyzeFace, defaultBody, defaultFace, drawFigureGuide,
+  BODY_JOINTS, FACE_POINTS, HAND_POSES, MANNEQUIN_POSES, PoseSession, analyzeBody, analyzeFace, defaultBody, defaultFace, drawFigureGuide,
   facePlace, faceTurn, liftBody, moveJoint, poseView,
 } from "./figure.js";
 import { DEFAULT_STYLE, SYSTEM_FONTS, cssFont, drawLettering, fontKey, importedFontNames, loadFont } from "./lettering.js";
@@ -1230,6 +1231,7 @@ function showCopyMenu(x, y) {
 
 // Copies the selection, or the whole layer, into the engine's clipboard; false when it was empty.
 function copyPixels(cut, merged) {
+  if (!merged && onAdjustment()) return false;
   if (!engine._cap_copy_to_clipboard(cut ? 1 : 0, merged ? 1 : 0)) {
     say("There's nothing here to copy");
     return false;
@@ -1535,7 +1537,7 @@ function hideMoreBar() {
 }
 
 // The bar button to light for a panel: its own, or the one whose panel opened it.
-const PANEL_MARKS = { ...PANEL_BUTTONS, filter: "layers", adjust: "layers", figure: "study", model: "study", poses: "study" };
+const PANEL_MARKS = { ...PANEL_BUTTONS, filter: "layers", adjust: "layers", adjustment: "layers", figure: "study", model: "study", poses: "study" };
 
 // Lights each bar button that's in use: the tool you paint with, the button whose panel is open,
 // More while its bar shows, and Layers in the accent while you paint on a mask, as markBars() on Android.
@@ -1996,6 +1998,11 @@ function showPanel(key, build) {
   if (key === "layers") panel.classList.add("layers");
   panelBody.replaceChildren(build());
   panel.hidden = false;
+  const list = panelBody.querySelector(".layer-list");
+  if (list) {
+    list.scrollTop = layerListScroll;
+    revealActiveLayer(list);
+  }
   markBars();
   if (key === "companion") placeBubble();
   if (key === "view") showViewHandles();
@@ -2008,13 +2015,18 @@ function rerender() {
   panelBody.replaceChildren(panelBuilder());
   panel.scrollTop = scroll;
   const list = panelBody.querySelector(".layer-list");
-  if (list) list.scrollTop = layerListScroll;
+  if (list) {
+    list.scrollTop = layerListScroll;
+    revealActiveLayer(list);
+  }
   if (panelKey === "companion") placeBubble();
 }
 
 function closePanel() {
   if (!panelKey) return;
   if (panelKey === "layers") finishRename(false);
+  // Opening the panel again brings the layer you're on into view.
+  revealedLayer = 0;
   hideViewHandles();
   if (panelKey === "color") rememberColor();
   if (panelKey === "companion") showNoteMarks([]);
@@ -2045,14 +2057,20 @@ const gap = (element) => {
   return element;
 };
 
-function segmented(options, selected, pick) {
-  return h("div", { className: "segmented", role: "tablist" },
+// demo names the demo that every option of the control shows.
+function segmented(options, selected, pick, demo) {
+  return h("div", { className: "segmented", role: "tablist", ...(demo && { "data-demo": demo }) },
     options.map((option, index) => h("button", {
       className: index === selected ? "on" : "",
       role: "tab",
       ariaSelected: String(index === selected),
       onClick: () => pick(index),
     }, option)));
+}
+
+function explained(element, demo) {
+  element.dataset.demo = demo;
+  return element;
 }
 
 function smallChip(text, selected, click) {
@@ -2477,6 +2495,7 @@ function featherSelection(radius) {
 }
 
 function selectionToLayer(cut, transform) {
+  if (onAdjustment()) return;
   if (layerSlots() >= maxLayers) return sayFull();
   setEditingMask(false);
   const id = doc.manifest.nextLayerId++;
@@ -2519,14 +2538,14 @@ function viewPanel() {
         rerender();
       })))),
     gap(h("div", { className: "small" }, "Perspective")),
-    segmented(["Off", "1 point", "2 points", "3 points"], (doc?.manifest.perspective || []).length / 2, setPerspectiveCount),
+    segmented(["Off", "1 point", "2 points", "3 points"], (doc?.manifest.perspective || []).length / 2, setPerspectiveCount, "Perspective"),
     gap(h("div", { className: "small" }, "Symmetry")),
-    segmented(["Off", "↔", "↕", "✛", "✺"], symmetry, setSymmetry),
+    segmented(["Off", "↔", "↕", "✛", "✺"], symmetry, setSymmetry, "Symmetry"),
     gap(h("div", { className: "small" }, "Drawing assist")),
     segmented(["Off", "On"], loadPreference("drawingAssist", false) ? 1 : 0, (index) => {
       savePreference("drawingAssist", index === 1);
       rerender();
-    }),
+    }, "Drawing assist"),
     gap(h("div", { className: "small" }, "Strokes follow the perspective, grid, or isometric guide.")),
     gap(h("div", { className: "small" }, "Light direction")),
     segmented(LIGHTS.map(([label]) => label), Math.max(0, LIGHTS.findIndex(([, name]) => name === (doc?.manifest.light || "OFF"))), (index) => {
@@ -3680,6 +3699,7 @@ function publishTransform() {
 }
 
 function startTransform() {
+  if (onAdjustment()) return;
   const layer = activeLayer();
   if (!layer) return;
   closePanel();
@@ -3734,6 +3754,7 @@ function warpPoint(controls, s, t) {
 }
 
 function startWarp() {
+  if (onAdjustment()) return;
   const layer = activeLayer();
   if (!layer) return;
   closePanel();
@@ -4009,6 +4030,7 @@ let liquifyLast = [0, 0];
 let liquifyRing = null;
 
 function startLiquify() {
+  if (onAdjustment()) return;
   const layer = activeLayer();
   if (!layer) return;
   closePanel();
@@ -4209,6 +4231,13 @@ FILTERS.push({
   label: "Curves", id: 9, icon: "fx_curves", sliders: [],
   about: "Drag the line up to brighten, down to darken. Tap it to add a point; drag a point off to remove it.",
 });
+// Hue and saturation as a layer. On a layer's own paint, the Adjust panel does this.
+const HUE_KIND = {
+  label: "Hue", id: 25, icon: "fx_hue", about: "Turns, strengthens, or lightens every color.",
+  sliders: [["Hue", -0.5, 0.5, 0, "hue"], ["Saturation", 0, 2, 1, "times"], ["Brightness", -0.5, 0.5, 0, "signed"]],
+};
+// The filters that can be a layer of their own: the ones that change color a pixel at a time.
+const ADJUSTMENT_KINDS = [HUE_KIND, ...[9, 6, 10, 11, 5, 7, 21].map((id) => FILTERS.find((kind) => kind.id === id))];
 // The filter panel's tabs, each with its filters by number.
 const FILTER_GROUPS = [
   ["Color", [9, 6, 10, 11, 5]],
@@ -4271,9 +4300,9 @@ function curveTable(points) {
   });
 }
 
-// Sends the curves to the engine: red, green, blue, then value, for each of 256 steps.
-function pushCurves() {
-  const tables = curves.map(curveTable);
+// Writes curves where the engine reads them: red, green, blue, then value, for each of 256 steps.
+function writeCurves(lines) {
+  const tables = lines.map(curveTable);
   const at = engine._cap_curves();
   for (let step = 0; step < 256; step++) {
     engine.HEAPU8[at + step * 4] = tables[1][step];
@@ -4281,6 +4310,10 @@ function pushCurves() {
     engine.HEAPU8[at + step * 4 + 2] = tables[3][step];
     engine.HEAPU8[at + step * 4 + 3] = tables[0][step];
   }
+}
+
+function pushCurves() {
+  writeCurves(curves);
   engine._cap_set_curves();
 }
 
@@ -4485,12 +4518,57 @@ function chooseFilter(kind) {
 }
 
 function openFilters() {
+  if (activeLayer()?.adjust) return openAdjustment();
   setEditingMask(false);
   closePanel();
   chooseFilter(filter);
   touchBeforeFilter = guideTouch;
   guideTouch = filterTouch;
   showPanel("filter", filterPanel);
+}
+
+// A slider with its name on the left and its value on the right. It changes values in place.
+function filterSlider(slider, index, values, push) {
+  const [label, low, high] = slider;
+  const span = high - low;
+  const value = h("span", {}, tr(filterValueText(slider, values[index])));
+  return h("div", { className: "column" },
+    gap(h("div", { className: "row small" }, h("span", { className: "grow" }, label), value)),
+    h("input", {
+      className: "range", type: "range", min: "0", max: String(FILTER_STEPS), ariaLabel: label,
+      value: String(Math.round((values[index] - low) / span * FILTER_STEPS)),
+      onInput: (event) => {
+        values[index] = low + span * Number(event.target.value) / FILTER_STEPS;
+        value.textContent = tr(filterValueText(slider, values[index]));
+        push();
+      },
+    }));
+}
+
+// The current color, yours, and recent ones, with the current one marked.
+function colorRow(current, pick) {
+  const colors = [...new Set([current, color, ...recentColors].map((it) => it.toUpperCase()))].slice(0, 8);
+  return h("div", { className: "filter-colors" }, colors.map((value) => h("button", {
+    className: value === current.toUpperCase() ? "on" : "", ariaLabel: "Color swatch", style: { background: value }, onClick: () => pick(value),
+  })));
+}
+
+// Held down, shows how things were; let go and the change is back.
+function compareChip(title, show) {
+  const compare = smallChip("Compare", false, () => {});
+  compare.title = tr(title);
+  compare.addEventListener("pointerdown", (event) => {
+    compare.setPointerCapture(event.pointerId);
+    compare.classList.add("on");
+    show(false);
+  });
+  const release = () => {
+    compare.classList.remove("on");
+    show(true);
+  };
+  compare.addEventListener("pointerup", release);
+  compare.addEventListener("pointercancel", release);
+  return compare;
 }
 
 function filterPanel() {
@@ -4519,50 +4597,17 @@ function filterPanel() {
   filter.sliders.forEach((slider, index) => {
     // Its place on the canvas is set by dragging there, so those two need no sliders.
     if (place >= 0 && (index === place || index === place + 1)) return;
-    const [label, low, high] = slider;
-    const span = high - low;
-    const value = h("span", {}, tr(filterValueText(slider, filterValues[index])));
-    body.append(h("div", { className: "column" },
-      gap(h("div", { className: "row small" }, h("span", { className: "grow" }, label), value)),
-      h("input", {
-        className: "range", type: "range", min: "0", max: String(FILTER_STEPS), ariaLabel: label,
-        value: String(Math.round((filterValues[index] - low) / span * FILTER_STEPS)),
-        onInput: (event) => {
-          filterValues[index] = low + span * Number(event.target.value) / FILTER_STEPS;
-          value.textContent = tr(filterValueText(slider, filterValues[index]));
-          pushFilter();
-        },
-      })));
+    body.append(filterSlider(slider, index, filterValues, pushFilter));
   });
   if (filter.usesColor) {
-    // Your color and recent ones, for the filters that tint; picking one updates the preview.
-    const colors = [...new Set([color, ...recentColors].map((it) => it.toUpperCase()))].slice(0, 8);
-    body.append(gap(h("div", { className: "small" }, "Color")), gap(h("div", { className: "filter-colors" },
-      colors.map((value) => h("button", {
-        className: value === color ? "on" : "", ariaLabel: "Color swatch", style: { background: value },
-        onClick: () => {
-          setColor(value);
-          pushFilter();
-          rerender();
-        },
-      })))));
+    body.append(gap(h("div", { className: "small" }, "Color")), gap(colorRow(color, (value) => {
+      setColor(value);
+      pushFilter();
+      rerender();
+    })));
   }
-  // Held down, shows the layer as it was; let go and the filter is back.
-  const compare = smallChip("Compare", false, () => {});
-  compare.title = "Hold to see the layer without the filter";
-  compare.addEventListener("pointerdown", (event) => {
-    compare.setPointerCapture(event.pointerId);
-    compare.classList.add("on");
-    pushFilter(false);
-  });
-  const release = () => {
-    compare.classList.remove("on");
-    pushFilter();
-  };
-  compare.addEventListener("pointerup", release);
-  compare.addEventListener("pointercancel", release);
   body.append(gap(h("div", { className: "chips" },
-    compare,
+    compareChip("Hold to see the layer without the filter", (shown) => pushFilter(shown)),
     smallChip("Reset", false, () => chooseFilter(filter)),
     h("span", { className: "grow" }),
     smallChip("Cancel", false, () => closePanel()),
@@ -4604,6 +4649,134 @@ function commitLight() {
   markUnsaved();
   queueCompose();
   refreshLayers();
+}
+
+// --- Adjustment layers, as in MainActivity ---------------------------------------------------------
+
+const startAdjustment = (kind, tint) => ({
+  kind: kind.id, values: kind.sliders.map(([, , , start]) => start), color: tint,
+  curves: kind.id === CURVES_FILTER ? CURVE_CHANNELS.map(straightCurve) : [],
+});
+
+// Adds a layer that recolors everything below it and stays editable. A selection limits where it
+// shows, as with masks: its own paint hides it.
+function addAdjustment(kind = HUE_KIND) {
+  if (layerSlots() >= maxLayers) return sayFull();
+  setEditingMask(false);
+  const id = doc.manifest.nextLayerId++;
+  engineLayers.add(id);
+  engine._cap_create_layer(id);
+  engine._cap_hide_outside_selection(id);
+  engine._cap_clear_selection();
+  markSelection(false);
+  editLayers(() => {
+    const active = activeLayer();
+    const index = layers().indexOf(active) + 1;
+    layers().splice(index, 0, { ...newLayer(id, tr(kind.label)), group: active?.group || 0, adjust: startAdjustment(kind, colorInt(color)) });
+    doc.manifest.activeLayer = id;
+  });
+  openAdjustment();
+}
+
+function openAdjustment() {
+  if (!activeLayer()?.adjust) return;
+  closePanel();
+  curveChannel = 0;
+  showPanel("adjustment", adjustmentPanel);
+}
+
+// Changes the active adjustment. A run of changes, such as a slider drag, undoes in one step.
+function setAdjustmentLayer(change) {
+  const layer = activeLayer();
+  if (!layer?.adjust) return;
+  editLayers(() => { layer.adjust = { ...layer.adjust, ...change }; }, { mergeKey: `adjust${layer.id}-${layer.adjust.kind}`, structural: false });
+}
+
+function chooseAdjustment(kind) {
+  const layer = activeLayer();
+  if (!layer?.adjust) return;
+  const before = ADJUSTMENT_KINDS.find((it) => it.id === layer.adjust.kind);
+  editLayers(() => {
+    // It keeps a name you gave it, and otherwise goes by what it does.
+    if (before && layer.name === tr(before.label)) layer.name = tr(kind.label);
+    layer.adjust = startAdjustment(kind, layer.adjust.color);
+  }, { structural: false });
+  curveChannel = 0;
+  rerender();
+}
+
+// True, with a word about it, when the active layer has no paint of its own to work on.
+function onAdjustment() {
+  if (!activeLayer()?.adjust) return false;
+  say("This layer only changes color. Pick a layer with paint first.");
+  return true;
+}
+
+function adjustmentPanel() {
+  const layer = activeLayer();
+  const body = h("div", { className: "column" });
+  if (!layer?.adjust) return body;
+  const kind = ADJUSTMENT_KINDS.find((it) => it.id === layer.adjust.kind);
+  body.append(
+    h("div", { className: "title" }, "Adjustment layer"),
+    gap(h("div", { className: "small" }, "Recolors everything below it. Paint on it to hide the effect, and erase to bring it back.")),
+    gap(h("div", { className: "tile-grid" }, ADJUSTMENT_KINDS.map((each) => h("button", {
+      className: each === kind ? "icon-tile on" : "icon-tile", ariaLabel: each.label, onClick: () => { if (each !== kind) chooseAdjustment(each); },
+    }, svg(each.icon), h("span", {}, each.label))))));
+  if (kind.id === CURVES_FILTER) {
+    const lines = structuredClone(layer.adjust.curves);
+    body.append(
+      gap(segmented(CURVE_CHANNELS, curveChannel, (index) => {
+        curveChannel = index;
+        rerender();
+      })),
+      gap(curvesEditor(() => lines[curveChannel], () => CURVE_COLORS[curveChannel], () => setAdjustmentLayer({ curves: structuredClone(lines) }))));
+  }
+  const values = [...layer.adjust.values];
+  kind.sliders.forEach((slider, index) => body.append(filterSlider(slider, index, values, () => setAdjustmentLayer({ values: [...values] }))));
+  if (kind.usesColor) {
+    body.append(gap(h("div", { className: "small" }, "Color")), gap(colorRow(colorHex(layer.adjust.color), (value) => {
+      setAdjustmentLayer({ color: colorInt(value) });
+      rerender();
+    })));
+  }
+  body.append(gap(h("div", { className: "chips" },
+    compareChip("Hold to see the artwork without this adjustment", (shown) => {
+      if (!shown) engine._cap_set_layer_properties(layer.id, 1, 0, 0, layer.clip ? 1 : 0);
+      else syncLayers(false);
+      queueCompose();
+    }),
+    smallChip("Reset", false, () => chooseAdjustment(kind)),
+    h("span", { className: "grow" }),
+    smallChip("Remove", false, () => {
+      closePanel();
+      deleteLayer(activeLayer());
+    }),
+    smallChip("Done", true, () => closePanel()))));
+  return body;
+}
+
+// Tells the engine what an adjustment layer does, or that a layer is an ordinary one.
+function pushLayerAdjustment(layer) {
+  const adjust = layer.adjust;
+  if (!adjust) {
+    engine._cap_set_layer_adjustment(layer.id, 0, 0, 0, 0, 0);
+    return;
+  }
+  engine.HEAPF32.set(Array.from({ length: FILTER_VALUES }, (_, index) => adjust.values[index] || 0), pointsOffset);
+  const lines = adjust.curves?.length === CURVE_CHANNELS.length;
+  if (lines) writeCurves(adjust.curves);
+  engine._cap_set_layer_adjustment(layer.id, adjust.kind, ...hexToRgb(colorHex(adjust.color)), lines ? 1 : 0);
+}
+
+// An adjustment as paint: the recolored picture, as opaque as the adjustment is strong.
+function readAdjustedLayer(id, width, height, clipped) {
+  const size = width * height * 4;
+  const pointer = engine._malloc(size);
+  engine._cap_read_adjusted_layer(id, width, height, clipped ? 1 : 0, pointer);
+  const pixels = engine.HEAPU8.slice(pointer, pointer + size);
+  engine._free(pointer);
+  return pixels;
 }
 
 // --- Figure guide, as MainActivity's figure guide --------------------------------------------------
@@ -4782,7 +4955,15 @@ let modelTouching = false;
 let modelSettle = 0;
 const MODEL_SETTLE_MS = 300;
 let modelRendered = [0, 0];
-const MODEL_SHAPES = [["figure", "Figure"], ["head", "Head"], ["cube", "Box"], ["sphere", "Sphere"], ["cylinder", "Cylinder"], ["model_file", "Your model"]];
+// Each shape's number in model3d.h, its icon, and its name.
+const MODEL_SHAPES = [
+  [0, "figure", "Figure"], [1, "head", "Head"], [6, "hand", "Hand"], [2, "cube", "Box"],
+  [3, "sphere", "Sphere"], [4, "cylinder", "Cylinder"], [7, "cone", "Cone"], [5, "model_file", "Your model"],
+];
+// How tall a shape starts out, as a share of the canvas.
+const modelShare = (shape) => (shape === 0 ? 0.85 : shape === 1 || shape === 6 ? 0.55 : 0.45);
+let modelBody = 0;  // Whose body the figure, head, and hand are, 0 a woman's or 1 a man's.
+let modelHand = 0;
 let modelShape = 0;
 let modelPose = 0;
 let modelMoving = false;
@@ -4796,10 +4977,10 @@ const modelPicker = h("input", { type: "file", accept: ".obj", hidden: true, onC
 document.body.append(modelPicker);
 
 function resetModelView() {
-  modelView.splice(0, 9, 0.4, 0.12, 0.35, canvasWidth / 2, canvasHeight / 2, canvasHeight * (modelShape === 0 ? 0.85 : 0.45), 2.36, 0.6, 0);
+  modelView.splice(0, 9, 0.4, 0.12, 0.35, canvasWidth / 2, canvasHeight / 2, canvasHeight * modelShare(modelShape), 2.36, 0.6, 0);
 }
 
-function applyPose(pose = MANNEQUIN_POSES[modelPose][1]) {
+function applyPose(pose = MANNEQUIN_POSES[Math.max(0, modelPose)][1]) {
   engine.HEAPF32.set(pose, pointsOffset);
   engine._cap_model_pose();
 }
@@ -4824,8 +5005,8 @@ function matchGuide() {
     modelView[0] = yaw;
     modelView[1] = pitch;
     modelView[3] = (points[0] + points[2]) / 2;
-    modelView[4] = (points[1] + points[3]) / 2 + length * 0.12;
-    modelView[5] = length * 1.45;
+    modelView[4] = (points[1] + points[3]) / 2 + length * 0.19;
+    modelView[5] = length * 1.38;
   } else {
     applyPose();
   }
@@ -4837,6 +5018,7 @@ function openModel(shape = modelShape, match = false) {
   modelShape = shape;
   if (modelView[5] === 0) resetModelView();
   engine._cap_model_shape(shape);
+  engine._cap_model_body(modelBody, modelHand);
   if (match) matchGuide();
   else applyPose();
   if (!ensureModelLayer()) return;
@@ -4886,45 +5068,66 @@ function drawModelLayer() {
 }
 
 function modelPanel() {
-  const tile = ([icon, title], index) => h("button", {
-    className: index === modelShape ? "icon-tile on" : "icon-tile", ariaLabel: title,
+  const tile = ([shape, icon, title]) => h("button", {
+    className: shape === modelShape ? "icon-tile on" : "icon-tile", ariaLabel: title,
     onClick: () => {
-      if (index === 5) {
+      if (shape === 5) {
         modelPicker.value = "";
         modelPicker.click();
         return;
       }
-      if ((modelShape === 0) !== (index === 0)) modelView[5] = canvasHeight * (index === 0 ? 0.85 : 0.45);
-      modelShape = index;
-      engine._cap_model_shape(index);
+      if (modelShare(modelShape) !== modelShare(shape)) modelView[5] = canvasHeight * modelShare(shape);
+      modelShape = shape;
+      engine._cap_model_shape(shape);
       changeModel(true);
       rerender();
     },
   }, svg(icon), h("span", {}, title));
+  const applyBody = () => {
+    engine._cap_model_body(modelBody, modelHand);
+    changeModel(true);
+    rerender();
+  };
+  // Small pictures cut out of one sheet, with a column for each and a row for each body.
+  const pictures = (sheet, names, selected, pick) => gap(h("div", { className: "model-pictures", style: { gridTemplateColumns: `repeat(${Math.min(7, names.length)}, 1fr)` } },
+    names.map((name, index) => h("button", {
+      className: index === selected ? "on" : "", ariaLabel: name, title: name, onClick: () => pick(index),
+    }, h("span", { style: {
+      backgroundImage: `url(${sheet})`, backgroundSize: `${names.length * 100}% 200%`,
+      backgroundPosition: `${index / (names.length - 1) * 100}% ${modelBody * 100}%`,
+    } })))));
   const slider = (name, index, low, high) => toolSlider(name, Math.min(100, Math.max(0, Math.round((modelView[index] - low) / (high - low) * 100))), (value) => {
     modelView[index] = low + (high - low) * value / 100;
     changeModel();
   });
   const body = h("div", { className: "column" },
     h("div", { className: "title" }, "3D model"),
-    gap(h("div", { className: "tile-grid three" }, MODEL_SHAPES.map(tile))),
-    gap(h("div", { className: "small" }, modelMoving ? "Drag on the canvas to move it." : "Drag on the canvas to turn it.")),
-    gap(segmented(["Turn", "Move"], modelMoving ? 1 : 0, (index) => {
-      modelMoving = index === 1;
-      rerender();
+    gap(h("div", { className: "tile-grid" }, MODEL_SHAPES.map(tile))),
+    [0, 1, 6].includes(modelShape) && gap(segmented(["Woman", "Man"], modelBody, (index) => {
+      modelBody = index;
+      applyBody();
     })));
   if (modelShape === 0) {
-    body.append(gap(h("div", { className: "small" }, "Pose")), gap(h("div", { className: "chips wrap" },
-      MANNEQUIN_POSES.map(([name], index) => smallChip(name, index === modelPose, () => {
-        modelPose = index;
-        applyPose();
-        changeModel(true);
-        rerender();
-      })),
-      bodyPlaced() && smallChip("My figure", false, () => {
+    body.append(pictures("model_poses.png", MANNEQUIN_POSES.map(([name]) => name), modelPose, (index) => {
+      modelPose = index;
+      applyPose();
+      changeModel(true);
+      rerender();
+    }));
+    if (bodyPlaced()) {
+      body.append(gap(h("div", { className: "chips" }, smallChip("Match my figure guide", false, () => {
+        modelPose = -1;
         matchGuide();
         changeModel(true);
+        rerender();
       }))));
+    }
+  }
+  if (modelShape === 6) {
+    body.append(pictures("model_hands.png", HAND_POSES, modelHand, (index) => {
+      modelHand = index;
+      applyBody();
+    }));
   }
   if (modelShape === 1 && facePlaced()) {
     body.append(gap(h("div", { className: "chips" }, smallChip("Match my face guide", false, () => {
@@ -4933,10 +5136,13 @@ function modelPanel() {
     }))));
   }
   body.append(
-    slider("Size", 5, canvasHeight * 0.1, canvasHeight * 1.6),
-    slider("Perspective", 2, 0, 1),
-    slider("Light from", 6, 0, Math.PI * 2),
-    slider("Light height", 7, 0.1, 1.45),
+    gap(h("div", { className: "small" }, modelMoving ? "Drag on the canvas to move it." : "Drag on the canvas to turn it.")),
+    gap(segmented(["Turn", "Move"], modelMoving ? 1 : 0, (index) => {
+      modelMoving = index === 1;
+      rerender();
+    })),
+    h("div", { className: "slider-pair" }, slider("Size", 5, canvasHeight * 0.1, canvasHeight * 1.6), slider("Perspective", 2, 0, 1)),
+    h("div", { className: "slider-pair" }, slider("Light from", 6, 0, Math.PI * 2), slider("Light height", 7, 0.1, 1.45)),
     gap(segmented(["Shaded", "Lines"], modelView[8], (index) => {
       modelView[8] = index;
       changeModel(true);
@@ -5214,7 +5420,7 @@ function posesPanel() {
   return h("div", { className: "column" },
     h("div", { className: "title" }, "Pose session"),
     gap(h("div", { className: "small" }, "A pose floats beside your canvas until its time is up, then a new one takes its place.")),
-    ...choice("Draw", ["Figures", "Heads", "Forms"], poseSubject, (index) => { poseSubject = index; }),
+    ...choice("Draw", ["Figures", "Heads", "Hands", "Forms"], poseSubject, (index) => { poseSubject = index; }),
     ...choice("Time for each", ["30 s", "1 min", "2 min", "5 min"], POSE_TIMES.indexOf(poseSeconds), (index) => { poseSeconds = POSE_TIMES[index]; }),
     ...choice("New layer for each", ["Off", "On"], poseLayers ? 1 : 0, (index) => { poseLayers = index === 1; }),
     gap(h("div", { className: "chips" }, smallChip("Start", true, () => {
@@ -5290,6 +5496,7 @@ function nextPose() {
     }
   }
   engine._cap_model_shape(pose.shape);
+  engine._cap_model_body(pose.body, pose.hand);
   if (pose.joints) applyPose(pose.joints);
   poseWindow.picture.getContext("2d").putImageData(modelImage(poseView(pose, POSE_SIZE), POSE_SIZE, POSE_SIZE), 0, 0);
 }
@@ -5747,7 +5954,8 @@ async function exportPsd() {
   await new Promise((resolve) => setTimeout(resolve, 30));
   try {
     const parts = layers().map((layer) => {
-      const pixels = readLayerPixels(layer.id);
+      // Other apps don't have every adjustment, so each one goes out as the picture it makes.
+      const pixels = layer.adjust ? readAdjustedLayer(layer.id, doc.width, doc.height, false) : readLayerPixels(layer.id);
       if (layer.mask && layer.maskEnabled !== false) applyMaskPixels(pixels, readLayerPixels(layer.mask));
       return { layer, pixels };
     });
@@ -5979,6 +6187,14 @@ function readThumbnail(id, width, height) {
   return pixels;
 }
 
+// Lays an adjustment's picture over the art drawn so far, only where there's art.
+function recolorSticker(painter, layer, width, height) {
+  painter.globalAlpha = layer.opacity;
+  painter.globalCompositeOperation = "source-atop";
+  painter.drawImage(unpremultipliedImage(readAdjustedLayer(layer.id, width, height, true), width, height), 0, 0);
+  painter.globalCompositeOperation = "source-over";
+}
+
 // Reads a small copy of the drawing once, so the border slider can answer right away.
 function openStickerPanel() {
   const longest = Math.max(doc.width, doc.height);
@@ -5988,6 +6204,10 @@ function openStickerPanel() {
   const painter = art.getContext("2d");
   const alpha = new Uint8Array(width * height);
   for (const layer of stickerLayers()) {
+    if (layer.adjust) {
+      recolorSticker(painter, layer, width, height);
+      continue;
+    }
     const pixels = readThumbnail(layer.id, width, height);
     for (let i = 0; i < alpha.length; i++) alpha[i] = Math.max(alpha[i], Math.trunc(pixels[i * 4 + 3] * layer.opacity));
     painter.globalAlpha = layer.opacity;
@@ -6106,11 +6326,19 @@ async function makeSticker(exportIt) {
   const page = new OffscreenCanvas(doc.width, doc.height);
   const painter = page.getContext("2d");
   paintSticker(painter, shape, sticker.width, sticker.height, doc.width, doc.height);
+  // The art gathers on its own page, so an adjustment never recolors the border.
+  const art = new OffscreenCanvas(doc.width, doc.height);
+  const artist = art.getContext("2d");
   for (const layer of stickerLayers()) {
-    painter.globalAlpha = layer.opacity;
-    painter.drawImage(unpremultipliedImage(readThumbnail(layer.id, doc.width, doc.height), doc.width, doc.height), 0, 0);
+    if (layer.adjust) {
+      recolorSticker(artist, layer, doc.width, doc.height);
+      continue;
+    }
+    artist.globalAlpha = layer.opacity;
+    artist.drawImage(unpremultipliedImage(readThumbnail(layer.id, doc.width, doc.height), doc.width, doc.height), 0, 0);
   }
   painter.globalAlpha = 1;
+  painter.drawImage(art, 0, 0);
   const image = painter.getImageData(0, 0, doc.width, doc.height);
   const pixels = premultiplied(new Uint8Array(image.data.buffer.slice(0)));
   setEditingMask(false);
@@ -6211,7 +6439,7 @@ function variantsPanel() {
 function applyColorVariant(turn) {
   closePanel();
   const target = paintTarget();
-  layers().forEach((layer, index) => {
+  layers().filter((layer) => !layer.adjust).forEach((layer, index) => {
     engine._cap_set_active_layer(layer.id);
     engine.HEAPF32.set([turn, 1, 0, 0, 0, 0], pointsOffset);
     engine._cap_set_adjustment(1);
@@ -6865,6 +7093,7 @@ function applyLayerProperties(layer, share = animationShare(layer)) {
   engine._cap_set_layer_properties(layer.id, layer.opacity * (group ? group.opacity : 1) * share,
     layer.visible && (!group || group.visible) && share > 0 ? 1 : 0, layer.blend || 0, layer.clip ? 1 : 0);
   engine._cap_set_layer_mask(layer.id, layer.mask || 0, layer.maskEnabled === false ? 0 : 1);
+  pushLayerAdjustment(layer);
 }
 
 function applyLayerOrder() {
@@ -6927,6 +7156,9 @@ function restoreLayers(state) {
   if (!activeLayer()?.mask) setEditingMask(false);
   syncLayers(true);
   refreshLayers();
+  if (panelKey === "adjustment") {
+    if (activeLayer()?.adjust) rerender(); else closePanel();
+  }
 }
 
 function recordStroke() {
@@ -6993,6 +7225,10 @@ function mergeDown(layer) {
     return;
   }
   const below = layers()[index - 1];
+  if (below.adjust) {
+    say("The layer below only changes color. Merge that one down first.");
+    return;
+  }
   setEditingMask(false);
   engine._cap_merge_layer_down(layer.id, below.id);
   editLayers(() => {
@@ -7007,6 +7243,7 @@ function mergeDown(layer) {
 function mergeVisible() {
   const visible = layers().filter((layer) => layer.visible);
   if (visible.length < 2) return say("Show at least two layers to merge them");
+  if (visible[0].adjust) return say("The lowest layer only changes color, so there's nothing to merge into.");
   // Hidden layers between them don't change the picture, so the visible ones gather together first.
   const base = layers().indexOf(visible[0]);
   visible.slice(1).forEach((layer, offset) => moveLayerTo(layer.id, base + 1 + offset));
@@ -7065,6 +7302,7 @@ function deleteLayer(layer) {
 let renamingLayer = 0;
 let renameInput = null;
 let layerListScroll = 0;
+let revealedLayer = 0;
 
 function renameField(layer) {
   const input = h("input", {
@@ -7113,6 +7351,7 @@ function setClip(layer, clip) {
 
 // Adds a mask to the active layer. Any selection stays visible and the rest is hidden.
 function addMask() {
+  if (onAdjustment()) return;
   const layer = activeLayer();
   if (!layer) return;
   if (layerSlots() >= maxLayers) return sayFull();
@@ -7233,6 +7472,19 @@ function soloThumbnail(layer) {
   return thumbnail;
 }
 
+// An adjustment has no picture of its own: it shows what it does, and a tap opens it.
+function adjustmentThumbnail(layer) {
+  return h("button", {
+    className: "layer-thumb adjust-thumb", ariaLabel: tr("Edit %1", layer.name), innerHTML: ICONS[ADJUSTMENT_KINDS.find((kind) => kind.id === layer.adjust.kind).icon],
+    onClick: (event) => {
+      event.stopPropagation();
+      finishRename(true);
+      selectLayer(layer);
+      openAdjustment();
+    },
+  });
+}
+
 function layerThumbnail(id) {
   const width = THUMBNAIL_WIDTH_DP * 2;
   const height = THUMBNAIL_HEIGHT_DP * 2;
@@ -7253,19 +7505,48 @@ function layerThumbnail(id) {
   return element;
 }
 
+// Scrolls just enough to show the layer you're on, when it changed or the panel just opened.
+function revealActiveLayer(list) {
+  if (revealedLayer === doc.manifest.activeLayer) return;
+  revealedLayer = doc.manifest.activeLayer;
+  const row = list.querySelector(`[data-layer="${revealedLayer}"]`);
+  if (!row) return;
+  const edge = 28;
+  const top = row.offsetTop - list.offsetTop;
+  if (top - edge < list.scrollTop) list.scrollTop = Math.max(0, top - edge);
+  else if (top + row.offsetHeight + edge > list.scrollTop + list.clientHeight) list.scrollTop = top + row.offsetHeight + edge - list.clientHeight;
+}
+
+// Starts choosing several layers, with this one already chosen, or chooses or drops one more.
+function pickLayer(layer) {
+  finishRename(true);
+  pickingLayers = true;
+  if (layer && !pickedLayers.delete(layer.id)) pickedLayers.add(layer.id);
+  refreshLayers();
+}
+
+function stopPickingLayers() {
+  pickingLayers = false;
+  pickedLayers.clear();
+  refreshLayers();
+}
+
+// With transparency locked, paint only lands where the layer already has some.
+function toggleAlphaLock(layer) {
+  editLayers(() => { layerById(layer.id).alphaLock = !layer.alphaLock; }, { structural: false });
+  refreshLayers();
+}
+
 function layersPanel() {
   const active = activeLayer();
   const body = h("div", { className: "column" },
-    h("div", { className: "row header" },
+    pickingLayers ? h("div", { className: "row header picking" },
+      h("div", { className: "title grow" }, tr("Chosen layers: %1", pickedLayers.size)),
+      smallChip("Done", true, stopPickingLayers)) : h("div", { className: "row header" },
       h("div", { className: "title grow" }, "Layers"),
-      h("button", {
-        className: pickingLayers ? "icon on" : "icon", ariaLabel: "Select layers", innerHTML: ICONS.group,
-        onClick: () => {
-          pickingLayers = !pickingLayers;
-          pickedLayers.clear();
-          refreshLayers();
-        },
-      }),
+      h("button", { className: "icon", ariaLabel: "Select layers", innerHTML: ICONS.check_layers, onClick: () => pickLayer(null) }),
+      // In an animation every layer is a frame, so there's nothing below for it to change.
+      !doc.manifest.animation && h("button", { className: "icon", ariaLabel: "Add adjustment layer", innerHTML: ICONS.adjust, onClick: () => addAdjustment() }),
       h("button", { className: "icon", ariaLabel: "Add layer", innerHTML: ICONS.add, onClick: () => addLayer() })));
   const list = h("div", { className: "column gap layer-list", onScroll: (event) => { layerListScroll = event.target.scrollTop; } });
   let shownGroup = 0;
@@ -7282,7 +7563,7 @@ function layersPanel() {
   }
   body.append(list);
   if (pickingLayers) {
-    body.append(gap(h("div", { className: "chips wrap" }, layerPickActions())));
+    body.append(gap(layerPickActions()));
     return body;
   }
   if (!active) return body;
@@ -7298,9 +7579,23 @@ function layersPanel() {
         editLayers(() => { layerById(active.id).opacity = value; }, { mergeKey: `opacity${active.id}`, structural: false });
       },
     }),
-    blendChip)));
+    !active.adjust && blendChip)));
   const tile = (icon, title, click, selected = false) => h("button", { className: selected ? "icon-tile on" : "icon-tile", ariaLabel: title, onClick: click },
     svg(icon), h("span", {}, title));
+  if (active.adjust) {
+    body.append(gap(h("div", { className: "tile-grid six" },
+      tile("adjust", "Edit", () => openAdjustment()),
+      tile("clip", "Clip", () => {
+        setClip(active, !active.clip);
+        refreshLayers();
+      }, active.clip),
+      tile("duplicate", "Duplicate", () => duplicateLayer(active)),
+      tile("merge", "Merge", () => mergeDown(active)),
+      tile("group", active.group ? "Ungroup" : "Group", () => toggleGroup(active)),
+      tile("trash", "Delete", () => deleteLayer(active)))),
+    gap(h("div", { className: "small" }, "Paint on it to hide the effect. Erase to bring it back.")));
+    return body;
+  }
   body.append(gap(h("div", { className: "tile-grid six" },
     tile("transform", "Transform", () => startTransform()),
     tile("select", "Select", () => selectWholeLayer(active)),
@@ -7319,10 +7614,10 @@ function layersPanel() {
       setClip(active, !active.clip);
       refreshLayers();
     }, active.clip),
+    tile("lock", "Lock", () => toggleAlphaLock(active), active.alphaLock),
     tile("duplicate", "Duplicate", () => duplicateLayer(active)),
     tile("merge", "Merge", () => mergeDown(active)),
     tile("group", active.group ? "Ungroup" : "Group", () => toggleGroup(active)),
-    tile("references", "Import", () => importLayerImage()),
     tile("trash", "Delete", () => deleteLayer(active)))));
   if (active.mask) {
     body.append(gap(h("div", { className: "chips wrap" },
@@ -7342,56 +7637,54 @@ function layersPanel() {
   if (active.text) body.append(gap(h("div", { className: "chips" }, smallChip("Edit text", false, () => askForText(active)))));
   body.append(gap(h("div", { className: "chips" },
     layers().filter((layer) => layer.visible).length >= 2 && smallChip("Merge visible", false, () => mergeVisible()),
-    smallChip("Reference", Boolean(active.reference), () => toggleReferenceLayer(layerById(active.id))))));
+    explained(smallChip("Reference", Boolean(active.reference), () => toggleReferenceLayer(layerById(active.id))), "Reference"),
+    smallChip("Import", false, () => importLayerImage()))));
   if (editingMask) body.append(gap(h("div", { className: "small accent" }, "Painting on the mask. Tap Mask to return to the layer.")));
   return body;
 }
 
 function layerPickActions() {
   const picked = layers().filter((layer) => pickedLayers.has(layer.id));
-  const finish = () => {
-    pickingLayers = false;
-    pickedLayers.clear();
-    refreshLayers();
-  };
-  const actions = [smallChip("Done", false, finish)];
-  if (!picked.length) return actions;
-  actions.push(smallChip("Group", false, () => {
-    const id = doc.manifest.nextGroupId++;
-    editLayers(() => {
-      groupsOf().push({ id, name: `Group ${id}`, visible: true, opacity: 1, collapsed: false });
-      picked.forEach((layer) => { layerById(layer.id).group = id; });
-    });
-    finish();
-  }));
-  actions.push(smallChip("Show or hide", false, () => {
-    const visible = !picked.some((layer) => layer.visible);
-    editLayers(() => picked.forEach((layer) => { layerById(layer.id).visible = visible; }), { structural: false });
-    refreshLayers();
-  }));
-  actions.push(smallChip("Merge", false, () => {
-    const places = picked.map((layer) => layers().indexOf(layer)).sort((a, b) => a - b);
-    if (places[places.length - 1] - places[0] !== places.length - 1) {
-      say("Pick layers next to each other");
-    } else {
-      picked.slice(1).reverse().forEach((layer) => mergeDown(layerById(layer.id)));
-      finish();
-    }
-  }));
-  actions.push(smallChip("Delete", false, () => {
-    if (picked.length >= layers().length) {
-      say("An artwork needs at least one layer");
-      return;
-    }
-    setEditingMask(false);
-    editLayers(() => {
-      const first = layers().indexOf(picked[0]);
-      doc.manifest.layers = layers().filter((layer) => !pickedLayers.has(layer.id));
-      doc.manifest.activeLayer = layers()[Math.max(0, first - 1)].id;
-    });
-    finish();
-  }));
-  return actions;
+  if (!picked.length) return h("div", { className: "small" }, "Tap the layers you want.");
+  const hide = picked.some((layer) => layer.visible);
+  const tile = (icon, title, click) => h("button", { className: "icon-tile", ariaLabel: title, onClick: click }, svg(icon), h("span", {}, title));
+  return h("div", { className: "tile-grid" },
+    tile("group", "Group", () => {
+      const id = doc.manifest.nextGroupId++;
+      editLayers(() => {
+        groupsOf().push({ id, name: `Group ${id}`, visible: true, opacity: 1, collapsed: false });
+        picked.forEach((layer) => { layerById(layer.id).group = id; });
+      });
+      stopPickingLayers();
+    }),
+    tile(hide ? "hidden" : "visible", hide ? "Hide" : "Show", () => {
+      editLayers(() => picked.forEach((layer) => { layerById(layer.id).visible = !hide; }), { structural: false });
+      refreshLayers();
+    }),
+    tile("merge", "Merge", () => {
+      const places = picked.map((layer) => layers().indexOf(layer)).sort((a, b) => a - b);
+      if (places[places.length - 1] - places[0] !== places.length - 1) {
+        say("Pick layers next to each other");
+      } else if (layers()[places[0]].adjust) {
+        say("The lowest layer only changes color, so there's nothing to merge into.");
+      } else {
+        picked.slice(1).reverse().forEach((layer) => mergeDown(layerById(layer.id)));
+        stopPickingLayers();
+      }
+    }),
+    tile("trash", "Delete", () => {
+      if (picked.length >= layers().length) {
+        say("An artwork needs at least one layer");
+        return;
+      }
+      setEditingMask(false);
+      editLayers(() => {
+        const first = layers().indexOf(picked[0]);
+        doc.manifest.layers = layers().filter((layer) => !pickedLayers.has(layer.id));
+        doc.manifest.activeLayer = layers()[Math.max(0, first - 1)].id;
+      });
+      stopPickingLayers();
+    }));
 }
 
 function groupRow(group, list) {
@@ -7685,7 +7978,9 @@ function layerRow(layer) {
   const selected = layer.id === doc.manifest.activeLayer;
   const highlighted = pickingLayers ? pickedLayers.has(layer.id) : selected;
   const handle = h("span", { className: "layer-handle", ariaLabel: `Reorder ${layer.name}`, innerHTML: ICONS.handle });
-  const row = h("div", {
+  const detail = [layer.blend ? tr(BLEND_MODES[layer.blend]) : null, layer.opacity < 0.995 ? `${Math.round(layer.opacity * 100)}%` : null,
+    layer.reference ? tr("Reference") : null].filter(Boolean).join(" · ");
+  const content = h("div", {
     className: highlighted ? "layer-row on" : "layer-row", role: "button", tabIndex: 0,
     onClick: () => {
       finishRename(true);
@@ -7700,7 +7995,7 @@ function layerRow(layer) {
       event.preventDefault();
       startRename(layer);
     },
-  }, handle, soloThumbnail(layer),
+  }, handle, layer.adjust ? adjustmentThumbnail(layer) : soloThumbnail(layer),
   renamingLayer === layer.id ? renameField(layer) : h("span", {
     className: "layer-name", translate: false,
     // Tapping the name of the layer you're on renames it right there.
@@ -7710,15 +8005,14 @@ function layerRow(layer) {
       startRename(layer);
     },
   }, layer.mask ? `◐ ${layer.name}` : layer.name,
-  // A quiet second line names the blend, so you don't have to open the layer to see it.
-  (layer.blend || layer.reference) ? h("span", { className: "layer-blend" },
-    [layer.blend ? tr(BLEND_MODES[layer.blend]) : null, layer.reference ? tr("Reference") : null].filter(Boolean).join(" · ")) : null),
-  h("button", {
-    className: "icon", ariaLabel: "Lock transparency", innerHTML: ICONS[layer.alphaLock ? "lock" : "unlock"],
+  // A quiet second line sums up the layer, so you don't have to open it to know.
+  detail ? h("span", { className: "layer-blend" }, detail) : null),
+  // The lock sits with the layer's tools, and shows here only while it's on.
+  layer.alphaLock && h("button", {
+    className: "icon", ariaLabel: "Lock transparency", innerHTML: ICONS.lock,
     onClick: (event) => {
       event.stopPropagation();
-      editLayers(() => { layerById(layer.id).alphaLock = !layer.alphaLock; }, { structural: false });
-      refreshLayers();
+      toggleAlphaLock(layer);
     },
   }),
   h("button", {
@@ -7729,55 +8023,148 @@ function layerRow(layer) {
       refreshLayers();
     },
   }));
-  // A two-finger tap on the row changes its opacity by sliding on the canvas.
+  const action = (icon, name, className, click) => h("button", { className: `layer-action ${className}`, ariaLabel: name, innerHTML: ICONS[icon], onClick: click });
+  const actions = h("div", { className: "layer-actions" },
+    action("duplicate", "Duplicate", "", () => duplicateLayer(layer)),
+    action("trash", "Delete", "delete", () => deleteLayer(layer)));
+  const mark = h("span", { className: "layer-pick", innerHTML: ICONS.check_layers });
+  const row = h("div", { className: "layer-slot" }, actions, mark, content);
+  rowGestures(layer, row, content, handle);
+  return row;
+}
+
+const LAYER_ACTIONS_WIDTH = 112;
+const LAYER_PICK_WIDTH = 56;
+const ROW_SLOP = 8;
+
+// Slide a row left for its quick actions, right to pick it, or hold it and carry it, as LayerRowFrame.kt.
+function rowGestures(layer, row, content, handle) {
   const fingers = new Set();
   let twoFingers = 0;
+  let mode = "";
+  let startX = 0;
+  let startY = 0;
+  let scrolled = 0;
+  let shift = 0;
+  let timer = 0;
+  let swallow = false;
+  const slide = (x) => {
+    shift = x;
+    content.style.transform = x ? `translateX(${x}px)` : "";
+    if (x) row.dataset.slid = x < 0 ? "left" : "right";
+    else delete row.dataset.slid;
+  };
+  const carryBy = (event) => {
+    const list = row.parentElement;
+    scrolled += scrollWhileCarrying(list, event.clientY);
+    const by = toUi(event.clientY - startY) + scrolled;
+    row.style.transform = `translateY(${by}px)`;
+    makeRoom(list, [row], by);
+  };
+  const lift = (event) => {
+    mode = "carry";
+    startY = event.clientY;
+    scrolled = 0;
+    row.classList.add("dragging");
+  };
   row.addEventListener("pointerdown", (event) => {
-    if (event.pointerType !== "touch") return;
-    fingers.add(event.pointerId);
-    if (fingers.size === 2) twoFingers = event.timeStamp;
+    swallow = false;
+    if (event.button || event.target.closest(".layer-rename, .layer-actions")) return;
+    for (const other of row.parentElement.querySelectorAll(".layer-slot")) {
+      if (other !== row) other.dispatchEvent(new Event("closerow"));
+    }
+    if (event.pointerType === "touch") {
+      fingers.add(event.pointerId);
+      if (fingers.size === 2) {
+        twoFingers = event.timeStamp;
+        clearTimeout(timer);
+        mode = "";
+        return;
+      }
+    }
+    startX = event.clientX;
+    startY = event.clientY;
+    if (handle.contains(event.target)) {
+      row.setPointerCapture(event.pointerId);
+      lift(event);
+      return;
+    }
+    if (shift) {
+      // A tap on the slid row only puts it back.
+      slide(0);
+      swallow = true;
+      return;
+    }
+    mode = "down";
+    timer = setTimeout(() => {
+      if (mode !== "down") return;
+      mode = "held";
+      row.setPointerCapture(event.pointerId);
+      content.classList.add("held");
+    }, 500);
   });
-  row.addEventListener("pointerup", (event) => {
+  row.addEventListener("pointermove", (event) => {
+    if (!mode) return;
+    const dx = toUi(event.clientX - startX);
+    const dy = toUi(event.clientY - startY);
+    if (mode === "down") {
+      if (Math.abs(dx) > ROW_SLOP && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        clearTimeout(timer);
+        mode = "swipe";
+        row.setPointerCapture(event.pointerId);
+        content.classList.add("sliding");
+      } else if (Math.hypot(dx, dy) > ROW_SLOP) {
+        clearTimeout(timer);
+        mode = "";
+      }
+    }
+    if (mode === "held" && Math.abs(dy) > ROW_SLOP) {
+      const from = startY;
+      content.classList.remove("held");
+      lift(event);
+      startY = from;
+    }
+    if (mode === "carry") carryBy(event);
+    if (mode === "swipe") slide(Math.min(LAYER_PICK_WIDTH, Math.max(pickingLayers ? 0 : -LAYER_ACTIONS_WIDTH, dx)));
+  });
+  const finish = (event, lifted) => {
+    clearTimeout(timer);
     fingers.delete(event.pointerId);
-    if (twoFingers && event.timeStamp - twoFingers < 350) {
+    const done = mode;
+    mode = "";
+    content.classList.remove("held", "sliding");
+    if (lifted && twoFingers && event.timeStamp - twoFingers < 350) {
       twoFingers = 0;
       fingers.clear();
       selectLayer(layer);
       quickOpacity(layer);
+      return;
     }
-  });
-  row.addEventListener("pointercancel", () => {
-    fingers.clear();
-    twoFingers = 0;
-  });
-  // Drag the handle to carry the layer; the rows it passes slide aside to show where it lands.
-  let startY = 0;
-  let scrolled = 0;
-  handle.addEventListener("pointerdown", (event) => {
-    event.stopPropagation();
-    handle.setPointerCapture(event.pointerId);
-    startY = event.clientY;
-    scrolled = 0;
-    row.classList.add("dragging");
-  });
-  handle.addEventListener("pointermove", (event) => {
-    if (!handle.hasPointerCapture(event.pointerId)) return;
-    const list = row.parentElement;
-    scrolled += scrollWhileCarrying(list, event.clientY);
-    const shift = toUi(event.clientY - startY) + scrolled;
-    row.style.transform = `translateY(${shift}px)`;
-    makeRoom(list, [row], shift);
-  });
-  const drop = (event, keep) => {
-    if (!handle.hasPointerCapture(event.pointerId)) return;
-    const shift = toUi(event.clientY - startY) + scrolled;
-    if (keep) dropLayerRow(row.parentElement, layer, row, shift);
-    else refreshLayers();
+    if (!lifted) twoFingers = 0;
+    if (!done || done === "down") return;
+    swallow = true;
+    if (done === "carry") {
+      const by = toUi(event.clientY - startY) + scrolled;
+      if (lifted) dropLayerRow(row.parentElement, layer, row, by);
+      else refreshLayers();
+    } else if (done === "held") {
+      if (lifted) startRename(layer);
+    } else {
+      const picked = lifted && shift > LAYER_PICK_WIDTH * 0.6;
+      slide(lifted && shift < -LAYER_ACTIONS_WIDTH / 2 ? -LAYER_ACTIONS_WIDTH : 0);
+      if (picked) pickLayer(layer);
+    }
   };
-  handle.addEventListener("pointerup", (event) => drop(event, true));
-  handle.addEventListener("pointercancel", (event) => drop(event, false));
-  handle.addEventListener("click", (event) => event.stopPropagation());
-  return row;
+  row.addEventListener("pointerup", (event) => finish(event, true));
+  row.addEventListener("pointercancel", (event) => finish(event, false));
+  row.addEventListener("closerow", () => { if (shift) slide(0); });
+  // The click that ends a gesture isn't a tap on the row.
+  row.addEventListener("click", (event) => {
+    if (!swallow) return;
+    swallow = false;
+    event.stopPropagation();
+    event.preventDefault();
+  }, true);
 }
 
 // The blend modes in a small list under their chip.
@@ -9093,6 +9480,7 @@ async function openDocument(next) {
       const group = groups.get(layer.group);
       engine._cap_set_layer_properties(layer.id, layer.opacity * (group ? group.opacity : 1),
         layer.visible && (!group || group.visible) ? 1 : 0, layer.blend || 0, layer.clip ? 1 : 0);
+      pushLayerAdjustment(layer);
     }
   } catch (error) {
     console.error(error);
@@ -9184,10 +9572,13 @@ function gesturesPanel() {
     ["Tap with three fingers", "Redo. Hold them down to keep redoing."],
     ["Tap with four fingers", "Hide or show the tools."],
     ["Pinch and turn", "Zoom and rotate the canvas. A quick pinch inward fits it again, and nearly straight settles straight."],
+    ["Hold or hover over a tool", "Plays a short demo of what it does."],
     ["Hold a finger or the pen still", "Pick a color from the canvas or a reference."],
     ["Hold the pen at the end of a stroke", "Turns it into a clean line, ellipse, or box."],
     ["Drag a color onto the canvas", "Fills the area where you let go."],
     ["Tap the name of your layer", "Rename it right there."],
+    ["Slide a layer sideways", "Left to duplicate or delete it, right to choose several."],
+    ["Hold a layer and drag", "Moves it up or down the list."],
     ["Double-tap a reference", "Fits the whole image again. Two fingers zoom and turn it."],
     ["Pen side button", "Picks a color, erases, or undoes. Choose in this menu."],
     ["Hold a bar button", "Lifts it like a drop of ink, to carry to another bar."],
@@ -9421,6 +9812,7 @@ home = new Home(homeView, {
   },
 });
 await home.render();
+installDemos();
 window.addEventListener("resize", () => {
   if (!homeView.hidden) home.render();
 });

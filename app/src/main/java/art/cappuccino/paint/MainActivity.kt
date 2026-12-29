@@ -100,7 +100,7 @@ private val PANEL_BUTTONS = mapOf(
 )
 // The bar button to light for a panel: its own, or the one whose panel opened it.
 private val PANEL_MARKS = PANEL_BUTTONS + mapOf(
-    "filter" to "layers", "adjust" to "layers", "figure" to "study", "model" to "study", "poses" to "study",
+    "filter" to "layers", "adjust" to "layers", "adjustment" to "layers", "figure" to "study", "model" to "study", "poses" to "study",
 )
 private const val BARS_KEY = "bars"
 private const val QUICK_KEY = "quickMenu"
@@ -111,6 +111,7 @@ private const val TWO_FINGER_TAP_MS = 350L
 private const val QUICK_SIZE = 200
 private const val QUICK_RING = 68
 private const val LIFT_MS = 380L
+private const val DELETE_COLOR = 0xFFA33A2C.toInt()
 private const val DROP_WIDTH = 56
 private const val DROP_HEIGHT = 70
 private const val PICK_TIP = 45
@@ -300,6 +301,8 @@ class MainActivity : Activity(), ReferenceHost {
     private var textDraft: TextDraft? = null
     private var renameInput: EditText? = null
     private var layerListScroll = 0
+    private var revealedLayer = 0
+    private var openLayerRow: LayerRowFrame? = null
     private val pickedLayers = LinkedHashSet<Int>()
     private var unreadTips = false
     private var swatch: View? = null
@@ -682,6 +685,12 @@ class MainActivity : Activity(), ReferenceHost {
             layer.blend, layer.clip,
         )
         NativeEngine.setLayerMask(engine, layer.id, layer.maskId, layer.maskEnabled)
+        val adjust = layer.adjust
+        val color = adjust?.color ?: 0
+        NativeEngine.setLayerAdjustment(
+            engine, layer.id, adjust?.kind ?: 0, adjust?.values?.toFloatArray() ?: FloatArray(0),
+            floatArrayOf(Color.red(color) / 255f, Color.green(color) / 255f, Color.blue(color) / 255f), adjust?.table(),
+        )
     }
 
     /** Strokes wait longer, since the journal already protects them. */
@@ -1144,6 +1153,10 @@ class MainActivity : Activity(), ReferenceHost {
         val button = iconButton(icon, tr(title)) { action() }
         button.tag = key
         button.setOnTouchListener { view, event -> barTouch(view, key, event) }
+        // Holding a bar button lifts it, so its demo waits for the pen to rest on it.
+        button.setOnLongClickListener(null)
+        button.isLongClickable = false
+        button.explained(tr(title), hold = false)
         when (key) {
             "brushes" -> brushButton = button
             "eraser" -> eraserButton = button
@@ -1991,6 +2004,7 @@ class MainActivity : Activity(), ReferenceHost {
     private fun gesturesPanel(): View = column().apply {
         addView(label(tr("Gestures and shortcuts"), 16f))
         val rows = listOf(
+            tr("Hold or hover over a tool") to tr("Plays a short demo of what it does."),
             tr("Tap with two fingers") to tr("Undo. Hold them down to keep undoing."),
             tr("Tap with three fingers") to tr("Redo. Hold them down to keep redoing."),
             tr("Tap with four fingers") to tr("Hide or show the tools."),
@@ -1999,6 +2013,8 @@ class MainActivity : Activity(), ReferenceHost {
             tr("Hold the pen at the end of a stroke") to tr("Turns it into a clean line, ellipse, or box."),
             tr("Drag a color onto the canvas") to tr("Fills the area where you let go."),
             tr("Tap the name of your layer") to tr("Rename it right there."),
+            tr("Slide a layer sideways") to tr("Left to duplicate or delete it, right to choose several."),
+            tr("Hold a layer and drag") to tr("Moves it up or down the list."),
             tr("Double-tap a reference") to tr("Fits the whole image again. Two fingers zoom and turn it."),
             tr("Pen side button") to tr("Picks a color, erases, or undoes. Choose in this menu."),
             tr("Hold a bar button") to tr("Lifts it like a drop of ink, to carry to another bar."),
@@ -2140,6 +2156,8 @@ class MainActivity : Activity(), ReferenceHost {
 
     private fun closePanel() {
         if (panelKey == "layers") finishRename()
+        // Opening the panel again brings the layer you're on into view.
+        revealedLayer = 0
         hideHandles()
         if (panelKey == "adjust") canvas.act { NativeEngine.setAdjustment(it, false, FloatArray(6)) }
         if (panelKey == "filter") stopPlacingFilter()
@@ -3326,6 +3344,7 @@ class MainActivity : Activity(), ReferenceHost {
     }
 
     internal fun selectionToLayer(cut: Boolean, transform: Boolean) {
+        if (onAdjustment()) return
         if (layerSlots >= maxLayers) {
             say(tr("This canvas can hold %1 layers", maxLayers), long = true)
             return
@@ -3473,13 +3492,16 @@ class MainActivity : Activity(), ReferenceHost {
         22 -> R.drawable.ic_fx_paper
         23 -> R.drawable.ic_fx_impasto
         24 -> R.drawable.ic_fx_watercolor
+        25 -> R.drawable.ic_fx_hue
         else -> R.drawable.ic_fx_curves
     }
 
     /** A slider with its name on the left and its value, in pixels, degrees, or percent, on the right. */
-    private fun filterSlider(slider: FilterSlider, index: Int): View = column().apply {
+    private fun filterSlider(
+        slider: FilterSlider, index: Int, values: FloatArray = filterValues, push: () -> Unit = ::pushFilter,
+    ): View = column().apply {
         val span = slider.high - slider.low
-        val value = label(tr(filterValueText(slider, filterValues[index])), 12f)
+        val value = label(tr(filterValueText(slider, values[index])), 12f)
         gapped(
             LinearLayout(context).apply {
                 addView(label(tr(slider.label), 12f, MUTED_TEXT), LinearLayout.LayoutParams(0, -2, 1f))
@@ -3489,31 +3511,34 @@ class MainActivity : Activity(), ReferenceHost {
         addView(
             SeekBar(context).apply {
                 max = FILTER_STEPS
-                progress = ((filterValues[index] - slider.low) / span * FILTER_STEPS).roundToInt()
+                progress = ((values[index] - slider.low) / span * FILTER_STEPS).roundToInt()
                 contentDescription = tr(slider.label)
                 progressTintList = ColorStateList.valueOf(ACCENT)
                 thumbTintList = ColorStateList.valueOf(ACCENT)
                 onChange {
-                    filterValues[index] = slider.low + span * it / FILTER_STEPS
-                    value.text = tr(filterValueText(slider, filterValues[index]))
-                    pushFilter()
+                    values[index] = slider.low + span * it / FILTER_STEPS
+                    value.text = tr(filterValueText(slider, values[index]))
+                    push()
                 }
             },
         )
     }
 
     /** Your color and recent ones, for the filters that tint; picking one updates the preview. */
-    private fun filterColors(): View = LinearLayout(this).apply {
-        (listOf(canvas.brushColor) + recentColors).distinct().take(8).forEach { color ->
+    private fun filterColors(): View = colorRow(canvas.brushColor) { color ->
+        setColor(color)
+        pushFilter()
+        rerender("filter", ::filterPanel)
+    }
+
+    /** [current], your color, and recent ones, with [current] marked. */
+    private fun colorRow(current: Int, pick: (Int) -> Unit): View = LinearLayout(this).apply {
+        (listOf(current, canvas.brushColor) + recentColors).distinct().take(8).forEach { color ->
             addView(
                 View(context).apply {
-                    background = if (color == canvas.brushColor) swatchBackground(color) else rounded(color, 12)
+                    background = if (color == current) swatchBackground(color) else rounded(color, 12)
                     contentDescription = tr("Color swatch")
-                    setOnClickListener {
-                        setColor(color)
-                        pushFilter()
-                        rerender("filter", ::filterPanel)
-                    }
+                    setOnClickListener { pick(color) }
                 },
                 LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(8) },
             )
@@ -3522,17 +3547,17 @@ class MainActivity : Activity(), ReferenceHost {
 
     /** Held down, shows the layer as it was; let go and the filter is back. */
     @SuppressLint("ClickableViewAccessibility")
-    private fun compareChip(): View = smallChip(tr("Compare")) { }.apply {
+    private fun compareChip(show: (Boolean) -> Unit = { showFilter(it) }): View = smallChip(tr("Compare")) { }.apply {
         contentDescription = tr("Hold to see the layer without the filter")
         setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     background = rounded(ACCENT, 14)
-                    showFilter(false)
+                    show(false)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     background = rounded(SURFACE_RAISED, 14)
-                    showFilter(true)
+                    show(true)
                 }
             }
             true
@@ -3562,6 +3587,128 @@ class MainActivity : Activity(), ReferenceHost {
         filterValues = FloatArray(FILTER_VALUES).also { values -> kind.sliders.forEachIndexed { i, s -> values[i] = s.start } }
         pushFilter()
         rerender("filter", ::filterPanel)
+    }
+
+    // --- Adjustment layers -----------------------------------------------------------------------
+
+    /**
+     * Adds a layer that recolors everything below it and stays editable. A selection limits where it
+     * shows, as with masks: its own paint hides it.
+     */
+    internal fun addAdjustment(kind: FilterKind = HUE_KIND) {
+        if (layerSlots >= maxLayers) {
+            say(tr("This canvas can hold %1 layers", maxLayers), long = true)
+            return
+        }
+        setEditingMask(false)
+        val id = document.nextLayerId++
+        engineLayers.add(id)
+        canvas.act {
+            NativeEngine.createLayer(it, id)
+            NativeEngine.hideOutsideSelection(it, id)
+            NativeEngine.clearSelection(it)
+        }
+        markSelection(false)
+        editLayers {
+            val active = activeLayer()
+            val index = document.layers.indexOfLast { it.id == active?.id } + 1
+            document.layers.add(
+                index,
+                LayerInfo(id, tr(kind.label), groupId = active?.groupId ?: 0, adjust = Adjustment.of(kind, canvas.brushColor)),
+            )
+            document.activeLayer = id
+        }
+        openAdjustment()
+    }
+
+    internal fun openAdjustment() {
+        if (activeLayer()?.adjust == null) return
+        closePanel()
+        curveChannel = 0
+        showPanel("adjustment", adjustmentPanel())
+    }
+
+    /** Changes the active adjustment. A run of changes, such as a slider drag, undoes in one step. */
+    internal fun setAdjustmentLayer(adjust: Adjustment) {
+        val id = activeLayer()?.takeIf { it.adjust != null }?.id ?: return
+        editLayers(mergeKey = "adjust$id-${adjust.kind}", structural = false) { layerById(id)?.adjust = adjust }
+    }
+
+    private fun chooseAdjustment(kind: FilterKind) {
+        val layer = activeLayer() ?: return
+        val before = ADJUSTMENT_KINDS.firstOrNull { it.id == layer.adjust?.kind }
+        editLayers(structural = false) {
+            // It keeps a name you gave it, and otherwise goes by what it does.
+            if (before != null && layer.name == tr(before.label)) layer.name = tr(kind.label)
+            layer.adjust = Adjustment.of(kind, layer.adjust?.color ?: canvas.brushColor)
+        }
+        curveChannel = 0
+        rerender("adjustment", ::adjustmentPanel)
+    }
+
+    /** True, with a word about it, when the active layer has no paint of its own to work on. */
+    private fun onAdjustment(): Boolean {
+        if (activeLayer()?.adjust == null) return false
+        say(tr("This layer only changes color. Pick a layer with paint first."))
+        return true
+    }
+
+    private fun adjustmentPanel(): View = column().apply {
+        val layer = activeLayer() ?: return@apply
+        val adjust = layer.adjust ?: return@apply
+        val kind = ADJUSTMENT_KINDS.first { it.id == adjust.kind }
+        addView(label(tr("Adjustment layer"), 16f))
+        gapped(label(tr("Recolors everything below it. Paint on it to hide the effect, and erase to bring it back."), 12f, MUTED_TEXT))
+        gapped(tileGrid(ADJUSTMENT_KINDS.map { each -> iconTile(filterIcon(each), tr(each.label), each === kind) { if (each !== kind) chooseAdjustment(each) } }, columns = 4))
+        if (kind === CURVES_KIND) {
+            gapped(
+                segmented(CURVE_CHANNELS.map { tr(it) }, curveChannel) {
+                    curveChannel = it
+                    rerender("adjustment", ::adjustmentPanel)
+                },
+            )
+            val lines = adjust.curves.map { line -> line.map { it.toFloatArray() }.toMutableList() }
+            gapped(
+                CurvesEditor(context, lines[curveChannel], CURVE_COLORS[curveChannel]) {
+                    setAdjustmentLayer(adjust.with(curves = lines.map { line -> line.map { it.toList() } }))
+                },
+            )
+        }
+        val values = adjust.values.toFloatArray()
+        fun push() = setAdjustmentLayer((activeLayer()?.adjust ?: adjust).with(values = values.toList()))
+        kind.sliders.forEachIndexed { index, slider -> addView(filterSlider(slider, index, values, ::push)) }
+        if (kind.usesColor) {
+            gapped(label(tr("Color"), 12f, MUTED_TEXT))
+            gapped(
+                colorRow(adjust.color) { color ->
+                    setAdjustmentLayer((activeLayer()?.adjust ?: adjust).with(color = color))
+                    rerender("adjustment", ::adjustmentPanel)
+                },
+            )
+        }
+        gapped(
+            LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(
+                    compareChip { shown ->
+                        if (shown) {
+                            syncLayers(structural = false)
+                        } else {
+                            canvas.act { NativeEngine.setLayerProperties(it, layer.id, 1f, false, 0, layer.clip) }
+                        }
+                    }.apply { contentDescription = tr("Hold to see the artwork without this adjustment") },
+                )
+                addView(smallChip(tr("Reset")) { chooseAdjustment(kind) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+                addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+                addView(
+                    smallChip(tr("Remove")) {
+                        closePanel()
+                        activeLayer()?.let(::deleteLayer)
+                    },
+                )
+                addView(smallChip(tr("Done"), true) { closePanel() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            },
+        )
     }
 
     // --- Figure guide ---------------------------------------------------------------------------
@@ -3784,9 +3931,48 @@ class MainActivity : Activity(), ReferenceHost {
 
     private val modelShapes = listOf(
         Triple(0, R.drawable.ic_figure, "Figure"), Triple(1, R.drawable.ic_head, "Head"),
-        Triple(2, R.drawable.ic_cube, "Box"), Triple(3, R.drawable.ic_sphere, "Sphere"),
-        Triple(4, R.drawable.ic_cylinder, "Cylinder"), Triple(5, R.drawable.ic_model_file, "Your model"),
+        Triple(6, R.drawable.ic_hand, "Hand"), Triple(2, R.drawable.ic_cube, "Box"),
+        Triple(3, R.drawable.ic_sphere, "Sphere"), Triple(4, R.drawable.ic_cylinder, "Cylinder"),
+        Triple(7, R.drawable.ic_cone, "Cone"), Triple(5, R.drawable.ic_model_file, "Your model"),
     )
+
+    /** Whose body the figure, head, and hand are, 0 a woman's or 1 a man's, and how the hand is posed. */
+    private var modelBody = 0
+    private var modelHand = 0
+
+    /** How tall a shape starts out, as a share of the canvas. */
+    private fun modelShare(shape: Int) = when (shape) {
+        0 -> 0.85f
+        1, 6 -> 0.55f
+        else -> 0.45f
+    }
+
+    private fun applyBody() {
+        val body = modelBody
+        val hand = modelHand
+        modelRenderer.execute { NativeEngine.modelBody(body, hand) }
+    }
+
+    /** Small pictures to pick from, cut out of one sheet with a column for each and a row for each body. */
+    private fun modelPictures(sheet: Int, titles: List<String>, selected: Int, pick: (Int) -> Unit): List<View> {
+        val pictures = modelSheets.getOrPut(sheet) { BitmapFactory.decodeResource(resources, sheet) }
+        val width = pictures.width / titles.size
+        val height = pictures.height / 2
+        return titles.mapIndexed { index, title ->
+            ImageView(this).apply {
+                setImageBitmap(Bitmap.createBitmap(pictures, index * width, modelBody * height, width, height))
+                adjustViewBounds = true
+                setPadding(dp(2), dp(3), dp(2), dp(3))
+                background = rounded(if (index == selected) ACCENT else SURFACE_RAISED, 10)
+                contentDescription = tr(title)
+                tooltipText = tr(title)
+                pressable()
+                setOnClickListener { pick(index) }
+            }
+        }
+    }
+
+    private val modelSheets = mutableMapOf<Int, Bitmap>()
 
     /** Opens the 3D aid; [match] poses and places it from the figure guide. */
     internal fun openModel(shape: Int = modelShape, match: Boolean = false) {
@@ -3797,6 +3983,7 @@ class MainActivity : Activity(), ReferenceHost {
         if (modelView[5] == 0f) resetModelView()
         val chosen = shape
         modelRenderer.execute { NativeEngine.modelShape(chosen) }
+        applyBody()
         if (match) matchGuide() else applyPose()
         if (!ensureModelLayer()) return
         showPanel("model", modelPanel())
@@ -3869,14 +4056,14 @@ class MainActivity : Activity(), ReferenceHost {
         modelView[2] = 0.35f
         modelView[3] = document.width / 2f
         modelView[4] = document.height / 2f
-        modelView[5] = document.height * (if (modelShape == 0) 0.85f else 0.45f)
+        modelView[5] = document.height * modelShare(modelShape)
         modelView[6] = 2.36f
         modelView[7] = 0.6f
         modelView[8] = 0f
     }
 
     private fun applyPose() {
-        val pose = MANNEQUIN_POSES[modelPose].second
+        val pose = MANNEQUIN_POSES[modelPose.coerceAtLeast(0)].second
         modelRenderer.execute { NativeEngine.modelPose(pose) }
     }
 
@@ -3901,9 +4088,9 @@ class MainActivity : Activity(), ReferenceHost {
             modelView[0] = yaw
             modelView[1] = pitch
             modelView[3] = (points[0] + points[2]) / 2f
-            modelView[4] = (points[1] + points[3]) / 2f + length * 0.12f
-            // The head model runs from crown to the bottom of the neck, a bit over one face length.
-            modelView[5] = length * 1.45f
+            modelView[4] = (points[1] + points[3]) / 2f + length * 0.19f
+            // The head model runs from crown to the bottom of the neck, over one face length.
+            modelView[5] = length * 1.38f
             applyPose()
         } else {
             applyPose()
@@ -3923,43 +4110,57 @@ class MainActivity : Activity(), ReferenceHost {
                             )
                             return@iconTile
                         }
-                        val sized = (modelShape == 0) != (id == 0)
+                        val sized = modelShare(modelShape) != modelShare(id)
                         modelShape = id
                         modelRenderer.execute { NativeEngine.modelShape(id) }
-                        if (sized) modelView[5] = document.height * (if (id == 0) 0.85f else 0.45f)
+                        if (sized) modelView[5] = document.height * modelShare(id)
                         changeModel(now = true)
                         rerender("model", ::modelPanel)
                     }
                 },
-                columns = 3,
             ),
         )
-        gapped(label(tr(if (modelMoving) "Drag on the canvas to move it." else "Drag on the canvas to turn it."), 12f, MUTED_TEXT))
-        gapped(
-            segmented(listOf(tr("Turn"), tr("Move")), if (modelMoving) 1 else 0) {
-                modelMoving = it == 1
-                rerender("model", ::modelPanel)
-            },
-        )
-        if (modelShape == 0) {
-            gapped(label(tr("Pose"), 12f, MUTED_TEXT))
+        if (modelShape == 0 || modelShape == 1 || modelShape == 6) {
             gapped(
-                wrapRow(
-                    MANNEQUIN_POSES.mapIndexed { index, (name, _) ->
-                        smallChip(tr(name), index == modelPose) {
-                            modelPose = index
-                            applyPose()
-                            changeModel(now = true)
-                            rerender("model", ::modelPanel)
-                        }
-                    } + listOfNotNull(
-                        smallChip(tr("My figure")) {
-                            matchGuide()
-                            changeModel(now = true)
-                        }.takeIf { document.body.size == BODY_JOINTS * 2 },
-                    ),
-                ),
+                segmented(listOf(tr("Woman"), tr("Man")), modelBody) {
+                    modelBody = it
+                    applyBody()
+                    changeModel(now = true)
+                    rerender("model", ::modelPanel)
+                },
             )
+        }
+        if (modelShape == 0) {
+            val pictures = modelPictures(R.drawable.model_poses, MANNEQUIN_POSES.map { it.first }, modelPose) { index ->
+                modelPose = index
+                applyPose()
+                changeModel(now = true)
+                rerender("model", ::modelPanel)
+            }
+            gapped(tileGrid(pictures, columns = 7))
+            if (document.body.size == BODY_JOINTS * 2) {
+                gapped(
+                    wrapRow(
+                        listOf(
+                            smallChip(tr("Match my figure guide")) {
+                                modelPose = -1
+                                matchGuide()
+                                changeModel(now = true)
+                                rerender("model", ::modelPanel)
+                            },
+                        ),
+                    ),
+                )
+            }
+        }
+        if (modelShape == 6) {
+            val pictures = modelPictures(R.drawable.model_hands, HAND_POSES, modelHand) { index ->
+                modelHand = index
+                applyBody()
+                changeModel(now = true)
+                rerender("model", ::modelPanel)
+            }
+            gapped(tileGrid(pictures, columns = 5))
         }
         if (modelShape == 1 && document.face.size == FACE_POINTS * 2) {
             gapped(
@@ -3973,16 +4174,26 @@ class MainActivity : Activity(), ReferenceHost {
                 ),
             )
         }
-        fun slider(name: String, index: Int, low: Float, high: Float) {
-            addView(toolSlider(name, ((modelView[index] - low) / (high - low) * 100).roundToInt().coerceIn(0, 100)) {
+        gapped(label(tr(if (modelMoving) "Drag on the canvas to move it." else "Drag on the canvas to turn it."), 12f, MUTED_TEXT))
+        gapped(
+            segmented(listOf(tr("Turn"), tr("Move")), if (modelMoving) 1 else 0) {
+                modelMoving = it == 1
+                rerender("model", ::modelPanel)
+            },
+        )
+        fun slider(name: String, index: Int, low: Float, high: Float) =
+            toolSlider(name, ((modelView[index] - low) / (high - low) * 100).roundToInt().coerceIn(0, 100)) {
                 modelView[index] = low + (high - low) * it / 100f
                 changeModel()
-            })
-        }
-        slider(tr("Size"), 5, document.height * 0.1f, document.height * 1.6f)
-        slider(tr("Perspective"), 2, 0f, 1f)
-        slider(tr("Light from"), 6, 0f, (2 * PI).toFloat())
-        slider(tr("Light height"), 7, 0.1f, 1.45f)
+            }
+        fun pair(first: View, second: View) = addView(
+            LinearLayout(context).apply {
+                addView(first, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(second, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
+            },
+        )
+        pair(slider(tr("Size"), 5, document.height * 0.1f, document.height * 1.6f), slider(tr("Perspective"), 2, 0f, 1f))
+        pair(slider(tr("Light from"), 6, 0f, (2 * PI).toFloat()), slider(tr("Light height"), 7, 0.1f, 1.45f))
         gapped(
             segmented(listOf(tr("Shaded"), tr("Lines")), modelView[8].toInt()) {
                 modelView[8] = it.toFloat()
@@ -4127,6 +4338,7 @@ class MainActivity : Activity(), ReferenceHost {
     /** Bends the active layer with a 4 by 4 grid over its drawing. */
     internal fun startWarp() {
         val layer = activeLayer() ?: return
+        if (onAdjustment()) return
         closePanel()
         setEditingMask(false)
         canvas.act { engine ->
@@ -4253,6 +4465,7 @@ class MainActivity : Activity(), ReferenceHost {
 
     /** Copies the selection, or the whole layer, into the clipboard, then runs [then] if it held anything. */
     private fun copyPixels(cut: Boolean, merged: Boolean, then: () -> Unit = {}) {
+        if (!merged && onAdjustment()) return
         canvas.act { engine ->
             val copied = NativeEngine.copyToClipboard(engine, cut, merged)
             runOnUiThread {
@@ -4522,6 +4735,7 @@ class MainActivity : Activity(), ReferenceHost {
     }
 
     private fun openFilters() {
+        if (activeLayer()?.adjust != null) return openAdjustment()
         setEditingMask(false)
         closePanel()
         chooseFilter(filter)
@@ -4732,6 +4946,7 @@ class MainActivity : Activity(), ReferenceHost {
 
     internal fun startLiquify() {
         val layer = activeLayer() ?: return
+        if (onAdjustment()) return
         closePanel()
         setEditingMask(false)
         canvas.liquifyTool = 0
@@ -4803,6 +5018,7 @@ class MainActivity : Activity(), ReferenceHost {
 
     internal fun startTransform() {
         val layer = activeLayer() ?: return
+        if (onAdjustment()) return
         closePanel()
         setEditingMask(false)
         canvas.beginTransform(layer.id)
@@ -5328,16 +5544,16 @@ class MainActivity : Activity(), ReferenceHost {
         gapped(label(tr("Perspective"), 12f, MUTED_TEXT))
         addView(segmented(listOf(tr("Off"), tr("1 point"), tr("2 points"), tr("3 points")), document.perspective.size / 2) {
             setPerspectiveCount(it)
-        })
+        }.explainedOptions(tr("Perspective")))
         gapped(label(tr("Symmetry"), 12f, MUTED_TEXT))
-        addView(segmented(listOf(tr("Off"), "↔", "↕", "✛", "✺"), document.symmetry) { setSymmetry(it) })
+        addView(segmented(listOf(tr("Off"), "↔", "↕", "✛", "✺"), document.symmetry) { setSymmetry(it) }.explainedOptions(tr("Symmetry")))
         gapped(label(tr("Drawing assist"), 12f, MUTED_TEXT))
         addView(
             segmented(listOf(tr("Off"), tr("On")), if (preferences.getBoolean(ASSIST_KEY, false)) 1 else 0) {
                 preferences.edit().putBoolean(ASSIST_KEY, it == 1).apply()
                 applyAssist()
                 rerender("view", ::viewPanel)
-            },
+            }.explainedOptions(tr("Drawing assist")),
         )
         gapped(label(tr("Strokes follow the perspective, grid, or isometric guide."), 12f, MUTED_TEXT))
         gapped(label(tr("Light direction"), 12f, MUTED_TEXT))
@@ -5569,6 +5785,12 @@ class MainActivity : Activity(), ReferenceHost {
 
     internal val renameField get() = renameInput
 
+    internal fun barButtonForTest(key: String) = barButtons.getValue(key)
+
+    internal val pickedForTest get() = pickedLayers.toSet()
+
+    internal fun layerRowForTest(layer: LayerInfo) = layerRowIds.entries.first { it.value == layer.id }.key as LayerRowFrame
+
     internal fun setClip(layer: LayerInfo, clip: Boolean) {
         editLayers(structural = false) { layer.clip = clip }
     }
@@ -5600,6 +5822,7 @@ class MainActivity : Activity(), ReferenceHost {
     /** Adds a mask to the active layer. Any selection stays visible and the rest is hidden. */
     internal fun addMask() {
         val layer = activeLayer() ?: return
+        if (onAdjustment()) return
         if (layerSlots >= maxLayers) {
             say(tr("This canvas can hold %1 layers", maxLayers), long = true)
             return
@@ -5691,6 +5914,9 @@ class MainActivity : Activity(), ReferenceHost {
         canvas.act { engine -> returning.forEach { NativeEngine.markLayerDirty(engine, it) } }
         syncLayers(structural = true)
         refreshLayers()
+        if (panelKey == "adjustment") {
+            if (activeLayer()?.adjust != null) rerender("adjustment", ::adjustmentPanel) else closePanel()
+        }
     }
 
     private fun undoEdit() {
@@ -5727,6 +5953,7 @@ class MainActivity : Activity(), ReferenceHost {
         markUnsaved()
     }
 
+    internal fun closePanelForTest() = closePanel()
     internal val layerCount get() = document.layers.size
     internal val layerOrder get() = document.layers.map { it.id }
     internal val guideBody get() = document.body
@@ -6181,14 +6408,16 @@ class MainActivity : Activity(), ReferenceHost {
         val active = activeLayer()
         val header = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
+            if (pickingLayers) {
+                minimumHeight = dp(40)
+                addView(label(tr("Chosen layers: %1", pickedLayers.size), 16f), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(smallChip(tr("Done"), true) { stopPickingLayers() })
+                return@apply
+            }
             addView(label(tr("Layers"), 16f), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(
-                iconButton(R.drawable.ic_group, tr("Select layers")) {
-                    pickingLayers = !pickingLayers
-                    pickedLayers.clear()
-                    refreshLayers()
-                }.apply { if (pickingLayers) background = rounded(SURFACE_RAISED, 18) },
-            )
+            addView(iconButton(R.drawable.ic_check_layers, tr("Select layers")) { pickLayer(null) })
+            // In an animation every layer is a frame, so there's nothing below for it to change.
+            if (!document.animation) addView(iconButton(R.drawable.ic_adjust, tr("Add adjustment layer")) { addAdjustment() })
             addView(iconButton(R.drawable.ic_add, tr("Add layer")) { addLayer() })
         }
         addView(header)
@@ -6219,7 +6448,7 @@ class MainActivity : Activity(), ReferenceHost {
         }
         requestLayerThumbnails()
         val footer = when {
-            pickingLayers -> wrapRow(layerPickActions())
+            pickingLayers -> layerPickActions()
             active != null -> layerTools(active)
             else -> null
         }
@@ -6235,10 +6464,40 @@ class MainActivity : Activity(), ReferenceHost {
             isVerticalScrollBarEnabled = false
             addView(list)
             setOnScrollChangeListener { _, _, y, _, _ -> layerListScroll = y }
-            post { scrollTo(0, layerListScroll) }
+            post {
+                scrollTo(0, layerListScroll)
+                revealActiveLayer(this, list)
+            }
         }
         gapped(scroller)
         footer?.let { gapped(it) }
+    }
+
+    /** Scrolls just enough to show the layer you're on, when it changed or the panel just opened. */
+    private fun revealActiveLayer(scroller: ScrollView, list: LinearLayout) {
+        if (revealedLayer == document.activeLayer) return
+        revealedLayer = document.activeLayer
+        val row = (0 until list.childCount).map(list::getChildAt).firstOrNull { layerRowIds[it] == document.activeLayer } ?: return
+        val edge = dp(LAYER_ROW / 2)
+        if (row.top - edge < scroller.scrollY) {
+            scroller.scrollTo(0, max(0, row.top - edge))
+        } else if (row.bottom + edge > scroller.scrollY + scroller.height) {
+            scroller.scrollTo(0, row.bottom + edge - scroller.height)
+        }
+    }
+
+    /** Starts choosing several layers, with [layer] already chosen, or chooses or drops one more. */
+    internal fun pickLayer(layer: LayerInfo?) {
+        finishRename()
+        pickingLayers = true
+        layer?.let { if (!pickedLayers.remove(it.id)) pickedLayers.add(it.id) }
+        refreshLayers()
+    }
+
+    private fun stopPickingLayers() {
+        pickingLayers = false
+        pickedLayers.clear()
+        refreshLayers()
     }
 
     /** The active layer's opacity, blend, and tools, kept below the list. */
@@ -6264,13 +6523,35 @@ class MainActivity : Activity(), ReferenceHost {
                     },
                     LinearLayout.LayoutParams(0, -2, 1f),
                 )
-                addView(
-                    smallChip("${tr(BLEND_MODES[active.blend])} ▾") { }.apply {
-                        setOnClickListener { chooseBlend(this, active) }
-                    },
-                )
+                if (active.adjust == null) {
+                    addView(
+                        smallChip("${tr(BLEND_MODES[active.blend])} ▾") { }.apply {
+                            setOnClickListener { chooseBlend(this, active) }
+                        },
+                    )
+                }
             },
         )
+        if (active.adjust != null) {
+            gapped(
+                tileGrid(
+                    listOf(
+                        iconTile(R.drawable.ic_adjust, tr("Edit")) { openAdjustment() },
+                        iconTile(R.drawable.ic_clip, tr("Clip"), active.clip) {
+                            setClip(active, !active.clip)
+                            refreshLayers()
+                        },
+                        iconTile(R.drawable.ic_duplicate, tr("Duplicate")) { duplicateLayer(active) },
+                        iconTile(R.drawable.ic_merge, tr("Merge")) { mergeDown(active) },
+                        iconTile(R.drawable.ic_group, if (active.groupId != 0) tr("Ungroup") else tr("Group")) { toggleGroup(active) },
+                        iconTile(R.drawable.ic_trash, tr("Delete")) { deleteLayer(active) },
+                    ),
+                    columns = 6,
+                ),
+            )
+            gapped(label(tr("Paint on it to hide the effect. Erase to bring it back."), 12f, MUTED_TEXT))
+            return@apply
+        }
         gapped(
             tileGrid(
                 listOf(
@@ -6291,15 +6572,10 @@ class MainActivity : Activity(), ReferenceHost {
                         setClip(active, !active.clip)
                         refreshLayers()
                     },
+                    iconTile(R.drawable.ic_lock, tr("Lock"), active.alphaLock) { toggleAlphaLock(active) },
                     iconTile(R.drawable.ic_duplicate, tr("Duplicate")) { duplicateLayer(active) },
                     iconTile(R.drawable.ic_merge, tr("Merge")) { mergeDown(active) },
                     iconTile(R.drawable.ic_group, if (active.groupId != 0) tr("Ungroup") else tr("Group")) { toggleGroup(active) },
-                    iconTile(R.drawable.ic_references, tr("Import")) {
-                        startActivityForResult(
-                            Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),
-                            PICK_LAYER_IMAGE,
-                        )
-                    },
                     iconTile(R.drawable.ic_trash, tr("Delete")) { deleteLayer(active) },
                 ),
                 columns = 6,
@@ -6322,9 +6598,22 @@ class MainActivity : Activity(), ReferenceHost {
         }
         if (active.text != null) extras += smallChip(tr("Edit text")) { askForText(active) }
         if (document.layers.count { it.visible } >= 2) extras += smallChip(tr("Merge visible")) { mergeVisible() }
-        extras += smallChip(tr("Reference"), active.reference) { toggleReference(active) }
-        if (extras.isNotEmpty()) gapped(wrapRow(extras))
+        extras += smallChip(tr("Reference"), active.reference) { toggleReference(active) }.explained(tr("Reference"))
+        extras += smallChip(tr("Import")) {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),
+                PICK_LAYER_IMAGE,
+            )
+        }
+        gapped(wrapRow(extras))
         if (editingMask) gapped(label(tr("Painting on the mask. Tap Mask to return to the layer."), 12f, ACCENT))
+    }
+
+    /** With transparency locked, paint only lands where the layer already has some. */
+    private fun toggleAlphaLock(layer: LayerInfo) {
+        editLayers(structural = false) { layer.alphaLock = !layer.alphaLock }
+        syncAlphaLock()
+        refreshLayers()
     }
 
     /**
@@ -6338,51 +6627,50 @@ class MainActivity : Activity(), ReferenceHost {
         refreshLayers()
     }
 
-    private fun layerPickActions(): List<View> {
+    private fun layerPickActions(): View {
         val picked = document.layers.filter { it.id in pickedLayers }
-        fun finish() {
-            pickingLayers = false
-            pickedLayers.clear()
-            refreshLayers()
-        }
-        val actions = arrayListOf<View>(smallChip(tr("Done")) { finish() })
-        if (picked.isEmpty()) return actions
-        actions += smallChip(tr("Group")) {
-            val id = document.nextGroupId++
-            editLayers {
-                document.groups.add(LayerGroup(id, tr("Group %1", id)))
-                picked.forEach { it.groupId = id }
-            }
-            finish()
-        }
-        actions += smallChip(tr("Show or hide")) {
-            val visible = picked.none { it.visible }
-            editLayers(structural = false) { picked.forEach { it.visible = visible } }
-            refreshLayers()
-        }
-        actions += smallChip(tr("Merge")) {
-            val places = picked.map(document.layers::indexOf).sorted()
-            if (places.last() - places.first() != places.size - 1) {
-                say(tr("Pick layers next to each other"))
-            } else {
-                picked.drop(1).reversed().forEach(::mergeDown)
-                finish()
-            }
-        }
-        actions += smallChip(tr("Delete")) {
-            if (picked.size >= document.layers.size) {
-                say(tr("An artwork needs at least one layer"))
-            } else {
-                setEditingMask(false)
-                editLayers {
-                    val first = document.layers.indexOf(picked.first())
-                    document.layers.removeAll(picked.toSet())
-                    document.activeLayer = document.layers[max(0, first - 1)].id
-                }
-                finish()
-            }
-        }
-        return actions
+        if (picked.isEmpty()) return label(tr("Tap the layers you want."), 12f, MUTED_TEXT)
+        val hide = picked.any { it.visible }
+        return tileGrid(
+            listOf(
+                iconTile(R.drawable.ic_group, tr("Group")) {
+                    val id = document.nextGroupId++
+                    editLayers {
+                        document.groups.add(LayerGroup(id, tr("Group %1", id)))
+                        picked.forEach { it.groupId = id }
+                    }
+                    stopPickingLayers()
+                },
+                iconTile(if (hide) R.drawable.ic_hidden else R.drawable.ic_visible, if (hide) tr("Hide") else tr("Show")) {
+                    editLayers(structural = false) { picked.forEach { it.visible = !hide } }
+                    refreshLayers()
+                },
+                iconTile(R.drawable.ic_merge, tr("Merge")) {
+                    val places = picked.map(document.layers::indexOf).sorted()
+                    if (places.last() - places.first() != places.size - 1) {
+                        say(tr("Pick layers next to each other"))
+                    } else if (document.layers[places.first()].adjust != null) {
+                        say(tr("The lowest layer only changes color, so there's nothing to merge into."))
+                    } else {
+                        picked.drop(1).reversed().forEach(::mergeDown)
+                        stopPickingLayers()
+                    }
+                },
+                iconTile(R.drawable.ic_trash, tr("Delete")) {
+                    if (picked.size >= document.layers.size) {
+                        say(tr("An artwork needs at least one layer"))
+                    } else {
+                        setEditingMask(false)
+                        editLayers {
+                            val first = document.layers.indexOf(picked.first())
+                            document.layers.removeAll(picked.toSet())
+                            document.activeLayer = document.layers[max(0, first - 1)].id
+                        }
+                        stopPickingLayers()
+                    }
+                },
+            ),
+        )
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -6567,18 +6855,32 @@ class MainActivity : Activity(), ReferenceHost {
             scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = tr("%1 preview", layer.name)
         }
-        layerPreviews[layer.id]?.let(thumbnail::setImageBitmap)
-        layerThumbnails[layer.id] = thumbnail
+        val adjust = layer.adjust
+        if (adjust != null) {
+            // An adjustment has no picture of its own: it shows what it does, and a tap opens it.
+            thumbnail.background = rounded(SURFACE, 4)
+            thumbnail.scaleType = ImageView.ScaleType.CENTER_INSIDE
+            thumbnail.setImageResource(filterIcon(ADJUSTMENT_KINDS.first { it.id == adjust.kind }))
+            thumbnail.contentDescription = tr("Edit %1", layer.name)
+        } else {
+            layerPreviews[layer.id]?.let(thumbnail::setImageBitmap)
+            layerThumbnails[layer.id] = thumbnail
+        }
         thumbnail.setOnClickListener {
             finishRename()
-            toggleSolo(layer)
+            if (adjust != null) {
+                selectLayer(layer)
+                openAdjustment()
+            } else {
+                toggleSolo(layer)
+            }
         }
         val handle = ImageView(this).apply {
             setImageResource(R.drawable.ic_handle)
             contentDescription = tr("Reorder %1", layer.name)
             setPadding(dp(6), dp(10), dp(6), dp(10))
         }
-        val row = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             val highlighted = if (pickingLayers) layer.id in pickedLayers else selected
             background = rounded(if (highlighted) ACCENT else SURFACE_RAISED, 10)
@@ -6591,10 +6893,6 @@ class MainActivity : Activity(), ReferenceHost {
                     selectLayer(layer)
                 }
                 refreshLayers()
-            }
-            setOnLongClickListener {
-                startRename(layer)
-                true
             }
             // A two-finger tap on the row changes its opacity by sliding on the canvas.
             var twoFingers = 0L
@@ -6617,13 +6915,8 @@ class MainActivity : Activity(), ReferenceHost {
                 if (renamingLayer == layer.id) renameField(layer) else layerName(layer, selected),
                 LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) },
             )
-            addView(
-                iconButton(if (layer.alphaLock) R.drawable.ic_lock else R.drawable.ic_unlock, tr("Lock transparency")) {
-                    editLayers(structural = false) { layer.alphaLock = !layer.alphaLock }
-                    syncAlphaLock()
-                    refreshLayers()
-                },
-            )
+            // The lock sits with the layer's tools, and shows here only while it's on.
+            if (layer.alphaLock) addView(iconButton(R.drawable.ic_lock, tr("Lock transparency")) { toggleAlphaLock(layer) })
             addView(
                 iconButton(if (layer.visible) R.drawable.ic_visible else R.drawable.ic_hidden, tr("Show or hide %1", layer.name)) {
                     editLayers(structural = false) { layer.visible = !layer.visible }
@@ -6631,29 +6924,55 @@ class MainActivity : Activity(), ReferenceHost {
                 },
             )
         }
+        val actions = LinearLayout(this).apply {
+            fun action(icon: Int, name: String, color: Int, run: () -> Unit) = addView(
+                iconButton(icon, name) { run() }.apply { background = rounded(color, 10) },
+                LinearLayout.LayoutParams(dp(52), -1).apply { marginStart = dp(LAYER_GAP) },
+            )
+            action(R.drawable.ic_duplicate, tr("Duplicate"), COCOA) { duplicateLayer(layer) }
+            action(R.drawable.ic_trash, tr("Delete"), DELETE_COLOR) { deleteLayer(layer) }
+            layoutParams = FrameLayout.LayoutParams(-2, -1, Gravity.END)
+        }
+        val pickMark = ImageView(this).apply {
+            setImageResource(R.drawable.ic_check_layers)
+            scaleType = ImageView.ScaleType.CENTER
+            layoutParams = FrameLayout.LayoutParams(dp(56), -1, Gravity.START)
+        }
+        val row = LayerRowFrame(this, content, actions, pickMark, dp(38))
         var startY = 0f
         var scrolled = 0
+        fun lift(rawY: Float) {
+            startY = rawY
+            scrolled = 0
+            row.parent?.requestDisallowInterceptTouchEvent(true)
+            row.alpha = 0.8f
+            row.elevation = dp(4).toFloat()
+        }
+        fun carry(rawY: Float) {
+            scrolled += scrollWhileCarrying(list, rawY)
+            row.translationY = rawY - startY + scrolled
+            makeRoom(list, listOf(row), row.translationY)
+        }
+        fun drop(rawY: Float, dropped: Boolean) {
+            val shift = rawY - startY + scrolled
+            // The panel is rebuilt after this touch is delivered, not while the row being
+            // dragged still holds it, which the scroll view can't take.
+            handler.post { if (dropped) dropLayerRow(list, layer, row, shift) else refreshLayers() }
+        }
+        row.gestures = renamingLayer != layer.id
+        row.canOpen = !pickingLayers
+        row.onTouch = { openLayerRow?.takeIf { it !== row }?.close() }
+        row.onOpen = { openLayerRow = row }
+        row.onPick = { handler.post { pickLayer(layer) } }
+        row.onHold = { handler.post { startRename(layer) } }
+        row.onCarryStart = ::lift
+        row.onCarry = ::carry
+        row.onCarryEnd = ::drop
         handle.setOnTouchListener { _, event ->
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    startY = event.rawY
-                    scrolled = 0
-                    row.parent.requestDisallowInterceptTouchEvent(true)
-                    row.alpha = 0.8f
-                    row.elevation = dp(4).toFloat()
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    scrolled += scrollWhileCarrying(list, event.rawY)
-                    row.translationY = event.rawY - startY + scrolled
-                    makeRoom(list, listOf(row), row.translationY)
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    val shift = event.rawY - startY + scrolled
-                    val dropped = event.actionMasked == MotionEvent.ACTION_UP
-                    // The panel is rebuilt after this touch is delivered, not while the row being
-                    // dragged still holds it, which the scroll view can't take.
-                    handler.post { if (dropped) dropLayerRow(list, layer, row, shift) else refreshLayers() }
-                }
+                MotionEvent.ACTION_DOWN -> lift(event.rawY)
+                MotionEvent.ACTION_MOVE -> carry(event.rawY)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> drop(event.rawY, event.actionMasked == MotionEvent.ACTION_UP)
             }
             true
         }
@@ -6728,12 +7047,16 @@ class MainActivity : Activity(), ReferenceHost {
         label(if (layer.maskId != 0) "◐ ${layer.name}" else layer.name).let { name ->
             name.maxLines = 1
             name.ellipsize = android.text.TextUtils.TruncateAt.END
-            val detail = listOfNotNull(BLEND_MODES[layer.blend].takeIf { layer.blend != 0 }?.let { tr(it) }, tr("Reference").takeIf { layer.reference })
+            val detail = listOfNotNull(
+                BLEND_MODES[layer.blend].takeIf { layer.blend != 0 }?.let { tr(it) },
+                "${(layer.opacity * 100).roundToInt()}%".takeIf { layer.opacity < 0.995f },
+                tr("Reference").takeIf { layer.reference },
+            )
             if (detail.isEmpty()) {
                 name.setPadding(0, dp(12), 0, dp(12))
                 return@let name
             }
-            // A quiet second line names the blend, so you don't have to open the layer to see it.
+            // A quiet second line sums up the layer, so you don't have to open it to know.
             column().apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(6), 0, dp(6))
@@ -6759,10 +7082,6 @@ class MainActivity : Activity(), ReferenceHost {
                         refreshLayers()
                     }
                 }
-            }
-            setOnLongClickListener {
-                startRename(layer)
-                true
             }
         }
 
@@ -6884,6 +7203,10 @@ class MainActivity : Activity(), ReferenceHost {
             return
         }
         val below = document.layers[index - 1]
+        if (below.adjust != null) {
+            say(tr("The layer below only changes color. Merge that one down first."))
+            return
+        }
         setEditingMask(false)
         canvas.act { NativeEngine.mergeLayerDown(it, layer.id, below.id) }
         editLayers(pixels = true) {
@@ -6899,6 +7222,10 @@ class MainActivity : Activity(), ReferenceHost {
         val visible = document.layers.filter { it.visible }
         if (visible.size < 2) {
             say(tr("Show at least two layers to merge them"))
+            return
+        }
+        if (visible.first().adjust != null) {
+            say(tr("The lowest layer only changes color, so there's nothing to merge into."))
             return
         }
         // Hidden layers between them don't change the picture, so the visible ones gather together first.
@@ -7135,7 +7462,7 @@ class MainActivity : Activity(), ReferenceHost {
                 },
             )
         }
-        choice(tr("Draw"), listOf(tr("Figures"), tr("Heads"), tr("Forms")), poseSubject) { poseSubject = it }
+        choice(tr("Draw"), listOf(tr("Figures"), tr("Heads"), tr("Hands"), tr("Forms")), poseSubject) { poseSubject = it }
         choice(tr("Time for each"), listOf(tr("30 s"), tr("1 min"), tr("2 min"), tr("5 min")), POSE_TIMES.indexOf(poseSeconds)) { poseSeconds = POSE_TIMES[it] }
         choice(tr("New layer for each"), listOf(tr("Off"), tr("On")), if (poseLayers) 1 else 0) { poseLayers = it == 1 }
         gapped(
@@ -7243,6 +7570,7 @@ class MainActivity : Activity(), ReferenceHost {
         val view = pose.view(POSE_SIZE)
         modelRenderer.execute {
             NativeEngine.modelShape(pose.shape)
+            NativeEngine.modelBody(pose.body, pose.hand)
             pose.joints?.let { NativeEngine.modelPose(it) }
             val pixels = java.nio.ByteBuffer.allocateDirect(POSE_SIZE * POSE_SIZE * 4).order(ByteOrder.nativeOrder())
             NativeEngine.modelRender(view, POSE_SIZE, POSE_SIZE, pixels)
@@ -7730,17 +8058,38 @@ class MainActivity : Activity(), ReferenceHost {
 
     private fun stickerLayers() = document.layers.filter { it.visible && !it.sticker && document.groups.none { group -> group.id == it.groupId && !group.visible } }
 
+    private data class StickerLayer(val id: Int, val opacity: Float, val adjusts: Boolean)
+
+    /** Lays an adjustment's picture over the art drawn so far, only where there's art. */
+    private fun recolorSticker(painter: android.graphics.Canvas, engine: Long, id: Int, opacity: Float, width: Int, height: Int) {
+        val pixels = ArtworkStore.pixelBuffer(width, height)
+        NativeEngine.readAdjustedLayer(engine, id, width, height, true, pixels)
+        pixels.rewind()
+        val picture = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        picture.copyPixelsFromBuffer(pixels)
+        val paint = android.graphics.Paint().apply {
+            alpha = (opacity * 255).toInt()
+            xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_ATOP)
+        }
+        painter.drawBitmap(picture, 0f, 0f, paint)
+        picture.recycle()
+    }
+
     /** Reads a small copy of the drawing once, so the border slider can answer right away. */
     internal fun openStickerPanel() {
         val longest = max(document.width, document.height)
         val width = max(1, document.width * STICKER_SIDE / longest)
         val height = max(1, document.height * STICKER_SIDE / longest)
-        val layers = stickerLayers().map { it.id to it.opacity }
+        val layers = stickerLayers().map { StickerLayer(it.id, it.opacity, it.adjust != null) }
         canvas.snapshot { engine ->
             val art = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val painter = android.graphics.Canvas(art)
             val alpha = ByteArray(width * height)
-            layers.forEach { (id, opacity) ->
+            layers.forEach { (id, opacity, adjusts) ->
+                if (adjusts) {
+                    recolorSticker(painter, engine, id, opacity, width, height)
+                    return@forEach
+                }
                 val pixels = ArtworkStore.pixelBuffer(width, height)
                 NativeEngine.readLayerThumbnail(engine, id, width, height, pixels)
                 pixels.rewind()
@@ -7903,7 +8252,7 @@ class MainActivity : Activity(), ReferenceHost {
         val height = document.height
         val name = tr("%1 sticker", document.name)
         val radius = stickerRadius()
-        val layers = stickerLayers().map { it.id to it.opacity }
+        val layers = stickerLayers().map { StickerLayer(it.id, it.opacity, it.adjust != null) }
         closePanel()
         say(tr("Making your sticker"))
         saver.execute {
@@ -7912,7 +8261,13 @@ class MainActivity : Activity(), ReferenceHost {
             val painter = android.graphics.Canvas(page)
             paintSticker(painter, shape, stickerWidth, stickerHeight, width, height)
             canvas.snapshot { engine ->
-                layers.forEach { (id, opacity) ->
+                // The art gathers on its own, so an adjustment never recolors the border.
+                val art = painter.saveLayer(null, null)
+                layers.forEach { (id, opacity, adjusts) ->
+                    if (adjusts) {
+                        recolorSticker(painter, engine, id, opacity, width, height)
+                        return@forEach
+                    }
                     val pixels = ArtworkStore.pixelBuffer(width, height)
                     NativeEngine.readLayerThumbnail(engine, id, width, height, pixels)
                     pixels.rewind()
@@ -7921,6 +8276,7 @@ class MainActivity : Activity(), ReferenceHost {
                     painter.drawBitmap(layer, 0f, 0f, android.graphics.Paint().apply { this.alpha = (opacity * 255).toInt() })
                     layer.recycle()
                 }
+                painter.restoreToCount(art)
                 val pixels = ArtworkStore.pixelBuffer(width, height)
                 page.copyPixelsToBuffer(pixels)
                 page.recycle()
@@ -8002,7 +8358,7 @@ class MainActivity : Activity(), ReferenceHost {
     /** Turns the hue of every layer. One undo restores them all. */
     internal fun applyColorVariant(turn: Float) {
         closePanel()
-        val ids = document.layers.map { it.id }
+        val ids = document.layers.filter { it.adjust == null }.map { it.id }
         val target = paintTarget()
         val values = floatArrayOf(turn, 1f, 0f, 0f, 0f, 0f)
         canvas.act { engine ->
@@ -8112,7 +8468,12 @@ class MainActivity : Activity(), ReferenceHost {
         canvas.snapshot { engine ->
             val parts = layers.map { layer ->
                 val pixels = ArtworkStore.pixelBuffer(width, height)
-                NativeEngine.readLayer(engine, layer.id, pixels)
+                // Other apps don't have every adjustment, so each one goes out as the picture it makes.
+                if (layer.adjust != null) {
+                    NativeEngine.readAdjustedLayer(engine, layer.id, width, height, false, pixels)
+                } else {
+                    NativeEngine.readLayer(engine, layer.id, pixels)
+                }
                 if (layer.maskId != 0 && layer.maskEnabled) {
                     val mask = ArtworkStore.pixelBuffer(width, height)
                     NativeEngine.readLayer(engine, layer.maskId, mask)

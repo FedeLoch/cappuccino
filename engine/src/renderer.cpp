@@ -268,7 +268,7 @@ void main() {
 // Kinds: 1 blur, 2 motion blur, 3 sharpen, 4 noise, 5 gradient map, 6 levels, 7 depth fade, 8 light,
 // 9 curves, 10 color balance, 11 recolor, 12 bloom, 13 halftone, 14 chromatic, 15 glitch, 16 zoom,
 // 17 lamp, 18 rim light, 19 light rays, 20 cast shadow, 21 time of day, 22 paper, 23 impasto,
-// 24 watercolor.
+// 24 watercolor, 25 hue and saturation.
 constexpr char kEffectFragment[] = R"(#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -285,6 +285,16 @@ uniform sampler2D uPaper;
 uniform vec3 uColor;
 // Curves: red, green, and blue each map one channel; alpha maps all three first.
 uniform sampler2D uCurves;
+// 0 filters the layer. The rest are for an adjustment layer: 1 recolors what's drawn under it, 2 the
+// layer it merges into, and 3 gives the recolored picture as paint. uHide is then its own pixels.
+uniform int uStage;
+uniform float uOpacity;
+uniform sampler2D uDest;
+uniform vec2 uDestOrigin;
+uniform sampler2D uClip;
+uniform float uUseClip;
+uniform sampler2D uClipHide;
+uniform float uUseClipHide;
 out vec4 fragColor;
 const int kSamples = 48;
 float curve(sampler2D table, float value, int channel) {
@@ -629,6 +639,10 @@ vec4 effect(vec4 source) {
         vec3 target = hsvOf(uColor);
         vec3 swapped = rgbOf(vec3(target.x, mix(hsv.y, target.y, 0.7), hsv.z));
         color = mix(color, swapped, picked * uValues.z);
+    } else if (uKind == 25) {
+        // Hue and saturation: a turn of the wheel, a multiplier, and a push of brightness.
+        vec3 hsv = hsvOf(color);
+        color = rgbOf(vec3(fract(hsv.x + uValues.x), clamp(hsv.y * uValues.y, 0.0, 1.0), clamp(hsv.z + uValues.z, 0.0, 1.0)));
     } else if (uKind == 9) {
         vec3 all = vec3(curve(uCurves, color.r, 3), curve(uCurves, color.g, 3), curve(uCurves, color.b, 3));
         color = vec3(curve(uCurves, all.r, 0), curve(uCurves, all.g, 1), curve(uCurves, all.b, 2));
@@ -636,6 +650,14 @@ vec4 effect(vec4 source) {
     return vec4(clamp(color, 0.0, 1.0) * source.a, source.a);
 }
 void main() {
+    if (uStage > 0) {
+        vec4 below = uStage == 2 ? texture(uTexture, vUv) : vec4(texelFetch(uDest, ivec2(gl_FragCoord.xy - uDestOrigin), 0).rgb, 1.0);
+        float strength = uOpacity * (1.0 - texture(uHide, vUv).a);
+        strength *= mix(1.0, texture(uClip, vUv).a, uUseClip) * (1.0 - uUseClipHide * texture(uClipHide, vUv).a);
+        vec4 changed = effect(below);
+        fragColor = uStage == 3 ? vec4(changed.rgb * strength, strength) : mix(below, changed, strength);
+        return;
+    }
     vec4 source = texture(uTexture, vUv);
     float amount = 1.0;
     if (uUseMask > 0.5) amount = texelFetch(uMask, ivec2(gl_FragCoord.xy), 0).r;
@@ -1173,6 +1195,14 @@ Renderer::Renderer(int canvasWidth, int canvasHeight) : width_(canvasWidth), hei
     glUniform1i(glGetUniformLocation(effectProgram_, "uHide"), kHideUnit);
     glUniform1i(glGetUniformLocation(effectProgram_, "uCurves"), kCurvesUnit);
     glUniform1i(glGetUniformLocation(effectProgram_, "uPaper"), kPaperUnit);
+    glUniform1i(glGetUniformLocation(effectProgram_, "uDest"), kDestUnit);
+    glUniform1i(glGetUniformLocation(effectProgram_, "uClip"), 1);
+    glUniform1i(glGetUniformLocation(effectProgram_, "uClipHide"), kClipHideUnit);
+    effectStage_ = glGetUniformLocation(effectProgram_, "uStage");
+    effectOpacity_ = glGetUniformLocation(effectProgram_, "uOpacity");
+    effectDestOrigin_ = glGetUniformLocation(effectProgram_, "uDestOrigin");
+    effectUseClip_ = glGetUniformLocation(effectProgram_, "uUseClip");
+    effectUseClipHide_ = glGetUniformLocation(effectProgram_, "uUseClipHide");
     {
         // Starts straight: every value maps to itself.
         uint8_t straight[256 * 4];
@@ -1290,6 +1320,7 @@ Renderer::~Renderer() {
     for (Layer& layer : layers_) {
         glDeleteFramebuffers(1, &layer.fbo);
         glDeleteTextures(1, &layer.texture);
+        glDeleteTextures(1, &layer.adjustCurves);
     }
     glDeleteFramebuffers(1, &shadowFbo_);
     glDeleteTextures(1, &shadowTexture_);
@@ -1320,15 +1351,19 @@ void Renderer::createMask(int layerId, int maskId) {
     const GLint target = currentFramebuffer();
     createLayer(maskId);
     setLayerMask(layerId, maskId, true);
-    if (selectionActive_) {
-        std::vector<uint8_t> pixels(static_cast<size_t>(width_) * height_ * 4, 0);
-        for (size_t index = 0; index < selection_.size(); ++index) {
-            pixels[index * 4 + 3] = 255 - selection_[index];
-        }
-        writeLayer(maskId, pixels.data());
-        findLayer(maskId)->dirtyArea = {0, 0, width_, height_};
-    }
+    hideOutsideSelection(maskId);
     glBindFramebuffer(GL_FRAMEBUFFER, target);
+}
+
+void Renderer::hideOutsideSelection(int id) {
+    Layer* layer = findLayer(id);
+    if (!layer || !selectionActive_) return;
+    std::vector<uint8_t> pixels(static_cast<size_t>(width_) * height_ * 4, 0);
+    for (size_t index = 0; index < selection_.size(); ++index) {
+        pixels[index * 4 + 3] = 255 - selection_[index];
+    }
+    writeLayer(id, pixels.data());
+    layer->dirtyArea = {0, 0, width_, height_};
 }
 
 void Renderer::setLayerMask(int id, int maskId, bool enabled) {
@@ -1389,6 +1424,7 @@ void Renderer::deleteLayer(int id) {
     if (!layer) return;
     glDeleteFramebuffers(1, &layer->fbo);
     glDeleteTextures(1, &layer->texture);
+    glDeleteTextures(1, &layer->adjustCurves);
     layers_.erase(layers_.begin() + (layer - layers_.data()));
     clearLayerHistory(id);
     if (activeLayer_ == id) activeLayer_ = 0;
@@ -1433,6 +1469,21 @@ void Renderer::mergeLayerDown(int id, int belowId) {
 
     pushFullHistory(*lower);
     if (lower->maskEnabled && findLayer(lower->maskId)) bakeMask(*lower);
+
+    if (upper->adjustKind > 0) {
+        const float wholeCanvas[16] = {2.0f / width_, 0, 0, 0, 0, 2.0f / height_, 0, 0,
+                                       0,             0, 1, 0, -1, -1,            0, 1};
+        glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
+        glViewport(0, 0, width_, height_);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, lower->texture);
+        glBindVertexArray(canvasVao_);
+        drawAdjustment(wholeCanvas, *upper, nullptr, AdjustStage::kMerge);
+        glBindVertexArray(0);
+        replaceLayerFromShadow(*lower);
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        return;
+    }
 
     const float toCanvas[16] = {2.0f / width_, 0, 0, 0, 0, 2.0f / height_, 0, 0,
                                 0,             0, 1, 0, -1, -1,            0, 1};
@@ -1908,6 +1959,106 @@ void Renderer::setCurves(const uint8_t* table) {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RGBA, GL_UNSIGNED_BYTE, table);
     glActiveTexture(GL_TEXTURE0);
+}
+
+void Renderer::setLayerAdjustment(int id, int kind, const float* values, const float* color,
+                                  const uint8_t* table) {
+    Layer* layer = findLayer(id);
+    if (!layer) return;
+    layer->adjustKind = kind;
+    if (kind <= 0) return;
+    std::memcpy(layer->adjustValues, values, sizeof(layer->adjustValues));
+    std::memcpy(layer->adjustColor, color, sizeof(layer->adjustColor));
+    if (!table) return;
+    glActiveTexture(GL_TEXTURE0 + kCurvesUnit);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    if (layer->adjustCurves == 0) {
+        glGenTextures(1, &layer->adjustCurves);
+        glBindTexture(GL_TEXTURE_2D, layer->adjustCurves);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, table);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    } else {
+        glBindTexture(GL_TEXTURE_2D, layer->adjustCurves);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RGBA, GL_UNSIGNED_BYTE, table);
+    }
+    // The Curves filter's own preview expects its table here.
+    glBindTexture(GL_TEXTURE_2D, curvesTexture_);
+    glActiveTexture(GL_TEXTURE0);
+}
+
+bool Renderer::hasAdjustments() const {
+    return std::any_of(layers_.begin(), layers_.end(), [](const Layer& layer) {
+        return layer.adjustKind > 0 && layer.visible && !layer.isMask;
+    });
+}
+
+// Draws an adjustment layer over what it recolors, which is bound to texture 0 when merging. Its own
+// pixels, and those of the base it clips to, say where it shows.
+void Renderer::drawAdjustment(const float* matrix, const Layer& layer, const Layer* base,
+                              AdjustStage stage) {
+    int origin[2] = {0, 0};
+    if (stage != AdjustStage::kMerge) copyBelow(origin);
+    glUseProgram(effectProgram_);
+    glUniformMatrix4fv(effectMatrix_, 1, GL_FALSE, matrix);
+    glUniform2f(effectSize_, static_cast<float>(width_), static_cast<float>(height_));
+    glUniform1i(effectKind_, layer.adjustKind);
+    glUniform4fv(effectValues_, 1, layer.adjustValues);
+    glUniform4fv(effectMore_, 1, layer.adjustValues + 4);
+    glUniform3fv(effectColor_, 1, layer.adjustColor);
+    glUniform1i(effectStage_, static_cast<int>(stage));
+    glUniform1f(effectOpacity_, layer.opacity);
+    glUniform2f(effectDestOrigin_, static_cast<float>(origin[0]), static_cast<float>(origin[1]));
+    glUniform1f(effectUseClip_, base ? 1.0f : 0.0f);
+    useHide(base, kClipHideUnit, effectUseClipHide_);
+    if (base) {
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, base->texture);
+    }
+    if (layer.adjustCurves != 0) {
+        glActiveTexture(GL_TEXTURE0 + kCurvesUnit);
+        glBindTexture(GL_TEXTURE_2D, layer.adjustCurves);
+    }
+    glActiveTexture(GL_TEXTURE0 + kHideUnit);
+    glBindTexture(GL_TEXTURE_2D, layer.texture);
+    glDisable(GL_BLEND);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    // WebGL refuses to paint on a layer whose texture stays bound.
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0 + kCurvesUnit);
+    glBindTexture(GL_TEXTURE_2D, curvesTexture_);
+    glActiveTexture(GL_TEXTURE0);
+    glUniform1i(effectStage_, 0);
+}
+
+// Copies what's drawn so far, so a shader can blend with it.
+void Renderer::copyBelow(int* origin) {
+    GLint viewport[4];
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    glActiveTexture(GL_TEXTURE0 + kDestUnit);
+    glBindTexture(GL_TEXTURE_2D, destTexture_);
+    glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, viewport[0], viewport[1], viewport[2], viewport[3], 0);
+    glActiveTexture(GL_TEXTURE0);
+    origin[0] = viewport[0];
+    origin[1] = viewport[1];
+}
+
+void Renderer::readAdjustedLayer(int id, int width, int height, bool clipped, void* pixels) {
+    Layer* layer = findLayer(id);
+    if (!layer || layer->adjustKind <= 0) return;
+    const bool visible = layer->visible;
+    const float opacity = layer->opacity;
+    // The layer it becomes carries its own opacity and whether it shows.
+    layer->visible = true;
+    layer->opacity = 1.0f;
+    paintedAdjustment_ = id;
+    paintClipped_ = clipped;
+    readComposite(width, height, pixels);
+    paintedAdjustment_ = 0;
+    layer->visible = visible;
+    layer->opacity = opacity;
 }
 
 void Renderer::useFilter(const float* matrix, bool preview, const Layer& layer) {
@@ -2718,9 +2869,24 @@ void Renderer::drawCanvas(const float* matrix) {
     const Layer* base = nullptr;
     for (const Layer& layer : layers_) {
         if (layer.isMask) continue;
-        if (!layer.clip) base = &layer;
+        // An adjustment has no paint of its own to clip to, so layers above it look past it.
+        if (!layer.clip && layer.adjustKind <= 0) base = &layer;
         const bool clipped = layer.clip && base != nullptr;
-        if (!layer.visible || (clipped && !base->visible)) continue;
+        const bool asPaint = layer.id == paintedAdjustment_ && paintedAdjustment_ != 0;
+        if (!asPaint && (!layer.visible || (clipped && !base->visible))) continue;
+        if (layer.adjustKind > 0) {
+            drawAdjustment(matrix, layer, clipped && (!asPaint || paintClipped_) ? base : nullptr, asPaint ? AdjustStage::kPaint : AdjustStage::kOver);
+            glUseProgram(canvasProgram_);
+            glEnable(GL_BLEND);
+            if (asPaint) break;
+            if (gradientActive_ && layer.id == activeLayer_) {
+                drawGradient(matrix);
+                glUseProgram(canvasProgram_);
+                glEnable(GL_BLEND);
+                glBindVertexArray(canvasVao_);
+            }
+            continue;
+        }
         // The canvas stays opaque: the paper's alpha is kept whatever the blend, since the fast
         // stroke preview is shown over the rest of the screen and would let it show through.
         blendMatte_ = 0.0f;
@@ -2758,14 +2924,9 @@ void Renderer::drawCanvas(const float* matrix) {
                                (liquify_ && layer.id == liquifyLayer_);
         const bool readsBelow = !ownShader && static_cast<int>(layer.blend) >= static_cast<int>(BlendMode::kOverlay);
         if (readsBelow) {
-            // Copies what's drawn so far, so the shader can blend with it.
-            GLint viewport[4];
-            glGetIntegerv(GL_VIEWPORT, viewport);
-            glActiveTexture(GL_TEXTURE0 + kDestUnit);
-            glBindTexture(GL_TEXTURE_2D, destTexture_);
-            glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, viewport[0], viewport[1], viewport[2], viewport[3], 0);
-            glActiveTexture(GL_TEXTURE0);
-            glUniform2f(canvasDestOrigin_, static_cast<float>(viewport[0]), static_cast<float>(viewport[1]));
+            int origin[2];
+            copyBelow(origin);
+            glUniform2f(canvasDestOrigin_, static_cast<float>(origin[0]), static_cast<float>(origin[1]));
             glUniform1i(canvasMode_, static_cast<int>(layer.blend));
             glDisable(GL_BLEND);
         }
@@ -2863,14 +3024,16 @@ void Renderer::drawFront(const float* projection, const float* view, int bufferW
     stamps_.clear();
     for (int i = 0; i < sampleCount; ++i) stroke_->add(samples[i], stamps_);
     if (end) stroke_->finish(stamps_);
-    const bool wet = brush_.wet > 0.0f && !brush_.smudge && !brush_.eraser && !cloning_ && !layer->isMask;
+    // Paint on a mask or an adjustment only hides, so it has no color to mix or to show ahead of time.
+    const bool hides = layer->isMask || layer->adjustKind > 0;
+    const bool wet = brush_.wet > 0.0f && !brush_.smudge && !brush_.eraser && !cloning_ && !hides;
     // Smudge and wet brushes carry paint from stamp to stamp, so they can't be drawn again and
     // don't taper at the end.
     const bool tapers = brush_.shape.taper > 0.0f && !brush_.smudge && !wet;
     if (tapers) strokeStamps_.insert(strokeStamps_.end(), stamps_.begin(), stamps_.end());
 
     predictedStamps_.clear();
-    if (!end && predictedCount > 0 && !brush_.eraser && !brush_.smudge && !wet && !cloning_ && !layer->isMask) {
+    if (!end && predictedCount > 0 && !brush_.eraser && !brush_.smudge && !wet && !cloning_ && !hides && !hasAdjustments()) {
         StrokeBuilder prediction = *stroke_;
         for (int i = 0; i < predictedCount; ++i) prediction.add(predicted[i], predictedStamps_);
         prediction.finish(predictedStamps_);

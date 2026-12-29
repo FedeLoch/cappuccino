@@ -312,7 +312,6 @@ private fun posed(vararg changes: Pair<Int, Triple<Float, Float, Float>>): Float
     }
 }
 
-/** Ready poses for the 3D mannequin, in head units, as STANDARD_POSE. */
 /** A direction to the picture's right, up, and toward you, of any length. */
 private typealias Way = Triple<Float, Float, Float>
 
@@ -350,6 +349,7 @@ private fun pointed(
     return pose
 }
 
+/** Ready poses for the 3D figure, in head units, as STANDARD_POSE. */
 val MANNEQUIN_POSES = listOf(
     "Stand" to STANDARD_POSE,
     "Walk" to posed(
@@ -402,7 +402,7 @@ val MANNEQUIN_POSES = listOf(
     ),
     "Hands on hips" to pointed(
         Way(0.08f, 1f, 0f), Way(-0.1f, 1f, 0.05f), Way(1f, 0.12f, 0f), Way(1f, -0.15f, 0f),
-        Way(0.75f, -0.8f, -0.2f) to Way(-0.75f, -0.6f, 0.4f), Way(-0.75f, -0.8f, -0.2f) to Way(0.75f, -0.6f, 0.4f),
+        Way(0.8f, -0.8f, -0.45f) to Way(-0.7f, -0.75f, 0.35f), Way(-0.8f, -0.8f, -0.45f) to Way(0.7f, -0.75f, 0.35f),
         Way(0.25f, -1f, 0.1f) to Way(0.05f, -1f, -0.1f), Way(-0.1f, -1f, 0f) to Way(0f, -1f, -0.05f),
     ),
     "Dance" to pointed(

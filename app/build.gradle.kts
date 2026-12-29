@@ -37,6 +37,9 @@ android {
         }
     }
 
+    // The tool demos, which the web version plays too.
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("shared/assets"))
+
     signingConfigs {
         if (keystore != null) {
             create("upload") {

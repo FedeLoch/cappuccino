@@ -467,6 +467,7 @@ class ArtworkStore(context: Context) {
                 TextStyle.fromJson(item.optJSONObject("textStyle")),
                 item.optBoolean("reference"),
                 item.optInt("hold", 1),
+                Adjustment.fromJson(item.optJSONObject("adjust")),
             )
         }.toMutableList()
         return ArtworkDocument(
@@ -640,6 +641,7 @@ class ArtworkStore(context: Context) {
                     .put("textStyle", layer.textStyle.toJson())
                     .put("reference", layer.reference)
                     .put("hold", layer.hold)
+                    .put("adjust", layer.adjust?.toJson())
                     .put("maskTiles", tiles[layer.maskId]?.let { tileJson(it, packs) } ?: JSONObject.NULL),
             )
         }

@@ -7,6 +7,8 @@ add_library(cappuccino SHARED
     jni.cpp
     ${ENGINE_DIR}/fill.cpp
     ${ENGINE_DIR}/liquify.cpp
+    ${ENGINE_DIR}/human.cpp
+    ${ENGINE_DIR}/human_data.cpp
     ${ENGINE_DIR}/model3d.cpp
     ${ENGINE_DIR}/renderer.cpp
     ${ENGINE_DIR}/stroke.cpp)

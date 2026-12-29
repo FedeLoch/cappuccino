@@ -220,7 +220,7 @@ class GalleryActivity : Activity() {
     private fun practice() = LinearLayout(this).apply {
         addView(practiceCard(R.drawable.ic_rename, tr("Warm up"), tr("Five easy minutes")) { offerWarmup() }, LinearLayout.LayoutParams(0, -1, 1f))
         addView(
-            practiceCard(R.drawable.ic_timer, tr("Pose session"), tr("Figures and heads on a timer")) {
+            practiceCard(R.drawable.ic_timer, tr("Pose session"), tr("Figures, heads, and hands on a timer")) {
                 startActivity(MainActivity.posesIntent(this@GalleryActivity).putExtra(MainActivity.EXTRA_PROJECT, ""))
             },
             LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(10) },

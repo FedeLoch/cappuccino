@@ -51,6 +51,11 @@ object NativeEngine {
         blend: Int,
         clip: Boolean,
     )
+    /** Makes a layer recolor what's under it with a filter, or an ordinary one again when [kind] is 0. */
+    external fun setLayerAdjustment(handle: Long, id: Int, kind: Int, values: FloatArray, color: FloatArray, curves: ByteArray?)
+    /** An adjustment as paint: the recolored picture, as opaque as the adjustment is strong. */
+    external fun readAdjustedLayer(handle: Long, id: Int, width: Int, height: Int, clipped: Boolean, pixels: ByteBuffer)
+    external fun hideOutsideSelection(handle: Long, id: Int)
     external fun setLayerOrder(handle: Long, ids: IntArray)
     external fun markLayerDirty(handle: Long, id: Int)
     external fun duplicateLayer(handle: Long, id: Int, newId: Int)
@@ -154,6 +159,8 @@ object NativeEngine {
     // The 3D drawing aid. A view is yaw, pitch, lens, center x, center y, size, light direction,
     // light height, and style, as ModelView in model3d.h.
     external fun modelShape(shape: Int)
+    /** Whose body, 0 a woman's or 1 a man's, and how the hand model is posed, as HAND_POSES. */
+    external fun modelBody(body: Int, hand: Int)
     external fun modelPose(joints: FloatArray)
     external fun modelLoadObj(text: String): Boolean
     external fun modelRender(view: FloatArray, width: Int, height: Int, pixels: ByteBuffer)

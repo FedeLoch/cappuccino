@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #include "model3d.h"
@@ -8,7 +9,7 @@ using namespace cappuccino;
 
 static constexpr int kSize = 200;
 
-static std::vector<uint8_t> draw(const ModelScene& scene, ModelView view) {
+static std::vector<uint8_t> draw(ModelScene& scene, ModelView view) {
     std::vector<uint8_t> image(kSize * kSize * 4, 0);
     scene.render(view, kSize, kSize, image.data());
     return image;
@@ -33,7 +34,7 @@ static int covered(const std::vector<uint8_t>& image) {
 static void testEveryShapeDraws() {
     ModelScene scene;
     for (const ModelShape shape : {ModelShape::kFigure, ModelShape::kHead, ModelShape::kBox, ModelShape::kSphere,
-                                   ModelShape::kCylinder}) {
+                                   ModelShape::kCylinder, ModelShape::kHand, ModelShape::kCone}) {
         scene.setShape(shape);
         const auto image = draw(scene, centered());
         assert(covered(image) > 1500);
@@ -112,12 +113,71 @@ static void testObjLoads() {
     assert(scene.shape() == ModelShape::kImported);
 }
 
+static void testBodiesAndHandsDiffer() {
+    ModelScene scene;
+    const auto woman = draw(scene, centered());
+    scene.setBody(1, HandPose::kRelaxed);
+    assert(draw(scene, centered()) != woman);
+    scene.setBody(0, HandPose::kRelaxed);
+    assert(draw(scene, centered()) == woman);
+    scene.setShape(ModelShape::kHand);
+    scene.setBody(0, HandPose::kOpen);
+    const auto open = draw(scene, centered());
+    scene.setBody(0, HandPose::kFist);
+    // Fingers folded in leave a compact shape, which fills more of its own height.
+    assert(draw(scene, centered()) != open);
+}
+
+// Bones only point the way, so limbs of any length, or none, still make a whole body.
+static void testOddPosesStayWhole() {
+    ModelScene scene;
+    float pose[kFigureJoints * 3];
+    for (const float stretch : {0.0f, 0.3f, 4.0f}) {
+        for (int i = 0; i < kFigureJoints * 3; ++i) pose[i] = standardPose()[i] * stretch;
+        scene.setPose(pose);
+        int box[4];
+        scene.bounds(centered(), kSize, kSize, box);
+        // With no bones to follow it may face any way, but it's all there.
+        if (stretch > 0.0f) assert(box[3] - box[1] > 100 && box[3] - box[1] < 190);
+        assert(covered(draw(scene, centered())) > 500);
+    }
+}
+
+// What's cut away from the head and hand doesn't count, so both fill their size and sit centered.
+static void testCutModelsFillTheirSize() {
+    ModelScene scene;
+    for (const ModelShape shape : {ModelShape::kHead, ModelShape::kHand}) {
+        scene.setShape(shape);
+        int box[4];
+        ModelView view = centered();
+        view.lens = 0.0f;
+        scene.bounds(view, kSize, kSize, box);
+        assert(std::abs(box[3] - box[1] - 160) < 14);
+        assert(std::abs(box[1] + box[3] - kSize) < 8);
+    }
+}
+
+// Overhead light leaves the neck in the chin's shadow.
+static void testPartsShadeEachOther() {
+    ModelScene scene;
+    scene.setShape(ModelShape::kHead);
+    ModelView view = centered();
+    view.lightAzimuth = 1.5708f;
+    view.lightElevation = 0.5f;
+    const auto image = draw(scene, view);
+    assert(at(image, 100, 45)[0] > at(image, 100, 145)[0] + 50);
+}
+
 int main() {
     testEveryShapeDraws();
     testLightComesFromItsSide();
     testLinesOnlyLeavesTheInsideClear();
     testFigureTurnsAndPoses();
     testObjLoads();
+    testBodiesAndHandsDiffer();
+    testOddPosesStayWhole();
+    testPartsShadeEachOther();
+    testCutModelsFillTheirSize();
     std::printf("model3d tests passed\n");
     return 0;
 }

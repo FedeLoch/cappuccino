@@ -85,6 +85,17 @@ public:
     void deleteLayer(int id);
     void setActiveLayer(int id);
     void setLayerProperties(int id, float opacity, bool visible, BlendMode blend, bool clip);
+    // Turns a layer into an adjustment: it recolors everything under it with a filter, or only the
+    // layer it clips to, and what's painted on it hides the effect there. kind is a filter that
+    // works a pixel at a time, or 0 for an ordinary layer. table is the Curves filter's, or null.
+    void setLayerAdjustment(int id, int kind, const float* values, const float* color,
+                            const uint8_t* table);
+    // Reads an adjustment as paint: the recolored picture, as opaque as the adjustment is strong,
+    // so apps without this kind of layer show the same thing.
+    // clipped leaves out what the layer it clips to doesn't cover.
+    void readAdjustedLayer(int id, int width, int height, bool clipped, void* pixels);
+    // Paints everything outside the selection on a mask or adjustment, so it only shows inside.
+    void hideOutsideSelection(int id);
     void moveLayer(int id, int index);
     // Orders the listed layers and hides the rest, which stay available for undo.
     void setLayerOrder(const int* ids, int count);
@@ -190,7 +201,14 @@ private:
         int maskId = 0;
         bool maskEnabled = true;
         bool isMask = false;
+        int adjustKind = 0;  // Above 0, this layer recolors what's under it.
+        float adjustValues[8] = {};
+        float adjustColor[3] = {};
+        GLuint adjustCurves = 0;  // Its own Curves table, made when it needs one.
     };
+
+    // Where an adjustment reads from and what it writes, as uStage in the effect shader.
+    enum class AdjustStage { kOver = 1, kMerge = 2, kPaint = 3 };
 
     struct HistoryEntry {
         int layer = 0;
@@ -224,6 +242,9 @@ private:
     // What fill and the magic wand look at: the reference layer over white, or the whole picture.
     void readReference(std::vector<uint8_t>& pixels);
     void useHide(const Layer* layer, int unit, GLint useLocation);
+    void drawAdjustment(const float* matrix, const Layer& layer, const Layer* base, AdjustStage stage);
+    bool hasAdjustments() const;
+    void copyBelow(int* origin);
     void useFilter(const float* matrix, bool preview, const Layer& layer);
     void drawLiquify(const float* matrix, float opacity, bool clipped, const Layer& layer);
     void warpLayer(Layer& layer, bool chained);
@@ -338,6 +359,13 @@ private:
     GLint effectMore_ = -1;
     GLint effectUseMask_ = -1;
     GLint effectUseHide_ = -1;
+    GLint effectStage_ = -1;
+    GLint effectOpacity_ = -1;
+    GLint effectDestOrigin_ = -1;
+    GLint effectUseClip_ = -1;
+    GLint effectUseClipHide_ = -1;
+    bool paintClipped_ = true;
+    int paintedAdjustment_ = 0;  // The adjustment being read as paint, which ends the drawing.
     bool filterActive_ = false;
     int filterKind_ = 0;
     float filterValues_[8] = {};

@@ -304,6 +304,16 @@ EMSCRIPTEN_KEEPALIVE void cap_commit_filter() { renderer->commitFilter(); }
 uint8_t curvesTable[256 * 4];
 EMSCRIPTEN_KEEPALIVE uint8_t* cap_curves() { return curvesTable; }
 EMSCRIPTEN_KEEPALIVE void cap_set_curves() { renderer->setCurves(curvesTable); }
+// An adjustment layer's filter, with its values in cap_points() and, for Curves, its table in
+// cap_curves(). A kind of 0 makes it an ordinary layer again.
+EMSCRIPTEN_KEEPALIVE void cap_set_layer_adjustment(int id, int kind, float red, float green, float blue, int curves) {
+    const float color[3] = {red, green, blue};
+    renderer->setLayerAdjustment(id, kind, points, color, curves ? curvesTable : nullptr);
+}
+EMSCRIPTEN_KEEPALIVE void cap_read_adjusted_layer(int id, int width, int height, int clipped, void* pixels) {
+    renderer->readAdjustedLayer(id, width, height, clipped != 0, pixels);
+}
+EMSCRIPTEN_KEEPALIVE void cap_hide_outside_selection(int id) { renderer->hideOutsideSelection(id); }
 EMSCRIPTEN_KEEPALIVE int cap_copy_to_clipboard(int cut, int merged) { return renderer->copyToClipboard(cut != 0, merged != 0); }
 EMSCRIPTEN_KEEPALIVE int cap_paste_clipboard(int newId) { return renderer->pasteClipboard(newId); }
 EMSCRIPTEN_KEEPALIVE void cap_set_clone(int on, float dx, float dy) { renderer->setClone(on != 0, dx, dy); }
@@ -336,6 +346,8 @@ EMSCRIPTEN_KEEPALIVE void cap_set_symmetry(int mode, float x, float y) {
 
 // The 3D drawing aid, as the model functions in jni.cpp.
 EMSCRIPTEN_KEEPALIVE void cap_model_shape(int shape) { modelScene.setShape(static_cast<cappuccino::ModelShape>(shape)); }
+
+EMSCRIPTEN_KEEPALIVE void cap_model_body(int body, int hand) { modelScene.setBody(body, static_cast<cappuccino::HandPose>(hand)); }
 
 // Poses the figure from cap_points(), three floats a joint.
 EMSCRIPTEN_KEEPALIVE void cap_model_pose() { modelScene.setPose(points); }

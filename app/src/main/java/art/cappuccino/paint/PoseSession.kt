@@ -9,16 +9,17 @@ import kotlin.random.Random
  * web/figure.js does the same.
  */
 
-/** One thing to draw: a shape of model3d.h, its joints when it's a figure, and how it's seen. */
+/** One thing to draw: a shape of model3d.h, its joints when it's a figure, whose body, and how it's seen. */
 class StudyPose(
     val shape: Int, val joints: FloatArray?,
     private val yaw: Float, private val pitch: Float, private val light: Float, private val lightHeight: Float,
+    val body: Int = 0, val hand: Int = 0,
 ) {
     /** The view model3d.h takes, for a square picture [size] pixels on each side. */
     fun view(size: Int): FloatArray {
         // Raised arms and jumps reach further than standing does, so those poses sit back a little.
         val reach = joints?.indices?.maxOf { abs(joints[it] - if (it % 3 == 1) MIDDLE else 0f) } ?: MIDDLE
-        val fill = if (shape == 0) 0.86f * MIDDLE / max(reach, MIDDLE) else if (shape == 1) 0.72f else 0.6f
+        val fill = if (shape == 0) 0.86f * MIDDLE / max(reach, MIDDLE) else if (shape == 1 || shape == 6) 0.78f else 0.6f
         return floatArrayOf(yaw, pitch, 0.4f, size / 2f, size / 2f, size * fill, light, lightHeight, 0f)
     }
 }
@@ -26,7 +27,10 @@ class StudyPose(
 /** Half the height of a standing figure, in heads: how far it reaches from its middle. */
 private const val MIDDLE = 3.75f
 
-/** [subject] is 0 for figures, 1 for heads, and 2 for simple forms. */
+/** How the hand model can be posed, in the order of HandPose in human.h. */
+val HAND_POSES = listOf("At rest", "Open palm", "Fist", "Pointing", "Gripping")
+
+/** [subject] is 0 for figures, 1 for heads, 2 for hands, and 3 for simple forms. */
 class PoseSession(private val subject: Int, private val seconds: Int, seed: Long) {
     private val random = Random(seed)
     private var deck = emptyList<Int>()
@@ -77,21 +81,28 @@ class PoseSession(private val subject: Int, private val seconds: Int, seed: Long
         lastTick = now
         fun between(low: Float, high: Float) = low + random.nextFloat() * (high - low)
         // Every pose comes up once before any repeats.
-        val choices = if (subject == 0) MANNEQUIN_POSES.size else FORMS.size
+        val choices = when (subject) {
+            0 -> MANNEQUIN_POSES.size
+            1 -> 2
+            2 -> HAND_POSES.size
+            else -> FORMS.size
+        }
         if (deck.isEmpty()) deck = (0 until choices).shuffled(random)
         val index = deck.first()
         deck = deck.drop(1)
         val light = between(0f, 6.2832f)
         val height = between(0.5f, 1f)
+        val body = random.nextInt(2)
         return when (subject) {
-            0 -> StudyPose(0, MANNEQUIN_POSES[index].second, between(-2.6f, 2.6f), between(-0.25f, 0.45f), light, height)
-            1 -> StudyPose(1, null, between(-1.2f, 1.2f), between(-0.5f, 0.5f), light, height)
+            0 -> StudyPose(0, MANNEQUIN_POSES[index].second, between(-2.6f, 2.6f), between(-0.25f, 0.45f), light, height, body)
+            1 -> StudyPose(1, null, between(-1.2f, 1.2f), between(-0.5f, 0.5f), light, height, body)
+            2 -> StudyPose(6, null, between(-3.1f, 3.1f), between(-0.4f, 0.4f), light, height, body, index)
             else -> StudyPose(FORMS[index], null, between(-3.1f, 3.1f), between(0.1f, 0.9f), light, height)
         }
     }
 
     private companion object {
-        /** The box, sphere, and cylinder. */
-        val FORMS = listOf(2, 4, 3, 2, 4)
+        /** The box, cylinder, sphere, and cone. */
+        val FORMS = listOf(2, 4, 3, 7)
     }
 }

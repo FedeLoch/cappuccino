@@ -8,12 +8,14 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.MotionEvent.PointerCoords
 import android.view.MotionEvent.PointerProperties
+import android.view.View
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -156,6 +158,90 @@ class CanvasInteractionTest {
         var name = ""
         scenario.onActivity { name = it.activeLayer()!!.name }
         assertEquals("Sky", name)
+    }
+
+    /** Drags a finger over the active layer's row by the given shift, in row widths and heights. */
+    private fun dragRow(across: Float, down: Float, holdMs: Long = 0L) {
+        var start = 0L
+        fun send(action: Int, step: Float) = scenario.onActivity {
+            val row = it.layerRowForTest(it.activeLayer()!!)
+            if (action == MotionEvent.ACTION_DOWN) start = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(
+                start, SystemClock.uptimeMillis(), action,
+                row.width * (0.6f + across * step), row.height * (0.5f + down * step), 0,
+            )
+            row.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, 0f)
+        if (holdMs > 0) SystemClock.sleep(holdMs)
+        for (step in 1..6) send(MotionEvent.ACTION_MOVE, step / 6f)
+        send(MotionEvent.ACTION_UP, 1f)
+        SystemClock.sleep(400)
+    }
+
+    @Test
+    fun aLayerRowSlidesToDeleteAndToPick() {
+        onStudio { it.addLayer() }
+        onStudio { it.openLayers() }
+        settle()
+        val count = layerCount()
+        dragRow(across = -0.5f, down = 0f)
+        onStudio {
+            val row = it.layerRowForTest(it.activeLayer()!!)
+            val found = ArrayList<View>()
+            row.findViewsWithText(found, tr("Delete"), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+            assertTrue("sliding left should show Delete", found.single().isShown)
+            found.single().performClick()
+        }
+        assertEquals(count - 1, layerCount())
+        dragRow(across = 0.3f, down = 0f)
+        onStudio { assertEquals(setOf(it.activeLayer()!!.id), it.pickedForTest) }
+    }
+
+    @Test
+    fun holdingALayerRowCarriesItOrRenamesIt() {
+        onStudio { it.addLayer() }
+        onStudio { it.openLayers() }
+        settle()
+        var before = emptyList<Int>()
+        onStudio { before = it.layerOrder }
+        // A quick drag down is the list's own scroll, so it leaves the layers alone.
+        dragRow(across = 0f, down = 1.4f)
+        onStudio { assertEquals(before, it.layerOrder) }
+        dragRow(across = 0f, down = 1.4f, holdMs = 700)
+        onStudio { assertEquals(before.reversed(), it.layerOrder) }
+        dragRow(across = 0f, down = 0f, holdMs = 700)
+        onStudio { assertNotNull("holding still should rename", it.renameField) }
+    }
+
+    @Test
+    fun aToolShowsItsDemoWhenHeldOrHovered() {
+        onStudio { it.openLayers() }
+        var held = false
+        scenario.onActivity {
+            val found = ArrayList<View>()
+            it.layerRowForTest(it.activeLayer()!!).rootView.findViewsWithText(found, tr("Mask"), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+            held = found.first().performLongClick()
+            assertTrue("holding a tool should show its demo", ToolDemos.showing)
+        }
+        assertTrue(held)
+        onStudio { it.closePanelForTest() }
+        onStudio { assertFalse("the demo should leave with its panel", ToolDemos.showing) }
+        fun hover(action: Int) = scenario.onActivity {
+            val now = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(now, now, action, 10f, 10f, 0).apply { source = InputDevice.SOURCE_STYLUS }
+            it.barButtonForTest("layers").dispatchGenericMotionEvent(event)
+            event.recycle()
+        }
+        hover(MotionEvent.ACTION_HOVER_ENTER)
+        SystemClock.sleep(900)
+        scenario.onActivity {
+            assertTrue("resting the pen on a bar button should show its demo", ToolDemos.showing)
+            assertFalse("holding a bar button still lifts it", it.barButtonForTest("layers").isLongClickable)
+        }
+        hover(MotionEvent.ACTION_HOVER_EXIT)
+        scenario.onActivity { assertFalse("the demo should leave with the pen", ToolDemos.showing) }
     }
 
     @Test
@@ -383,10 +469,12 @@ class CanvasInteractionTest {
         }
         settle()
         assertEquals(layers + 1, layerCount())
-        assertTrue("the sphere should be drawn in the middle", !isPaper(width / 2f, height / 2f))
+        // Its lit side is nearly as pale as paper, so this looks at the shaded side.
+        val shaded = height / 2f + width * 0.14f
+        assertTrue("the sphere should be drawn in the middle", !isPaper(width / 2f, shaded))
         tap(2)
         settle()
-        assertTrue("undo should clear the sphere", isPaper(width / 2f, height / 2f))
+        assertTrue("undo should clear the sphere", isPaper(width / 2f, shaded))
     }
 
     @Test
@@ -1182,6 +1270,55 @@ class CanvasInteractionTest {
         onStudio { it.applyFilter(blur, 120f) }
         repeat(20) { if (hasInk(x, y)) SystemClock.sleep(500) }
         assertFalse("blur should soften a thin line", hasInk(x, y))
+    }
+
+    /** An adjustment recolors what's below, hides where it's painted, undoes, and merges into its layer. */
+    @Test
+    fun adjustmentLayersStayEditable() {
+        val y = height / 2f
+        val left = width * 0.35f
+        val right = width * 0.65f
+        fun waitForInk(x: Float, inked: Boolean) = repeat(20) { if (hasInk(x, y) != inked) SystemClock.sleep(500) }
+        onStudio { it.setColor(Color.BLACK) }
+        stroke(width * 0.2f, y, width * 0.8f, y)
+        settle()
+        val depth = ADJUSTMENT_KINDS.first { it.label == "Depth fade" }
+        var layers = 0
+        onStudio {
+            layers = it.layerCount
+            it.setColor(Color.WHITE)
+            it.addAdjustment(depth)
+            it.setAdjustmentLayer(it.activeLayer()!!.adjust!!.with(values = listOf(1f)))
+        }
+        waitForInk(left, false)
+        assertFalse("the adjustment should turn the line white", hasInk(left, y))
+        onStudio { it.setAdjustmentLayer(it.activeLayer()!!.adjust!!.with(values = listOf(0f))) }
+        waitForInk(left, true)
+        assertTrue("at zero it should leave the line alone", hasInk(left, y))
+        onStudio { it.setAdjustmentLayer(it.activeLayer()!!.adjust!!.with(values = listOf(1f))) }
+        waitForInk(left, false)
+        onStudio {
+            it.closePanelForTest()
+            it.setColor(Color.RED)
+        }
+        settle()
+        stroke(right, y - 60f, right, y + 60f)
+        waitForInk(right, true)
+        assertTrue("painting on it should bring the line back there", hasInk(right, y))
+        assertFalse("and leave the rest adjusted", hasInk(left, y))
+        onStudio { it.mergeDown(it.activeLayer()!!) }
+        settle()
+        onStudio { assertEquals(layers, it.layerCount) }
+        assertFalse("merging keeps the look", hasInk(left, y))
+        assertTrue("merging keeps what was hidden", hasInk(right, y))
+        tap(2)
+        settle()
+        onStudio {
+            assertEquals(layers + 1, it.layerCount)
+            it.setAdjustmentLayer(it.activeLayer()!!.adjust!!.with(values = listOf(0f)))
+        }
+        waitForInk(left, true)
+        assertTrue("after undoing the merge it's still editable", hasInk(left, y))
     }
 
     @Test

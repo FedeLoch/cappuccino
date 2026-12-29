@@ -142,6 +142,10 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 - Tap the name of the layer you're on to rename it in place. The list scrolls on its own, so the layer's tools stay in reach
 - Liquify: push, grow, shrink, and restore parts of a layer
 - Filters: blur, motion blur, sharpen, noise, gradient map, levels, and depth fade
+- Layer rows that slide: left to duplicate or delete, right to choose several, or hold and drag to move
+- A short looping demo of each tool when you hold it or rest the pen or mouse on it, in English and Spanish
+- Realistic 3D figures, heads, and hands to turn and draw from
+- Adjustment layers: hue, curves, levels, color balance, recolor, gradient map, depth fade, and time of day over everything below, or one layer. Change them whenever you like, paint on them to hide the effect, or merge them in
 - Import images as new layers, then move, scale, and rotate them into place
 - Make a sticker from your drawing: a new top layer with a die-cut border and soft shadow, or a transparent PNG
 - Lasso and magic wand selections you can add to or remove from, with a soft edge, plus hue, saturation, and tone adjustments. A bar under the canvas keeps the selection's actions at hand while it's there
@@ -267,6 +271,16 @@ c++ -std=c++20 -Iengine/src engine/src/fill.cpp engine/test/fill_test.cpp -o /tm
 ```bash
 c++ -std=c++20 -Iengine/src engine/src/liquify.cpp engine/test/liquify_test.cpp -o /tmp/liquify_test && /tmp/liquify_test
 ```
+
+3D models:
+
+```bash
+c++ -std=c++20 -Iengine/src engine/src/model3d.cpp engine/src/human.cpp engine/src/human_data.cpp engine/test/model3d_test.cpp -o /tmp/model3d_test && /tmp/model3d_test
+```
+
+The figure, head, and hand start from [MakeHuman](https://github.com/makehumancommunity/makehuman)'s
+base mesh, which is CC0. `engine/tools/bake_human.cpp` says how to rebuild them. After changing a
+pose, run `python3 engine/tools/model_thumbs.py` to redraw the panel's pictures.
 
 App logic, on the computer:
 

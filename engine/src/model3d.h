@@ -4,12 +4,15 @@
 #include <string>
 #include <vector>
 
+#include "human.h"
+#include "vec3.h"
+
 namespace cappuccino {
 
-// The 3D drawing aid: simple shapes, a posable mannequin, and imported models, drawn on the CPU
+// The 3D drawing aid: realistic bodies, heads, and hands, simple forms, and imported models, drawn on the CPU
 // so it works the same on Android and the web. Output is premultiplied RGBA, rows from the top.
 
-enum class ModelShape { kFigure = 0, kHead = 1, kBox = 2, kSphere = 3, kCylinder = 4, kImported = 5 };
+enum class ModelShape { kFigure = 0, kHead = 1, kBox = 2, kSphere = 3, kCylinder = 4, kImported = 5, kHand = 6, kCone = 7 };
 
 // Figure joints, in this order: head top, chin, neck, left shoulder, elbow, wrist, right
 // shoulder, elbow, wrist, pelvis, left hip, knee, ankle, right hip, knee, ankle. "Left" is the
@@ -28,64 +31,75 @@ struct ModelView {
     int style = 0;                // 0 shaded with lines, 1 lines only, for tracing.
 };
 
-struct Vec3 {
-    float x = 0.0f;
-    float y = 0.0f;
-    float z = 0.0f;
-};
-
 class ModelScene {
 public:
     ModelScene();
 
     void setShape(ModelShape shape);
+    // Whose body, 0 a woman's or 1 a man's, and how the hand model is posed.
+    void setBody(int body, HandPose hand);
     // kFigureJoints points in head units: x to the picture's right, y up, z toward you.
     void setPose(const float* joints);
     // Reads the vertices and faces of a Wavefront OBJ file. False when there's nothing to draw.
     bool loadObj(const std::string& text);
     ModelShape shape() const { return shape_; }
-    size_t triangleCount() const { return indices_.size() / 3; }
+    size_t triangleCount() {
+        if (stale_) rebuild();
+        return indices_.size() / 3;
+    }
 
     // The output pixels the model covers: left, top, right, bottom.
-    void bounds(const ModelView& view, int width, int height, int* box) const;
+    void bounds(const ModelView& view, int width, int height, int* box);
     // Draws over clear premultiplied RGBA, width * height * 4 bytes, rows from the top. Only
     // pixels inside the model's bounds are written.
-    void render(const ModelView& view, int width, int height, uint8_t* rgba) const;
+    void render(const ModelView& view, int width, int height, uint8_t* rgba);
 
 private:
     struct Projected {
         float x, y, depth;
+        Vec3 place;  // Turned to face you, before the lens.
         Vec3 normal;
         Vec3 local;
+        float open;
+    };
+    // What the light sees first, to tell what stands in its shadow.
+    struct ShadowMap {
+        int size = 0;
+        float reach = 1.0f;
+        Vec3 across, up, toward;
+        std::vector<float> nearest;
+        float litAt(Vec3 place, Vec3 normal) const;
     };
 
     void rebuild();
-    void addEllipsoid(Vec3 center, Vec3 axisX, Vec3 axisY, Vec3 axisZ, bool guides = false, float level = 0.0f,
-                      int detail = 1);
-    void addSegment(Vec3 from, Vec3 to, float radius);
-    void addBox(Vec3 half);
-    void addCylinder(float radius, float halfHeight);
-    int newPart(float radius, bool guides, float level, bool creases);
+    void addHuman(HumanMesh mesh);
+    void addSphere();
+    void addBox(Vec3 half, float bevel);
+    // Turns a profile, from the top down as pairs of radius and height, around the middle.
+    // Each piece of it is a surface of its own, with a hard edge between it and the next.
+    void addTurned(const std::vector<std::vector<Vec3>>& pieces);
+    void addImported();
+    void addPoint(Vec3 position, Vec3 normal, Vec3 local, int part);
     void fit();
+    void findOpenness();
     void project(const ModelView& view, float scale, float offsetX, float offsetY, std::vector<Projected>& out) const;
-    void renderStrip(const ModelView& view, int scale, uint8_t* rgba, int width, int left, int top, int right,
-                     int bottom) const;
+    ShadowMap shadowFrom(const std::vector<Projected>& points, Vec3 light, int size) const;
+    void renderStrip(const ModelView& view, int scale, const ShadowMap& shadow, uint8_t* rgba, int width, int left,
+                     int top, int right, int bottom) const;
 
+    bool stale_ = true;  // Whether the shape changed since it was last built.
     ModelShape shape_ = ModelShape::kFigure;
+    int body_ = 0;
+    HandPose hand_ = HandPose::kRelaxed;
     float joints_[kFigureJoints * 3] = {};
     std::vector<Vec3> importedPositions_;
     std::vector<uint32_t> importedIndices_;
 
     std::vector<Vec3> positions_;
     std::vector<Vec3> normals_;
-    std::vector<Vec3> local_;          // Each vertex on its unit shape, for construction lines.
-    std::vector<int> part_;            // Which part each vertex belongs to.
-    std::vector<float> partRadius_;    // Each part's size, to keep construction lines even.
-    std::vector<uint8_t> partGuides_;  // Whether a part shows construction lines.
-    std::vector<float> partLevel_;     // The height of a part's crosswise construction line.
-    std::vector<uint8_t> partCreases_; // Whether a part has hard edges to outline.
-    std::vector<int> partGroup_;       // Parts in one group meet without a line, as one surface.
-    int joinGroup_ = -1;               // The group new parts join, or -1 for a group of their own.
+    std::vector<Vec3> local_;    // Each vertex on its unit shape, for construction lines.
+    std::vector<float> open_;    // How much of its surroundings each vertex sees, 0 to 1.
+    std::vector<uint8_t> part_;  // Which surface each vertex belongs to; surfaces meet at hard edges.
     std::vector<uint32_t> indices_;
 };
 

@@ -347,6 +347,30 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setCurves(JNIEnv* 
     renderer(handle)->setCurves(bytes.data());
 }
 
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setLayerAdjustment(
+    JNIEnv* env, jobject, jlong handle, jint id, jint kind, jfloatArray values, jfloatArray color,
+    jbyteArray table) {
+    float adjustValues[8] = {};
+    env->GetFloatArrayRegion(values, 0, std::min<jsize>(8, env->GetArrayLength(values)), adjustValues);
+    const FloatArray adjustColor(env, color);
+    std::vector<uint8_t> bytes;
+    if (table) {
+        bytes.resize(256 * 4);
+        env->GetByteArrayRegion(table, 0, 256 * 4, reinterpret_cast<jbyte*>(bytes.data()));
+    }
+    renderer(handle)->setLayerAdjustment(id, kind, adjustValues, adjustColor.get(), table ? bytes.data() : nullptr);
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_hideOutsideSelection(
+    JNIEnv*, jobject, jlong handle, jint id) {
+    renderer(handle)->hideOutsideSelection(id);
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_readAdjustedLayer(
+    JNIEnv* env, jobject, jlong handle, jint id, jint width, jint height, jboolean clipped, jobject buffer) {
+    renderer(handle)->readAdjustedLayer(id, width, height, clipped, env->GetDirectBufferAddress(buffer));
+}
+
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_commitFilter(JNIEnv*, jobject,
                                                                            jlong handle) {
     renderer(handle)->commitFilter();
@@ -482,6 +506,11 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_redo(JNIEnv*, jobj
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelShape(JNIEnv*, jobject, jint shape) {
     const std::lock_guard<std::mutex> guard(modelLock());
     modelScene().setShape(static_cast<cappuccino::ModelShape>(shape));
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelBody(JNIEnv*, jobject, jint body, jint hand) {
+    const std::lock_guard<std::mutex> guard(modelLock());
+    modelScene().setBody(body, static_cast<cappuccino::HandPose>(hand));
 }
 
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelPose(JNIEnv* env, jobject,

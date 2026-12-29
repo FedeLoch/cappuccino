@@ -161,7 +161,7 @@ export class Home {
       h("div", { className: "heading practice-heading" }, "Practice"),
       h("div", { className: "practice" },
         this.practiceCard("rename", "Warm up", "Five easy minutes", () => this.offerWarmup()),
-        this.practiceCard("timer", "Pose session", "Figures and heads on a timer", () => this.app.startPoseSession())));
+        this.practiceCard("timer", "Pose session", "Figures, heads, and hands on a timer", () => this.app.startPoseSession())));
     const portrait = viewHeight() > viewWidth();
     const top = h("div", { className: portrait ? "home-top portrait" : "home-top" });
     top.append(artworks[0] ? this.continueCard(artworks[0]) : this.firstCard());

@@ -1,5 +1,7 @@
 package art.cappuccino.paint
 
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.max
 import kotlin.math.pow
 
@@ -541,7 +543,53 @@ data class LayerInfo(
     var reference: Boolean = false,
     /** As an animation frame, how many frames it stays on screen. */
     var hold: Int = 1,
+    /** Set on a layer that recolors what's under it. Its paint then hides the effect. */
+    var adjust: Adjustment? = null,
 )
+
+/**
+ * What an adjustment layer does: a filter by its number, its slider values in the filter's order, and
+ * a color or curves for the filters that use them. It never changes in place, so undo can keep it.
+ */
+class Adjustment(
+    val kind: Int,
+    val values: List<Float> = emptyList(),
+    val color: Int = 0xFF000000.toInt(),
+    val curves: List<List<List<Float>>> = emptyList(),
+) {
+    fun with(values: List<Float> = this.values, color: Int = this.color, curves: List<List<List<Float>>> = this.curves) =
+        Adjustment(kind, values, color, curves)
+
+    /** The engine's table for its curves, or null when it isn't Curves. */
+    fun table(): ByteArray? =
+        if (curves.size == CURVE_CHANNELS.size) curvesBytes(curves.map { line -> line.map { it.toFloatArray() } }) else null
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("kind", kind)
+        .put("values", JSONArray(values.map { it.toDouble() }))
+        .put("color", color)
+        .put("curves", JSONArray(curves.map { line -> JSONArray(line.map { point -> JSONArray(point.map { it.toDouble() }) }) }))
+
+    companion object {
+        fun fromJson(json: JSONObject?): Adjustment? {
+            if (json == null || ADJUSTMENT_KINDS.none { it.id == json.optInt("kind") }) return null
+            fun numbers(array: JSONArray) = (0 until array.length()).map { array.getDouble(it).toFloat() }
+            fun arrays(array: JSONArray) = (0 until array.length()).map { array.getJSONArray(it) }
+            return Adjustment(
+                json.getInt("kind"),
+                json.optJSONArray("values")?.let(::numbers).orEmpty(),
+                json.optInt("color", 0xFF000000.toInt()),
+                json.optJSONArray("curves")?.let(::arrays).orEmpty().map { line -> arrays(line).map(::numbers) },
+            )
+        }
+
+        /** A new adjustment of a kind, at its starting values. */
+        fun of(kind: FilterKind, color: Int) = Adjustment(
+            kind.id, kind.sliders.map { it.start }, color,
+            if (kind === CURVES_KIND) CURVE_CHANNELS.map { listOf(listOf(0f, 0f), listOf(1f, 1f)) } else emptyList(),
+        )
+    }
+}
 
 data class LayerGroup(
     val id: Int,
@@ -761,6 +809,19 @@ const val FILTER_VALUES = 8
 val CURVES_KIND = FilterKind(
     "Curves", 9, "Drag the line up to brighten, down to darken. Tap it to add a point; drag a point off to remove it.", emptyList(),
 )
+
+/** Hue and saturation as a layer. On a layer's own paint, the Adjust panel does this. */
+val HUE_KIND = FilterKind(
+    "Hue", 25, "Turns, strengthens, or lightens every color.",
+    listOf(
+        FilterSlider("Hue", -0.5f, 0.5f, 0f, "hue"), FilterSlider("Saturation", 0f, 2f, 1f, "times"),
+        FilterSlider("Brightness", -0.5f, 0.5f, 0f, "signed"),
+    ),
+)
+
+/** The filters that can be a layer of their own: the ones that change color a pixel at a time. */
+val ADJUSTMENT_KINDS: List<FilterKind> =
+    listOf(HUE_KIND, CURVES_KIND) + listOf(6, 10, 11, 5, 7, 21).map { id -> FILTERS.first { it.id == id } }
 
 /** The curve channels, in the order the editor offers them. */
 val CURVE_CHANNELS = listOf("Value", "Red", "Green", "Blue")
