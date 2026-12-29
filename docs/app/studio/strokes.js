@@ -1,6 +1,8 @@
 // Strokes, and the clean shapes they snap to.
 
-import { stampFlow } from "../brushes.js";
+import {
+  ROUGH_ANGLE_JITTER, ROUGH_SIZE_JITTER, shapeFlow, shapeSpacing, stampFlow,
+} from "../brushes.js";
 import { h, toUi } from "../ui.js";
 import { reshapeShape, shapeAnchors, snapShape } from "../shapes.js";
 import {
@@ -26,7 +28,7 @@ export function hexToRgb(hex) {
 
 // BrushKind.strokeColor: moves the hue, saturation, and value a little for each stroke.
 // How far the brush's strokes thin at their ends, as Android keeps it.
-export const brushTaper = (kind) => loadPreference(`taper-${kind.id}`, kind.taper || 0);
+export const brushTaper = (kind) => loadPreference(`taper-${kind.id}`, shapeTipFor(kind) ? 0 : kind.taper ?? 0);
 
 // The brush's color variety, as Android keeps it: how far strokes and dabs stray into close tones.
 const colorVariety = (kind) => loadPreference(`variety-${kind.id}`, 0);
@@ -75,7 +77,8 @@ function strokeColor(kind, base = app.color, random = Math.random) {
 export function beginStroke(kind, x = 0, y = 0) {
   const settings = settingsFor(kind);
   const rgb = hexToRgb(strokeColor(kind));
-  const tip = shapeTipFor(kind) || kind.tip;
+  const shape = shapeTipFor(kind);
+  const tip = shape || kind.tip;
   const surface = surfaceFor(kind);
   if (tip) engine.HEAPU8.set(tip, tipPointer);
   app.speedLevel = 0;
@@ -86,14 +89,17 @@ export function beginStroke(kind, x = 0, y = 0) {
   engine._cap_set_clone(kind.mode === "clone" ? 1 : 0, offset[0], offset[1]);
   engine._cap_begin_stroke(
     settings.diameter, rgb[0], rgb[1], rgb[2],
-    stampFlow(kind, settings.opacity), kind.minScale, kind.spacing, kind.pressureFlow,
+    shape ? shapeFlow(kind, settings.opacity) : stampFlow(kind, settings.opacity), kind.minScale,
+    shape ? shapeSpacing(kind) : kind.spacing, kind.pressureFlow,
     kind.hardness, kind.grain, kind.eraser ? 1 : 0, kind.mode === "smudge" ? 1 : 0,
-    pressureGamma(kind), kind.scatter, kind.sizeJitter, kind.angleJitter,
+    pressureGamma(kind), kind.scatter,
+    Math.max(kind.sizeJitter, surface.rough * ROUGH_SIZE_JITTER),
+    Math.max(kind.angleJitter, surface.rough * ROUGH_ANGLE_JITTER),
     // Each dab's lightness and hue change, raised by the brush's color variety.
     kind.eraser ? kind.shadeJitter : Math.max(kind.shadeJitter, colorVariety(kind) * 0.1),
     kind.eraser ? kind.hueJitter : Math.max(kind.hueJitter, colorVariety(kind) * 0.25), tip ? 1 : 0, alphaLocked() ? 1 : 0, followsStroke(kind) ? 1 : 0,
     kind.mode === "paint" ? brushTaper(kind) : 0,
-    kind.mode === "paint" && !kind.eraser ? surface.wet : 0, surface.paper, surface.depth,
+    kind.mode === "paint" && !kind.eraser ? surface.wet : 0, surface.paper, surface.depth, surface.scale, surface.rough,
   );
   app.strokeKind = kind;
   app.strokePath = kind.eraser ? null : [];

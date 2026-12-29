@@ -1,7 +1,7 @@
 // The size and opacity bars, and the card that shows the brush while they move.
 
 import { tr } from "../i18n.js";
-import { TIP_SIZE } from "../brushes.js";
+import { TIP_SIZE } from "../tips.js";
 import { h, pixelRatio, toUi, uiScale, viewHeight } from "../ui.js";
 import { opacitySlider, sizeSlider } from "../app.js";
 import { showSizeRing } from "./bars.js";
@@ -154,7 +154,7 @@ export function showBrushCard(size, past = 0) {
   card.mark.style.visibility = marked || slider.marks.length < MAX_MARKS ? "" : "hidden";
   const box = slider.element.getBoundingClientRect();
   const top = toUi(box.top) + slider.spotOf(slider.value) - CARD_HEIGHT / 2;
-  card.element.style.left = `${toUi(box.right) + Math.max(10, past > 0 ? past + FINE_DISTANCE : 0)}px`;
+  card.element.style.left = `${toUi(box.right) + Math.max(6, past > 0 ? past + FINE_DISTANCE : 0)}px`;
   card.element.style.top = `${Math.max(8, Math.min(viewHeight() - CARD_HEIGHT - 8, top))}px`;
   card.element.classList.add("on");
   clearTimeout(cardTimer);

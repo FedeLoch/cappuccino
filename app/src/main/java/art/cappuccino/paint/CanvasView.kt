@@ -93,17 +93,19 @@ internal fun beginEngineStroke(engine: Long, brush: BrushState) {
     // A clone stroke with nowhere to copy from copies the layer onto itself, which changes nothing.
     val offset = brush.cloneOffset ?: floatArrayOf(0f, 0f)
     NativeEngine.setClone(engine, kind.mode == BrushMode.CLONE, offset[0], offset[1])
+    val shaped = brush.tip != null
     NativeEngine.beginStroke(
         engine, brush.diameter,
         Color.red(brush.color) / 255f,
         Color.green(brush.color) / 255f,
         Color.blue(brush.color) / 255f,
-        kind.stampFlow(brush.opacity), kind.minScale, kind.spacing,
+        if (shaped) kind.shapeFlow(brush.opacity) else kind.stampFlow(brush.opacity), kind.minScale, if (shaped) kind.shapeSpacing else kind.spacing,
         kind.pressureFlow, kind.hardness, kind.grain, kind.isEraser, brush.alphaLock,
         kind.mode == BrushMode.SMUDGE, brush.pressureGamma,
-        kind.scatter, kind.sizeJitter, kind.angleJitter, kind.stampShade(brush.variety), kind.stampHue(brush.variety),
+        kind.scatter, max(kind.sizeJitter, brush.surface.rough * ROUGH_SIZE_JITTER),
+        max(kind.angleJitter, brush.surface.rough * ROUGH_ANGLE_JITTER), kind.stampShade(brush.variety), kind.stampHue(brush.variety),
         brush.follow ?: kind.followStroke, if (kind.mode == BrushMode.PAINT) brush.taper else 0f,
-        brush.surface.wet, brush.surface.paper, brush.surface.depth, brush.tip ?: kind.tip,
+        brush.surface.wet, brush.surface.paper, brush.surface.depth, brush.surface.scale, brush.surface.rough, brush.tip ?: kind.tip,
     )
 }
 

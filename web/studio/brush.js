@@ -3,11 +3,12 @@
 import { tr } from "../i18n.js";
 import ICONS from "../icons.js";
 import {
-  BRUSH_FAMILIES, DEFAULT_BRUSH, ERASERS, JavaRandom, TIP_SIZE, erasing, javaHash,
+  BRUSH_FAMILIES, DEFAULT_BRUSH, ERASERS, JavaRandom, erasing, javaHash,
 } from "../brushes.js";
+import { BRUSH_SHAPES, TIP_SIZE, shapeTip } from "../tips.js";
 import { h, pixelRatio } from "../ui.js";
 import { curveTable, curvesEditor } from "./adjust.js";
-import { brushFilePicker } from "../app.js";
+import { brushFilePicker, engine, tipPointer } from "../app.js";
 import { recentBrushes, selectTool } from "./bars.js";
 import { luminance } from "./color.js";
 import {
@@ -18,7 +19,7 @@ import { brushTaper, hexToRgb, varietyRow } from "./strokes.js";
 
 const toolSettings = new Map();  // Brush id -> size, opacity, and stabilizer.
 let brushTab = "";
-let brushPage = 0;  // 0 library, 1 look, 2 feel.
+let brushPage = 0;  // 0 library, 1 shape, 2 texture, 3 feel.
 let favorites = new Set(loadPreference("favorites", []));
 
 export function settingsFor(kind) {
@@ -63,43 +64,6 @@ export function feltPressure(raw, table, dynamics, speed) {
   return curved * (1 - dynamics * speed * SPEED_MOST);
 }
 
-const BRUSH_SHAPES = ["Own", "Round", "Square", "Flat", "Oval", "Triangle", "Star", "Leaf", "Bristles"];
-const BRISTLES = [[-0.88, 0.06, 0.13], [-0.6, -0.08, 0.16], [-0.3, 0.07, 0.14], [0, -0.05, 0.17], [0.3, 0.08, 0.13], [0.58, -0.06, 0.16], [0.86, 0.04, 0.12]];
-
-// How far a point is outside a shape, negative inside, where 1 is the brush's radius.
-function shapeDistance(shape, x, y) {
-  const ax = Math.abs(x);
-  const ay = Math.abs(y);
-  switch (shape) {
-    case "Square": return Math.max(ax, ay) - 0.82;
-    case "Flat": return Math.max(ax - 1, ay - 0.2);
-    case "Oval": return (Math.hypot(x, y * 2) - 1) * 0.5;
-    case "Triangle": return Math.max(ax * Math.sqrt(3) / 2 + y / 2, -y) - 0.5;
-    case "Star": {
-      const turn = Math.atan2(y, x) + Math.PI / 2;
-      const spoke = 2 * Math.PI / 5;
-      const within = Math.abs((((turn % spoke) + spoke) % spoke) - spoke / 2) / (spoke / 2);
-      return (Math.hypot(x, y) - (0.42 + 0.58 * within * within)) * 0.6;
-    }
-    case "Leaf": return Math.max(Math.hypot(x, y - 0.75), Math.hypot(x, y + 0.75)) - 1.25;
-    case "Bristles": return Math.min(...BRISTLES.map(([bx, by, r]) => Math.hypot(x - bx, y - by) - r));
-    default: return Math.hypot(x, y) - 1;
-  }
-}
-
-// A tip in one of BRUSH_SHAPES; softness from 0 to 1 blurs its edge, so soft brushes stay soft.
-function shapeTip(shape, softness) {
-  const edge = 0.04 + Math.min(1, Math.max(0, softness)) * 0.45;
-  const tip = new Uint8Array(TIP_SIZE * TIP_SIZE);
-  for (let i = 0; i < tip.length; i++) {
-    const x = ((i % TIP_SIZE) + 0.5 - TIP_SIZE / 2) / (0.42 * TIP_SIZE);
-    const y = (Math.floor(i / TIP_SIZE) + 0.5 - TIP_SIZE / 2) / (0.42 * TIP_SIZE);
-    const coverage = Math.min(1, Math.max(0, (edge - shapeDistance(shape, x, y)) / (2 * edge)));
-    tip[i] = Math.floor(coverage * coverage * (3 - 2 * coverage) * 255);
-  }
-  return tip;
-}
-
 const shapeTips = new Map();
 
 // The shape you picked for a brush, or null to paint with its own tip.
@@ -117,29 +81,47 @@ export function tipFor(kind) {
   return own ? { tip: own, drawn: false } : { tip: shapeTip("Round", 1 - kind.hardness), drawn: true };
 }
 
-// How a brush meets what's under it: how wet it is, its paper, and how much grain shows, as you set
-// it or as the brush comes.
-export const surfaceFor = (kind) => loadPreference(`surface-${kind.id}`, null)
-  || { wet: kind.wet ?? 0, paper: kind.paper ?? 0, depth: kind.paperDepth ?? 0.8 };
+// How a brush meets what's under it, as BrushSurface in Model.kt, as you set it or as the brush comes.
+export const surfaceFor = (kind) => ({
+  wet: kind.wet ?? 0, paper: kind.paper ?? 0, depth: kind.paperDepth ?? 0.8, scale: kind.paperScale ?? 1, rough: kind.rough ?? 0,
+  ...loadPreference(`surface-${kind.id}`, null),
+});
 
 export const followsStroke = (kind) => loadPreference(`follow-${kind.id}`, !!kind.followStroke);
 
 // The shapes a brush can paint with, each as a small picture of its tip.
 function shapeRow(kind) {
   const current = loadPreference(`shape-${kind.id}`, "Own");
-  return h("div", { className: "shape-grid" }, BRUSH_SHAPES.map((shape) => {
-    const tip = shape === "Own" ? kind.tip || shapeTip("Round", 1 - kind.hardness) : shapeTip(shape, 1 - kind.hardness);
-    const picture = h("canvas", { width: TIP_SIZE, height: TIP_SIZE });
-    const image = new ImageData(TIP_SIZE, TIP_SIZE);
-    for (let i = 0; i < tip.length; i++) image.data.set([241, 239, 232, tip[i]], i * 4);
+  return pictureGrid(BRUSH_SHAPES, BRUSH_SHAPES.indexOf(current), "", (index) => (index === 0
+    ? kind.tip || shapeTip("Round", 1 - kind.hardness)
+    : shapeTip(BRUSH_SHAPES[index], 1 - kind.hardness)), (index) => {
+    savePreference(`shape-${kind.id}`, BRUSH_SHAPES[index]);
+    rerender();
+  });
+}
+
+const SWATCH_SIZE = 128;
+const SMALLEST_GRAIN = 0.5;
+const BIGGEST_GRAIN = 3;
+
+// Paint on one of PAPERS, pressed harder toward the right, from the engine.
+function paperSwatch(paper) {
+  engine._cap_paper_swatch(paper, SWATCH_SIZE);
+  return engine.HEAPU8.slice(tipPointer, tipPointer + SWATCH_SIZE * SWATCH_SIZE);
+}
+
+// Small pictures to pick from, each with its name. alphas(index) draws one, square.
+function pictureGrid(names, current, extra, alphas, pick) {
+  return h("div", { className: `shape-grid ${extra}` }, names.map((name, index) => {
+    const alpha = alphas(index);
+    const size = Math.sqrt(alpha.length);
+    const picture = h("canvas", { width: size, height: size });
+    const image = new ImageData(size, size);
+    for (let i = 0; i < alpha.length; i++) image.data.set([241, 239, 232, alpha[i]], i * 4);
     picture.getContext("2d").putImageData(image, 0, 0);
     return h("button", {
-      className: shape === current ? "shape-tile on" : "shape-tile", ariaLabel: shape,
-      onClick: () => {
-        savePreference(`shape-${kind.id}`, shape);
-        rerender();
-      },
-    }, picture, h("span", {}, shape));
+      className: index === current ? "shape-tile on" : "shape-tile", ariaLabel: name, onClick: () => pick(index),
+    }, picture, h("span", {}, name));
   }));
 }
 
@@ -166,12 +148,12 @@ export function brushPanel() {
         className: "icon", ariaLabel: "New brush", innerHTML: ICONS.add,
         onClick: () => openBrushEditor(null),
       })),
-    segmented(["Library", "Look", "Feel"], brushPage, (index) => {
+    segmented(["Library", "Shape", "Texture", "Feel"], brushPage, (index) => {
       brushPage = index;
       rerender();
     }));
   if (brushPage > 0) {
-    body.append(...(brushPage === 1 ? brushLook(app.brush) : brushFeel(app.brush)));
+    body.append(...[brushShape, brushTexture, brushFeel][brushPage - 1](app.brush));
     return body;
   }
   body.append(
@@ -189,37 +171,49 @@ export function brushPanel() {
   return body;
 }
 
-// What the brush you're on puts down: its color variety, tip, wetness, and paper.
-function brushLook(kind) {
-  const surface = { ...surfaceFor(kind) };
-  const change = () => savePreference(`surface-${kind.id}`, surface);
+function changeSurface(kind, change) {
+  savePreference(`surface-${kind.id}`, { ...surfaceFor(kind), ...change });
+}
+
+// The outline of the brush you're on: its tip, how that turns, its edge, and its ends.
+function brushShape(kind) {
   return [
     gap(h("div", { className: "subtitle" }, kind.label)),
-    gap(varietyRow(kind)),
-    gap(h("div", { className: "small" }, "Shape")),
-    shapeRow(kind),
+    gap(shapeRow(kind)),
     gap(segmented(["Turn with the pen", "Turn with the stroke"], followsStroke(kind) ? 1 : 0, (index) => {
       savePreference(`follow-${kind.id}`, index === 1);
       rerender();
     })),
-    kind.mode === "paint" && !kind.eraser ? toolSlider("Wet: mixes with the paint under it", Math.round(surface.wet * 100), (value) => {
-      surface.wet = value / 100;
-      change();
-    }) : "",
-    gap(h("div", { className: "small" }, "Paper")),
-    segmented(PAPERS, surface.paper, (index) => {
-      surface.paper = index;
-      change();
-      rerender();
-    }),
-    surface.paper > 0 ? toolSlider("Grain: press harder to fill it in", Math.round(surface.depth * 100), (value) => {
-      surface.depth = value / 100;
-      change();
+    toolSlider("Edge: from clean to rough", Math.round(surfaceFor(kind).rough * 100), (value) => changeSurface(kind, { rough: value / 100 })),
+    kind.mode === "paint" ? toolSlider("Point: thins the ends of the stroke", Math.round(brushTaper(kind) * 100), (value) => {
+      savePreference(`taper-${kind.id}`, value / 100);
     }) : "",
   ];
 }
 
-// How the brush you're on answers your hand: steadiness, taper, speed, tilt, and pressure.
+// What fills the brush's strokes: the surface they catch on, wetness, and color variety.
+function brushTexture(kind) {
+  const surface = surfaceFor(kind);
+  return [
+    gap(h("div", { className: "subtitle" }, kind.label)),
+    gap(pictureGrid(PAPERS, surface.paper, "papers", paperSwatch, (paper) => {
+      changeSurface(kind, { paper });
+      rerender();
+    })),
+    surface.paper > 0 ? toolSlider("Grain: press harder to fill it in", Math.round(surface.depth * 100), (value) => {
+      changeSurface(kind, { depth: value / 100 });
+    }) : "",
+    surface.paper > 0 ? toolSlider("Grain size", Math.round((surface.scale - SMALLEST_GRAIN) / (BIGGEST_GRAIN - SMALLEST_GRAIN) * 100), (value) => {
+      changeSurface(kind, { scale: SMALLEST_GRAIN + (BIGGEST_GRAIN - SMALLEST_GRAIN) * value / 100 });
+    }) : "",
+    kind.mode === "paint" && !kind.eraser ? toolSlider("Wet: mixes with the paint under it", Math.round(surface.wet * 100), (value) => {
+      changeSurface(kind, { wet: value / 100 });
+    }) : "",
+    gap(varietyRow(kind)),
+  ];
+}
+
+// How the brush you're on answers your hand: steadiness, speed, tilt, and pressure.
 function brushFeel(kind) {
   const settings = settingsFor(kind);
   const points = pressurePoints(kind).map((point) => point.slice());
@@ -232,9 +226,6 @@ function brushFeel(kind) {
     gap(h("div", { className: "subtitle" }, kind.label)),
     toolSlider("Stabilizer", Math.round(settings.stabilizer * 100), (value) => {
       settings.stabilizer = value / 100;
-    }),
-    toolSlider("Taper", Math.round(brushTaper(kind) * 100), (value) => {
-      savePreference(`taper-${kind.id}`, value / 100);
     }),
     toolSlider("Speed: faster strokes get thinner", Math.round(loadPreference(`speed-${kind.id}`, 0) * 100), (value) => {
       savePreference(`speed-${kind.id}`, value / 100);
@@ -361,6 +352,19 @@ function drawBrushPreview(element, kind, tint) {
       c.fill();
     }
   }
+  if (!kind.paper) return;
+  // The brush's paper, laid over the stroke; it shows less where the brush lets less grain through.
+  const grain = h("canvas", { width: SWATCH_SIZE, height: SWATCH_SIZE });
+  const image = new ImageData(SWATCH_SIZE, SWATCH_SIZE);
+  paperSwatch(kind.paper).forEach((alpha, i) => {
+    image.data[i * 4 + 3] = 255 - (255 - alpha) * kind.paperDepth * 0.85;
+  });
+  grain.getContext("2d").putImageData(image, 0, 0);
+  c.filter = "none";
+  c.globalAlpha = 1;
+  c.globalCompositeOperation = "destination-in";
+  c.drawImage(grain, 0, 0, width, width);
+  c.globalCompositeOperation = "source-over";
 }
 
 function tintedTip(kind, tint) {
@@ -417,7 +421,8 @@ const BRUSH_SHAPE = [
 function draftBrush(source, name, shape) {
   const surface = surfaceFor(source);
   return {
-    ...source, ...shape, wet: surface.wet, paper: surface.paper, paperDepth: surface.depth,
+    ...source, ...shape, wet: surface.wet, paper: surface.paper, paperDepth: surface.depth, paperScale: surface.scale, rough: surface.rough,
+    followStroke: followsStroke(source), taper: brushTaper(source),
     id: editingBrush?.id || crypto.randomUUID(), label: name.trim() || "My brush",
     size: source.size, eraser: false, mode: "paint", tip: draftTip, custom: true,
   };
@@ -492,7 +497,7 @@ function tipFrom(image) {
 
 const BRUSH_FORMAT = "cappuccino-brush";
 const BRUSH_FIELDS = ["minScale", "spacing", "flow", "pressureFlow", "hardness", "grain", "scatter", "sizeJitter",
-  "angleJitter", "shadeJitter", "hueJitter", "strokeJitter", "taper", "wet", "paper", "paperDepth"];
+  "angleJitter", "shadeJitter", "hueJitter", "strokeJitter", "taper", "wet", "paper", "paperDepth", "paperScale", "rough"];
 
 function exportBrush(kind) {
   const json = { format: BRUSH_FORMAT, version: 1, label: kind.label, size: kind.size, followStroke: !!kind.followStroke };
@@ -522,6 +527,7 @@ function brushFromJson(text) {
   for (const field of BRUSH_FIELDS) kind[field] = Number(item[field] ?? 0);
   kind.paper = Math.min(PAPERS.length - 1, Math.max(0, Math.round(kind.paper)));
   kind.paperDepth = Number(item.paperDepth ?? 0.8);
+  kind.paperScale = Number(item.paperScale ?? 1);
   kind.minScale ||= 0.3;
   kind.spacing = Math.max(0.02, kind.spacing || 0.1);
   kind.flow ||= 1;

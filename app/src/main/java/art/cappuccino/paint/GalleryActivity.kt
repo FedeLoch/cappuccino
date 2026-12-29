@@ -265,15 +265,35 @@ class GalleryActivity : Activity() {
         setOnClickListener { artworkOptions(art) }
     }
 
+    private fun savedLook() =
+        CompanionLook.valueOf(getSharedPreferences("studio", MODE_PRIVATE).getString("mascot", null) ?: CompanionLook.COFFEE_DROP.name)
+
+    // A Flat white from before it was sold stays in the round, so going past it doesn't lose it.
+    private val cameWithFlatWhite by lazy { savedLook() == CompanionLook.FLAT_WHITE }
+
     private fun homeCompanion() = CompanionView(this).apply {
-        look = CompanionLook.valueOf(getSharedPreferences("studio", MODE_PRIVATE).getString("mascot", null) ?: CompanionLook.COFFEE_DROP.name)
+        look = savedLook()
         outline = COCOA
         contentDescription = tr("Your companion")
     }
 
     private fun greeting() = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        addView(homeCompanion(), LinearLayout.LayoutParams(dp(48), dp(48)))
+        addView(
+            homeCompanion().apply {
+                contentDescription = tr("Change your companion")
+                pressable()
+                // A tap brings the next one.
+                setOnClickListener {
+                    val preferences = getSharedPreferences("studio", MODE_PRIVATE)
+                    look = nextLook(look, cameWithFlatWhite || preferences.getBoolean(OWNED_KEY, false))
+                    preferences.edit().putString("mascot", look.name).apply()
+                    cheer()
+                    announceForAccessibility(tr(look.label))
+                }
+            },
+            LinearLayout.LayoutParams(dp(48), dp(48)),
+        )
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val greeting = when {
             hour < 12 -> tr("Good morning.")

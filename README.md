@@ -115,7 +115,8 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 ### Draw
 
-- Sixteen brushes, including Fine and Soft pencils for sketching and Sponge and Dry brush textures
+- Brushes for sketching, ink, and paint, from clean classic strokes to rough ones, plus a Painterly set for blocking in with opaque, broken color
+- Any brush can take another shape, an edge from clean to rough, and a surface: sketch, watercolor, or laid paper, canvas, dry streaks, plaster, or grunge, with its own grain size
 - Scatter brushes for leaves, grass, rocks, and particles
 - Smudge, fill, gradient, and lasso fill tools, plus a lasso eraser for blocking in silhouettes
 - Hold at the end of a stroke to snap it to a clean line, ellipse, or box. Lines lean toward your perspective guides

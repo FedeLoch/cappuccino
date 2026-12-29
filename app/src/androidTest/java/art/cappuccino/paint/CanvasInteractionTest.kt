@@ -260,6 +260,16 @@ class CanvasInteractionTest {
             it.brushCard!!.mark.performClick()
             assertEquals(emptyList<Int>(), it.sizeBar!!.marks)
         }
+        var over = 0f to 0f
+        scenario.onActivity { it.showBrushCard(true) }
+        SystemClock.sleep(300)
+        scenario.onActivity {
+            val at = IntArray(2).also(it.brushCard!!::getLocationOnScreen)
+            over = (at[0] + it.brushCard!!.width * 0.5f) to (at[1] + it.brushCard!!.height * 0.3f)
+        }
+        stroke(over.first, over.second, width * 0.8f, over.second)
+        settle()
+        assertTrue("the pen should paint through the card", hasInk(width * 0.6f, over.second))
         repeat(2) {
             touch(MotionEvent.ACTION_DOWN, tall * 0.1f)
             touch(MotionEvent.ACTION_UP, tall * 0.1f)
@@ -1652,6 +1662,39 @@ class CanvasInteractionTest {
             }
         }
         assertTrue("blue under yellow should give some green", greens > 10)
+    }
+
+    @Test
+    fun aPickedShapeKeepsItsEndsAndItsEdgeGoesFromCleanToRough() {
+        val keys = listOf("shape-ink", "surface-ink", "taper-ink")
+        fun pick(rough: Float) = onStudio {
+            it.preferences.edit().remove("taper-ink").putString("shape-ink", "Square")
+                .putString("surface-ink", BrushSurface(rough = rough).text()).apply()
+            it.selectTool(BrushKind.INK)
+            it.setColor(Color.BLACK)
+            it.setBrushSize(300f)
+        }
+        // How far down from the middle the paint reaches, in every fourth column of a stroke.
+        fun edge(y: Float): List<Int> {
+            settle()
+            val shot = screenshot()
+            return ((width * 0.35f).toInt()..(width * 0.65f).toInt() step 4).map { x ->
+                (0..200).firstOrNull { dy -> Color.red(shot.getPixel(x, y.toInt() + dy)) > 128 } ?: 200
+            }
+        }
+        try {
+            pick(0f)
+            stroke(width * 0.25f, height * 0.42f, width * 0.75f, height * 0.42f)
+            val clean = edge(height * 0.42f)
+            onStudio { assertEquals("a picked shape shouldn't thin at its ends", 0f, it.canvas.brushTaper, 0f) }
+            pick(1f)
+            stroke(width * 0.25f, height * 0.6f, width * 0.75f, height * 0.6f)
+            val torn = edge(height * 0.6f)
+            assertTrue("a clean edge should be straight: $clean", clean.min() > 2 && clean.max() - clean.min() <= 2)
+            assertTrue("a rough edge should wander: $torn", torn.max() - torn.min() >= 5)
+        } finally {
+            onStudio { studio -> studio.preferences.edit().apply { keys.forEach(::remove) }.apply() }
+        }
     }
 
     @Test

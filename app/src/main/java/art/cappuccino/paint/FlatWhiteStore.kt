@@ -16,7 +16,7 @@ import com.android.billingclient.api.QueryPurchasesParams
 /** The one product: the Flat white companion, bought once to support Cappuccino. */
 const val FLAT_WHITE_PRODUCT = "flat_white"
 
-private const val OWNED_KEY = "flatWhiteOwned"
+internal const val OWNED_KEY = "flatWhiteOwned"
 
 /**
  * Talks to Google Play about the Flat white. Payment happens in the Play Store app, so Cappuccino

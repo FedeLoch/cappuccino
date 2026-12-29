@@ -50,4 +50,26 @@ class StudioFeatureTest {
             assertTrue("portrait paper should show", Color.red(shot.getPixel(shot.width / 2, shot.height / 2)) > 200)
         }
     }
+
+    @Test
+    fun tappingTheHomeCompanionBringsTheNextOne() {
+        val preferences = context.getSharedPreferences("studio", android.content.Context.MODE_PRIVATE)
+        val before = preferences.getString("mascot", null)
+        preferences.edit().putString("mascot", CompanionLook.PAINT_DROP.name).commit()
+        try {
+            ActivityScenario.launch(GalleryActivity::class.java).use { home ->
+                SystemClock.sleep(1500)
+                home.onActivity { activity ->
+                    val found = ArrayList<android.view.View>()
+                    activity.window.decorView.findViewsWithText(found, tr("Change your companion"), android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+                    val companion = found.single() as CompanionView
+                    companion.performClick()
+                    assertEquals(CompanionLook.INK_BLOT, companion.look)
+                }
+                assertEquals(CompanionLook.INK_BLOT.name, preferences.getString("mascot", null))
+            }
+        } finally {
+            preferences.edit().putString("mascot", before).commit()
+        }
+    }
 }

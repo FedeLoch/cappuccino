@@ -123,10 +123,13 @@ fun Context.segmented(options: List<String>, selected: Int, onPick: (Int) -> Uni
                     if (index == selected) background = rounded(ACCENT, 8)
                     setOnClickListener { onPick(index) }
                 },
-                LinearLayout.LayoutParams(0, -2, 1f),
+                // Many options share the row by the length of their names, so none is cut short.
+                LinearLayout.LayoutParams(0, -2, if (options.size > EVEN_SEGMENTS) option.length + 2f else 1f),
             )
         }
     }
+
+private const val EVEN_SEGMENTS = 5
 
 /** A compact icon and caption for a grid of actions. */
 fun Context.iconTile(icon: Int, title: String, selected: Boolean = false, onClick: () -> Unit) =
@@ -246,6 +249,22 @@ class BrushPreview(
         }
     }
 
+    // The brush's paper, laid over the stroke; it shows less where the brush lets less grain through.
+    private val grainBitmap = if (kind.surface.paper > 0) {
+        val grain = NativeEngine.paperSwatch(kind.surface.paper, GRAIN_SIZE)
+        for (i in grain.indices) grain[i] = (255 - (255 - (grain[i].toInt() and 0xFF)) * kind.surface.depth * GRAIN_SHOWN).toInt().toByte()
+        // In full color: an alpha-only bitmap draws as a stencil, which would keep the stroke whole.
+        Bitmap.createBitmap(IntArray(grain.size) { (grain[it].toInt() and 0xFF) shl 24 }, GRAIN_SIZE, GRAIN_SIZE, Bitmap.Config.ARGB_8888)
+    } else {
+        null
+    }
+    private val grainPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN) }
+
+    private companion object {
+        const val GRAIN_SIZE = 128
+        const val GRAIN_SHOWN = 0.85f
+    }
+
     init {
         setLayerType(LAYER_TYPE_SOFTWARE, null)
         contentDescription = tr("%1 preview", tr(kind.label))
@@ -279,6 +298,7 @@ class BrushPreview(
                 canvas.drawCircle(x, y, radius, paint)
             }
         }
+        grainBitmap?.let { canvas.drawBitmap(it, null, RectF(0f, 0f, width.toFloat(), width.toFloat()), grainPaint) }
     }
 }
 

@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
+import android.graphics.drawable.InsetDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -28,7 +29,9 @@ import kotlin.math.roundToInt
 
 const val SLIDER_MAX = 1000
 const val MAX_MARKS = 4
+// The bar you see is slimmer than the area you can touch.
 private const val SLIDER_WIDTH = 40
+private const val SLIDER_INSET = 4
 private const val SLIDER_HEIGHT = 156
 private const val SLIDER_EDGE = 17
 private const val FINE_DP = 40
@@ -41,7 +44,9 @@ private const val STEP = 20
 private const val CARD_WIDTH = 112
 private const val CARD_HEIGHT = 134
 private const val CARD_TIP = 92
-private const val CARD_GAP = 10
+private const val MARK_WIDTH = 40
+private const val MARK_HEIGHT = 34
+private const val CARD_GAP = 6
 private const val CARD_MS = 3000L
 private const val MARK_COLOR = 0xFF8B887F.toInt()
 
@@ -87,7 +92,7 @@ class BrushSlider(
     private var dragging = false
     private var lastTap = 0L
 
-    init { background = context.rounded(SURFACE, SLIDER_WIDTH / 2) }
+    init { background = InsetDrawable(context.rounded(SURFACE, SLIDER_WIDTH / 2 - SLIDER_INSET), context.dp(SLIDER_INSET), 0, context.dp(SLIDER_INSET), 0) }
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) =
         setMeasuredDimension(context.dp(SLIDER_WIDTH), context.dp(SLIDER_HEIGHT))
@@ -98,8 +103,8 @@ class BrushSlider(
     fun spotOf(value: Int) = edge + travel * (1f - value / SLIDER_MAX.toFloat())
 
     override fun onDraw(canvas: Canvas) {
-        marks.forEach { drawBar(canvas, spotOf(it), 14f, 1.5f, MARK_COLOR) }
-        drawBar(canvas, spotOf(value), 24f, 8f, TEXT_COLOR)
+        marks.forEach { drawBar(canvas, spotOf(it), 12f, 1.5f, MARK_COLOR) }
+        drawBar(canvas, spotOf(value), 18f, 6f, TEXT_COLOR)
     }
 
     private fun drawBar(canvas: Canvas, y: Float, widthDp: Float, heightDp: Float, color: Int) {
@@ -217,7 +222,10 @@ class TipView(context: Context) : View(context) {
     }
 }
 
-/** The tip, its value, and a button that puts a mark on the bar or takes it off. */
+/**
+ * The tip, its value, and a button that puts a mark on the bar or takes it off. The button goes in
+ * a window of its own, over the card's corner, so the pen paints through the rest.
+ */
 @SuppressLint("ViewConstructor")
 class BrushCard(context: Context, toggle: () -> Unit) : FrameLayout(context) {
     val tip = TipView(context)
@@ -234,7 +242,6 @@ class BrushCard(context: Context, toggle: () -> Unit) : FrameLayout(context) {
             marginStart = context.dp(12)
             bottomMargin = context.dp(9)
         })
-        addView(mark, LayoutParams(context.dp(40), context.dp(34), Gravity.BOTTOM or Gravity.END))
     }
 }
 
@@ -315,10 +322,16 @@ internal fun MainActivity.showBrushCard(size: Boolean, fingerX: Float = 0f) {
     val window = brushCardWindow
     if (window?.isShowing == true) {
         window.update(x, y, -1, -1)
+        brushMarkWindow?.update(x + dp(CARD_WIDTH - MARK_WIDTH), y + height - dp(MARK_HEIGHT), -1, -1)
     } else {
         brushCardWindow = PopupWindow(card, dp(CARD_WIDTH), height).apply {
             isClippingEnabled = false
+            isTouchable = false
             showAtLocation(canvas, Gravity.NO_GRAVITY, x, y)
+        }
+        brushMarkWindow = PopupWindow(card.mark, dp(MARK_WIDTH), dp(MARK_HEIGHT)).apply {
+            isClippingEnabled = false
+            showAtLocation(canvas, Gravity.NO_GRAVITY, x + dp(CARD_WIDTH - MARK_WIDTH), y + height - dp(MARK_HEIGHT))
         }
     }
     handler.removeCallbacks(hideBrushCard)

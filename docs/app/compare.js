@@ -43,7 +43,7 @@ export function showComparison(title, before, after, actions) {
     URL.revokeObjectURL(before);
     URL.revokeObjectURL(after);
   };
-  const view = h("div", { className: "compare" },
+  const view = h("div", { className: "compare-view" },
     h("div", { className: "row" },
       h("div", { className: "grow compare-title", translate: false }, title), actions(close),
       h("button", { className: "icon", ariaLabel: "Close", onClick: close }, svg("close"))),

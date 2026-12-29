@@ -10,6 +10,7 @@ add_library(cappuccino SHARED
     ${ENGINE_DIR}/human.cpp
     ${ENGINE_DIR}/human_data.cpp
     ${ENGINE_DIR}/model3d.cpp
+    ${ENGINE_DIR}/papers.cpp
     ${ENGINE_DIR}/renderer.cpp
     ${ENGINE_DIR}/stroke.cpp)
 

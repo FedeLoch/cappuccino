@@ -43,45 +43,57 @@ internal fun MainActivity.applyShape(kind: BrushKind) {
     } else {
         canvas.followChoices.remove(kind.id)
     }
-    val surface = preferences.getString("surface-${kind.id}", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }
-    if (surface?.size == 3) {
-        canvas.surfaces[kind.id] = BrushSurface(surface[0], surface[1].toInt().coerceIn(PAPERS.indices), surface[2])
-    } else {
-        canvas.surfaces.remove(kind.id)
-    }
+    val surface = BrushSurface.from(preferences.getString("surface-${kind.id}", null))
+    if (surface != null) canvas.surfaces[kind.id] = surface else canvas.surfaces.remove(kind.id)
 }
 
 /** The shapes a brush can paint with, each as a small picture of its tip. */
 internal fun MainActivity.shapeRow(kind: BrushKind): View {
     val current = preferences.getString("shape-${kind.id}", null) ?: BRUSH_SHAPES.first()
+    return pictureGrid(BRUSH_SHAPES, BRUSH_SHAPES.indexOf(current), 30, { index ->
+        val shape = BRUSH_SHAPES[index]
+        if (index == 0) kind.tip ?: shapeTip("Round", 1f - kind.hardness) else shapeTip(shape, 1f - kind.hardness)
+    }) {
+        preferences.edit().putString("shape-${kind.id}", BRUSH_SHAPES[it]).apply()
+        applyShape(kind)
+        if (kind === canvas.brushKind) canvas.brushTaper = taperFor(kind)
+        rerender("brushes", ::brushPanel)
+    }
+}
+
+/** Small pictures to pick from, [side] dp each, with a name under each. [alphas] draws one, square. */
+internal fun MainActivity.pictureGrid(names: List<String>, current: Int, side: Int, alphas: (Int) -> ByteArray, pick: (Int) -> Unit): View {
     val grid = GridLayout(this).apply { columnCount = 5 }
-    BRUSH_SHAPES.forEach { shape ->
-        val tip = if (shape == BRUSH_SHAPES.first()) kind.tip ?: shapeTip("Round", 1f - kind.hardness) else shapeTip(shape, 1f - kind.hardness)
-        val picture = Bitmap.createBitmap(BRUSH_TIP_SIZE, BRUSH_TIP_SIZE, Bitmap.Config.ARGB_8888).apply {
-            setPixels(IntArray(tip.size) { Color.argb(tip[it].toInt() and 0xFF, 241, 239, 232) }, 0, BRUSH_TIP_SIZE, 0, 0, BRUSH_TIP_SIZE, BRUSH_TIP_SIZE)
+    names.forEachIndexed { index, name ->
+        val alpha = alphas(index)
+        val size = kotlin.math.sqrt(alpha.size.toFloat()).toInt()
+        val picture = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).apply {
+            setPixels(IntArray(alpha.size) { Color.argb(alpha[it].toInt() and 0xFF, 241, 239, 232) }, 0, size, 0, 0, size, size)
         }
         grid.addView(
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                background = rounded(SURFACE_RAISED, 10).apply { if (shape == current) setStroke(dp(2), ACCENT) }
+                background = rounded(SURFACE_RAISED, 10).apply { if (index == current) setStroke(dp(2), ACCENT) }
                 setPadding(dp(4), dp(6), dp(4), dp(4))
-                contentDescription = tr(shape)
-                addView(ImageView(context).apply { setImageBitmap(picture) }, LinearLayout.LayoutParams(dp(30), dp(30)))
-                addView(label(tr(shape), 10f, MUTED_TEXT).apply { gravity = Gravity.CENTER; maxLines = 1 })
-                setOnClickListener {
-                    preferences.edit().putString("shape-${kind.id}", shape).apply()
-                    applyShape(kind)
-                    rerender("brushes", ::brushPanel)
-                }
+                contentDescription = tr(name)
+                addView(ImageView(context).apply { setImageBitmap(picture) }, LinearLayout.LayoutParams(dp(side), dp(side)))
+                addView(label(tr(name), 10f, MUTED_TEXT).apply { gravity = Gravity.CENTER; maxLines = 1 })
+                setOnClickListener { pick(index) }
             },
             GridLayout.LayoutParams().apply {
-                width = dp(52)
+                width = dp(56)
                 setMargins(dp(2), dp(2), dp(2), dp(2))
             },
         )
     }
     return grid
+}
+
+/** How far a brush's strokes thin at their ends. A picked shape shows whole there unless you say so. */
+internal fun MainActivity.taperFor(kind: BrushKind): Float {
+    val shaped = (preferences.getString("shape-${kind.id}", null) ?: BRUSH_SHAPES.first()) != BRUSH_SHAPES.first()
+    return preferences.getFloat("taper-${kind.id}", if (shaped) 0f else kind.taper)
 }
 
 internal fun MainActivity.toolFor(kind: BrushKind) = tools.getOrPut(kind.id) { ToolSettings(kind.defaultSize) }
@@ -93,7 +105,7 @@ internal fun MainActivity.selectTool(kind: BrushKind) {
     canvas.brushOpacity = settings.opacity
     canvas.stabilizerStrength = settings.stabilizer
     canvas.colorVariety = preferences.getFloat("variety-${kind.id}", 0f)
-    canvas.brushTaper = preferences.getFloat("taper-${kind.id}", kind.taper)
+    canvas.brushTaper = taperFor(kind)
     // The pressure curve does what the engine's soft-to-firm setting did, so that stays straight.
     canvas.pressureCurve = curveTable(pressurePoints(kind))
     canvas.pressureGamma = 1f
@@ -473,7 +485,7 @@ internal fun MainActivity.showChrome() {
     barWindows[1] = chrome.last()
 
     val sliders = brushSliders()
-    place(sliders, Gravity.START or Gravity.CENTER_VERTICAL, dp(12), 0)
+    place(sliders, Gravity.START or Gravity.CENTER_VERTICAL, dp(8), 0)
     sliders.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
     val strip = pill(vertical = true).apply {
         setPadding(dp(5), dp(5), dp(5), dp(5))
@@ -485,7 +497,7 @@ internal fun MainActivity.showChrome() {
     }
     recentStrip = strip
     strip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-    place(strip, Gravity.START or Gravity.CENTER_VERTICAL, dp(16), (sliders.measuredHeight + strip.measuredHeight) / 2 + dp(8))
+    place(strip, Gravity.START or Gravity.CENTER_VERTICAL, dp(12), (sliders.measuredHeight + strip.measuredHeight) / 2 + dp(8))
     showRecentColors()
     selectTool(canvas.brushKind)
     markMaskEditing()

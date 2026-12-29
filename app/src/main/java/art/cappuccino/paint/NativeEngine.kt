@@ -107,6 +107,8 @@ object NativeEngine {
     external fun readComposite(handle: Long, width: Int, height: Int, pixels: ByteBuffer)
     external fun pickColor(handle: Long, x: Int, y: Int): Int
     external fun pickLayerColor(handle: Long, x: Int, y: Int): Int
+    /** A picture of paint on one of PAPERS, pressed harder toward the right: size x size alphas. */
+    external fun paperSwatch(paper: Int, size: Int): ByteArray
     external fun beginStroke(
         handle: Long,
         diameter: Float,
@@ -133,6 +135,8 @@ object NativeEngine {
         wet: Float,
         paper: Int,
         paperDepth: Float,
+        paperScale: Float,
+        rough: Float,
         tip: ByteArray?,
     )
     external fun drawFront(

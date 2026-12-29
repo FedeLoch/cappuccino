@@ -47,6 +47,9 @@ export const LOOKS = [
   ["FLAT_WHITE", "Flat white"],
 ];
 
+// The look after this one, around and around, as nextLook() in CompanionView.kt.
+export const nextLook = (look) => LOOKS[(LOOKS.findIndex(([name]) => name === look) + 1) % LOOKS.length][0];
+
 const DROP = new Path2D("M0,-50C0,-50 -34,-8 -34,14C-34,36 -18,46 0,46C18,46 34,36 34,14C34,-8 0,-50 0,-50Z");
 const BLOT = new Path2D(
   "M0,-42C24,-48 36,-28 40,-10C50,8 42,30 22,36C8,48 -18,46 -30,34C-50,30 -54,0 -40,-14C-38,-34 -18,-44 0,-42Z",

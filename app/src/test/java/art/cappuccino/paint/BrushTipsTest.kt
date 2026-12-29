@@ -35,8 +35,8 @@ class BrushTipsTest {
 
     @Test
     fun everyFamilyIsNamedAndEveryBrushHasATexture() {
-        assertEquals(listOf("Sketch", "Ink", "Paint", "Texture", "Elements"), BrushKind.BRUSH_FAMILIES.map { it.first })
-        val textured = BrushKind.BRUSH_FAMILIES.first { it.first == "Texture" }.second
+        assertEquals(listOf("Sketch", "Ink", "Paint", "Painterly", "Rough", "Elements"), BrushKind.BRUSH_FAMILIES.map { it.first })
+        val textured = BrushKind.BRUSH_FAMILIES.first { it.first == "Rough" }.second
         assert(textured.all { it.tip != null })
     }
 }

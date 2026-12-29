@@ -9,6 +9,7 @@
 #include <string>
 
 #include "model3d.h"
+#include "papers.h"
 #include "renderer.h"
 
 using cappuccino::Renderer;
@@ -429,12 +430,22 @@ JNIEXPORT jint JNICALL Java_art_cappuccino_paint_NativeEngine_pickColor(JNIEnv*,
     return static_cast<jint>(renderer(handle)->pickColor(x, y));
 }
 
+JNIEXPORT jbyteArray JNICALL Java_art_cappuccino_paint_NativeEngine_paperSwatch(JNIEnv* env, jobject,
+                                                                                 jint paper, jint size) {
+    std::vector<uint8_t> pixels(static_cast<size_t>(size) * size);
+    cappuccino::paperSwatch(paper, size, pixels.data());
+    jbyteArray out = env->NewByteArray(size * size);
+    env->SetByteArrayRegion(out, 0, size * size, reinterpret_cast<const jbyte*>(pixels.data()));
+    return out;
+}
+
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_beginStroke(
     JNIEnv* env, jobject, jlong handle, jfloat diameter, jfloat red, jfloat green, jfloat blue,
     jfloat flow, jfloat minScale, jfloat spacingRatio, jfloat pressureFlow, jfloat hardness,
     jfloat grain, jboolean eraser, jboolean alphaLock, jboolean smudge, jfloat pressureGamma,
     jfloat scatter, jfloat sizeJitter, jfloat angleJitter, jfloat shadeJitter, jfloat hueJitter,
-    jboolean followStroke, jfloat taper, jfloat wet, jint paper, jfloat paperDepth, jbyteArray tip) {
+    jboolean followStroke, jfloat taper, jfloat wet, jint paper, jfloat paperDepth,
+    jfloat paperScale, jfloat rough, jbyteArray tip) {
     cappuccino::BrushParams brush;
     brush.diameter = diameter;
     brush.color[0] = red;
@@ -460,6 +471,8 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_beginStroke(
     brush.wet = wet;
     brush.paper = paper;
     brush.paperDepth = paperDepth;
+    brush.paperScale = paperScale;
+    brush.rough = rough;
     if (tip != nullptr) {
         brush.tip.resize(env->GetArrayLength(tip));
         env->GetByteArrayRegion(tip, 0, static_cast<jsize>(brush.tip.size()),

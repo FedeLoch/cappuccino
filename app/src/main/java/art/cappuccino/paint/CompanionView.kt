@@ -26,6 +26,12 @@ enum class CompanionLook(val label: String) {
     FLAT_WHITE("Flat white"),
 }
 
+/** The look after [look], around and around. The Flat white joins in only once it's yours. */
+fun nextLook(look: CompanionLook, withFlatWhite: Boolean): CompanionLook {
+    val looks = CompanionLook.entries.filter { it != CompanionLook.FLAT_WHITE || withFlatWhite }
+    return looks[(looks.indexOf(look) + 1) % looks.size]
+}
+
 private const val BLINK_EVERY_MS = 4200L
 private const val BLINK_MS = 140L
 private const val CREAM = 0xFFF1EFE8.toInt()

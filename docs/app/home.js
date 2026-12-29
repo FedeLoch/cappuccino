@@ -2,7 +2,7 @@
 // greeting from the companion, the artwork to continue, your sketchbooks, and recent artworks.
 // The sheets follow ArtworkSheets.kt.
 
-import { Companion } from "./companion.js";
+import { Companion, nextLook } from "./companion.js";
 import {
   viewHeight, viewWidth, accentChip, askSheet, choiceSheet, confirmSheet, creamChip, h, relativeTime, say, serif, sheet,
   sheetButton, svg,
@@ -110,12 +110,25 @@ export class Home {
   }
 
   greeting() {
-    const face = h("canvas", { className: "greeting-face", ariaLabel: "Your companion" });
+    const face = h("canvas", { className: "greeting-face" });
+    let companion = null;
+    // A tap brings the next one.
+    const change = h("button", {
+      className: "greeting-companion", ariaLabel: "Change your companion", title: "Change your companion",
+      onClick: () => {
+        const look = nextLook(mascot());
+        companion?.setLook(look);
+        companion?.cheer();
+        this.app.chooseCompanion(look);
+      },
+    }, face);
     const hour = new Date().getHours();
     const hello = hour < 12 ? "Good morning." : hour < 19 ? "Good afternoon." : "Good evening.";
-    const row = h("div", { className: "greeting" }, face,
+    const row = h("div", { className: "greeting" }, change,
       h("div", {}, h("div", { className: "serif greeting-hello" }, hello), h("div", {}, "Ready for another layer?")));
-    requestAnimationFrame(() => new Companion(face, { look: mascot(), outline: COCOA }));
+    requestAnimationFrame(() => {
+      companion = new Companion(face, { look: mascot(), outline: COCOA });
+    });
     return row;
   }
 

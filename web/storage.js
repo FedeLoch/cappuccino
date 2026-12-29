@@ -308,6 +308,8 @@ export class ArtworkStore {
         tip: tipFile ? new Uint8Array(await tipFile.arrayBuffer()) : null,
         scatter: item.scatter ?? 0, sizeJitter: item.sizeJitter ?? 0, angleJitter: item.angleJitter ?? 0,
         shadeJitter: item.shadeJitter ?? 0, hueJitter: item.hueJitter ?? 0, strokeJitter: item.strokeJitter ?? 0,
+        followStroke: item.followStroke ?? false, taper: item.taper ?? 0, wet: item.wet ?? 0, paper: item.paper ?? 0,
+        paperDepth: item.paperDepth ?? 0.8, paperScale: item.paperScale ?? 1, rough: item.rough ?? 0,
       });
     }
     return brushes;
@@ -315,7 +317,8 @@ export class ArtworkStore {
 
   async writeBrushes(brushes) {
     const fields = ["id", "label", "minScale", "spacing", "flow", "pressureFlow", "hardness", "grain", "size",
-      "scatter", "sizeJitter", "angleJitter", "shadeJitter", "hueJitter", "strokeJitter"];
+      "scatter", "sizeJitter", "angleJitter", "shadeJitter", "hueJitter", "strokeJitter",
+      "followStroke", "taper", "wet", "paper", "paperDepth", "paperScale", "rough"];
     await writeFile(this.root, "brushes.json", JSON.stringify(brushes.map((brush) =>
       Object.fromEntries(fields.map((field) => [field, brush[field]])))));
   }

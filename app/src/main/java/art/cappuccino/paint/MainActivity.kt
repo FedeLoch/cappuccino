@@ -284,10 +284,13 @@ class MainActivity : Activity(), ReferenceHost {
     internal var opacityBar: BrushSlider? = null
     internal var brushCard: BrushCard? = null
     internal var brushCardWindow: PopupWindow? = null
+    internal var brushMarkWindow: PopupWindow? = null
     internal var cardShowsSize = true
     internal val hideBrushCard = Runnable {
         brushCardWindow?.dismiss()
         brushCardWindow = null
+        brushMarkWindow?.dismiss()
+        brushMarkWindow = null
     }
     internal var brushButton: View? = null
     internal var eraserButton: View? = null
@@ -939,12 +942,15 @@ class MainActivity : Activity(), ReferenceHost {
         addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
     }
 
-    /** What the brush you're on puts down: its color variety, tip, wetness, and paper. */
-    internal fun LinearLayout.brushPaint(active: BrushKind) {
+    private fun changeSurface(kind: BrushKind, change: (BrushSurface) -> BrushSurface) {
+        preferences.edit().putString("surface-${kind.id}", change(canvas.surfaces[kind.id] ?: kind.surface).text()).apply()
+        applyShape(kind)
+    }
+
+    /** The outline of the brush you're on: its tip, how that turns, its edge, and its ends. */
+    internal fun LinearLayout.brushShape(active: BrushKind) {
         gapped(label(tr(active.label), 13f))
-        gapped(varietyRow(active))
-        gapped(label(tr("Shape"), 12f, MUTED_TEXT))
-        addView(shapeRow(active))
+        gapped(shapeRow(active))
         val follows = canvas.followChoices[active.id] ?: active.followStroke
         gapped(
             segmented(listOf(tr("Turn with the pen"), tr("Turn with the stroke")), if (follows) 1 else 0) {
@@ -952,40 +958,50 @@ class MainActivity : Activity(), ReferenceHost {
                 applyShape(active)
             },
         )
-        fun change(surface: BrushSurface) {
-            preferences.edit().putString("surface-${active.id}", "${surface.wet},${surface.paper},${surface.depth}").apply()
-            applyShape(active)
-        }
-        fun surface() = canvas.surfaces[active.id] ?: active.surface
+        val surface = canvas.surfaces[active.id] ?: active.surface
+        addView(toolSlider(tr("Edge: from clean to rough"), (surface.rough * 100).roundToInt()) { value ->
+            changeSurface(active) { it.copy(rough = value / 100f) }
+        })
         if (active.mode == BrushMode.PAINT) {
-            addView(toolSlider(tr("Wet: mixes with the paint under it"), (surface().wet * 100).roundToInt()) {
-                change(surface().copy(wet = it / 100f))
-            })
-        }
-        gapped(label(tr("Paper"), 12f, MUTED_TEXT))
-        addView(
-            segmented(PAPERS.map { tr(it) }, surface().paper) {
-                change(surface().copy(paper = it))
-                rerender("brushes", ::brushPanel)
-            },
-        )
-        if (surface().paper > 0) {
-            addView(toolSlider(tr("Grain: press harder to fill it in"), (surface().depth * 100).roundToInt()) {
-                change(surface().copy(depth = it / 100f))
+            addView(toolSlider(tr("Point: thins the ends of the stroke"), (canvas.brushTaper * 100).roundToInt()) {
+                canvas.brushTaper = it / 100f
+                preferences.edit().putFloat("taper-${active.id}", canvas.brushTaper).apply()
             })
         }
     }
 
-    /** How the brush you're on answers your hand: steadiness, taper, speed, tilt, and pressure. */
+    /** What fills the brush's strokes: the surface they catch on, wetness, and color variety. */
+    internal fun LinearLayout.brushTexture(active: BrushKind) {
+        gapped(label(tr(active.label), 13f))
+        val surface = canvas.surfaces[active.id] ?: active.surface
+        gapped(
+            pictureGrid(PAPERS, surface.paper, 40, { NativeEngine.paperSwatch(it, dp(40)) }) { paper ->
+                changeSurface(active) { it.copy(paper = paper) }
+                rerender("brushes", ::brushPanel)
+            },
+        )
+        if (surface.paper > 0) {
+            addView(toolSlider(tr("Grain: press harder to fill it in"), (surface.depth * 100).roundToInt()) { value ->
+                changeSurface(active) { it.copy(depth = value / 100f) }
+            })
+            addView(toolSlider(tr("Grain size"), ((surface.scale - SMALLEST_GRAIN) / (BIGGEST_GRAIN - SMALLEST_GRAIN) * 100).roundToInt()) { value ->
+                changeSurface(active) { it.copy(scale = SMALLEST_GRAIN + (BIGGEST_GRAIN - SMALLEST_GRAIN) * value / 100f) }
+            })
+        }
+        if (active.mode == BrushMode.PAINT && !active.isEraser) {
+            addView(toolSlider(tr("Wet: mixes with the paint under it"), (surface.wet * 100).roundToInt()) { value ->
+                changeSurface(active) { it.copy(wet = value / 100f) }
+            })
+        }
+        gapped(varietyRow(active))
+    }
+
+    /** How the brush you're on answers your hand: steadiness, speed, tilt, and pressure. */
     internal fun LinearLayout.brushFeel(active: BrushKind) {
         gapped(label(tr(active.label), 13f))
         addView(toolSlider(tr("Stabilizer"), (toolFor(active).stabilizer * 100).roundToInt()) {
             toolFor(active).stabilizer = it / 100f
             canvas.stabilizerStrength = it / 100f
-        })
-        addView(toolSlider(tr("Taper"), (canvas.brushTaper * 100).roundToInt()) {
-            canvas.brushTaper = it / 100f
-            preferences.edit().putFloat("taper-${active.id}", canvas.brushTaper).apply()
         })
         addView(toolSlider(tr("Speed: faster strokes get thinner"), (canvas.speedDynamics * 100).roundToInt()) {
             canvas.speedDynamics = it / 100f
@@ -1555,7 +1571,7 @@ class MainActivity : Activity(), ReferenceHost {
         transformControls?.dismiss()
         selectionBar?.dismiss()
         sizeRingWindow?.dismiss()
-        brushCardWindow?.dismiss()
+        hideBrushCard.run()
         focusTab?.dismiss()
         printWindow?.dismiss()
         figureWindow?.dismiss()

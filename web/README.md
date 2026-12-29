@@ -22,6 +22,7 @@ translations are generated from the Android sources at build time. Everything we
 | `ui.js` | The DOM builder, the interface scale, the companion's notes, and the cream sheets |
 | `i18n.js` | Languages, from `Translations.kt` |
 | `brushes.js` | The built-in brushes and erasers from `BrushKind` in `Model.kt`, tips included |
+| `tips.js` | The shapes any brush can take, from `shapeTip` in `Model.kt` |
 | `companion.js` | The companion and its looks, from `CompanionView.kt` |
 | `analysis.js` | What the companion notices, from `Analysis.kt` and `CompanionMemory.kt` |
 | `references.js` | The reference library and floating windows, from `ReferenceLibrary.kt` and `ReferenceWindow.kt` |

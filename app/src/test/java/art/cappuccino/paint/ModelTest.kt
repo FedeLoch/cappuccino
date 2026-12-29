@@ -13,6 +13,7 @@ class ModelTest {
     @Test
     fun lowerOpacityLowersStampAlpha() {
         assertTrue(BrushKind.INK.stampFlow(0.2f) < BrushKind.INK.stampFlow(0.8f))
+        assertTrue("the lowest opacity should still paint", BrushKind.INK.stampFlow(0.01f) >= 1f / 255f)
     }
 
     @Test

@@ -32,6 +32,8 @@ fun brushJson(kind: BrushKind): String = JSONObject()
     .put("wet", kind.surface.wet.toDouble())
     .put("paper", kind.surface.paper)
     .put("paperDepth", kind.surface.depth.toDouble())
+    .put("paperScale", kind.surface.scale.toDouble())
+    .put("rough", kind.surface.rough.toDouble())
     .apply { kind.tip?.let { put("tip", Base64.getEncoder().encodeToString(it)) } }
     .toString()
 
@@ -50,7 +52,7 @@ fun brushFromJson(text: String, id: String): BrushKind? = runCatching {
         scatter = number("scatter"), sizeJitter = number("sizeJitter"), angleJitter = number("angleJitter"),
         shadeJitter = number("shadeJitter"), hueJitter = number("hueJitter"), strokeJitter = number("strokeJitter"),
         followStroke = item.optBoolean("followStroke"), taper = number("taper"),
-        surface = BrushSurface(number("wet"), item.optInt("paper").coerceIn(PAPERS.indices), number("paperDepth", 0.8)),
+        surface = BrushSurface(number("wet"), item.optInt("paper").coerceIn(PAPERS.indices), number("paperDepth", 0.8), number("paperScale", 1.0), number("rough")),
     )
 }.getOrNull()
 

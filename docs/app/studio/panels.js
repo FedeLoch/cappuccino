@@ -111,7 +111,7 @@ export const gap = (element) => {
 
 // demo names the demo that every option of the control shows.
 export function segmented(options, selected, pick, demo) {
-  return h("div", { className: "segmented", role: "tablist", ...(demo && { "data-demo": demo }) },
+  return h("div", { className: options.length > 5 ? "segmented many" : "segmented", role: "tablist", ...(demo && { "data-demo": demo }) },
     options.map((option, index) => h("button", {
       className: index === selected ? "on" : "",
       role: "tab",

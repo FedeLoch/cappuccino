@@ -2,6 +2,7 @@ package art.cappuccino.paint
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.min
 import kotlin.math.max
 import kotlin.math.pow
 
@@ -20,14 +21,36 @@ fun layerLimit(width: Int, height: Int, deviceMemoryBytes: Long): Int {
 
 enum class BrushMode { PAINT, FILL, SMUDGE, GRADIENT, LASSO, CLONE }
 
-/** The papers a brush can catch on, in the engine's order. */
-val PAPERS = listOf("None", "Sketch", "Cold press", "Canvas", "Rough")
+private const val FAINTEST_STAMP = 1f / 255f
+private const val SHAPE_SPACING = 0.035f
+// Brushes with stamps farther apart than this, such as leaves, are meant to show each one.
+private const val LOOSE_SPACING = 0.2f
+/** How much the stamps of a brush with a fully rough edge differ from each other. */
+const val ROUGH_SIZE_JITTER = 0.1f
+const val ROUGH_ANGLE_JITTER = 0.01f
+
+/** The surfaces a brush can catch on, in the engine's order. */
+val PAPERS = listOf("None", "Sketch", "Cold press", "Canvas", "Rough", "Laid", "Streaks", "Plaster", "Grunge")
+const val SMALLEST_GRAIN = 0.5f
+const val BIGGEST_GRAIN = 3f
 
 /**
  * How a brush meets what's under it: [wet], how much it mixes with the paint already there, which of
- * PAPERS its strokes catch on, and how much of the grain shows. Both amounts run from 0 to 1.
+ * PAPERS its strokes catch on, how much of the grain shows, how big it is, where 1 is its own size,
+ * and how rough the stroke's edge is, from 0, clean, to 1. The other amounts run from 0 to 1.
  */
-data class BrushSurface(val wet: Float = 0f, val paper: Int = 0, val depth: Float = 0.8f)
+data class BrushSurface(val wet: Float = 0f, val paper: Int = 0, val depth: Float = 0.8f, val scale: Float = 1f, val rough: Float = 0f) {
+    fun text() = "$wet,$paper,$depth,$scale,$rough"
+
+    companion object {
+        /** Reads [text], or null when it isn't one. Older ones stop at the depth. */
+        fun from(text: String?): BrushSurface? {
+            val parts = text?.split(",")?.map { it.toFloatOrNull() ?: return null } ?: return null
+            if (parts.size < 3) return null
+            return BrushSurface(parts[0], parts[1].toInt().coerceIn(PAPERS.indices), parts[2], parts.getOrElse(3) { 1f }, parts.getOrElse(4) { 0f })
+        }
+    }
+}
 
 class BrushKind(
     val id: String,
@@ -64,9 +87,21 @@ class BrushKind(
         surface.copy(wet = 0f),
     )
 
-    /** Stamp alpha that builds up to about [opacity] across one stamp width. */
+    /**
+     * Stamp alpha that builds up to about [opacity] across one stamp width. Layers keep 8 bits, so
+     * a fainter stamp than [FAINTEST_STAMP] would round to nothing and the brush wouldn't paint.
+     */
     fun stampFlow(opacity: Float): Float =
-        if (opacity >= 1f) flow else flow * (1f - (1f - opacity).pow(spacing))
+        if (opacity >= 1f) flow else max(flow * (1f - (1f - opacity).pow(spacing)), min(flow, FAINTEST_STAMP))
+
+    /** Stamps this far apart draw a picked shape's corners as one edge, not as the teeth of a saw. */
+    val shapeSpacing get() = if (spacing > LOOSE_SPACING) spacing else min(spacing, SHAPE_SPACING)
+
+    /** [stampFlow] for a picked shape, whose closer stamps each lay down less. */
+    fun shapeFlow(opacity: Float): Float {
+        val stamp = stampFlow(opacity)
+        return if (stamp >= 1f) stamp else max(1f - (1f - stamp).pow(shapeSpacing / spacing), min(flow, FAINTEST_STAMP))
+    }
 
     /**
      * The color one stroke paints with. [strokeJitter] moves the hue, saturation, and value a little
@@ -95,8 +130,8 @@ class BrushKind(
         private const val VARIETY_HUE = 0.25f
         private const val STROKE_HUE_DEGREES = 24f
         private const val STROKE_SPREAD = 0.14f
-        val INK = BrushKind("ink", "Ink", 0.12f, 0.08f, 1f, 0f, 1f, 0f, 24f, taper = 0.35f)
-        private val LINER = BrushKind("liner", "Liner", 0.85f, 0.06f, 1f, 0f, 1f, 0f, 12f, taper = 0.3f)
+        val INK = BrushKind("ink", "Ink", 0.12f, 0.08f, 1f, 0f, 1f, 0f, 24f)
+        private val LINER = BrushKind("liner", "Liner", 0.85f, 0.06f, 1f, 0f, 1f, 0f, 12f)
         private val PENCIL = BrushKind("pencil", "Pencil", 0.5f, 0.1f, 0.35f, 0.8f, 0.7f, 0.8f, 16f)
         private val FINE_PENCIL = BrushKind("fine-pencil", "Fine pencil", 0.35f, 0.05f, 0.55f, 0.95f, 0.8f, 0.65f, 9f)
         private val SOFT_PENCIL = BrushKind("soft-pencil", "Soft pencil", 0.55f, 0.07f, 0.42f, 0.9f, 0.55f, 0.95f, 30f)
@@ -419,6 +454,37 @@ class BrushKind(
         )
         /** Brushes that mix with the paint under them. */
         val WET_BRUSHES = listOf(WATERCOLOR, WET_OIL, SOFT_BLEND, DRY_CANVAS)
+
+        // Opaque paint in planes: flat and angular tips with torn edges and streaks, each stroke a
+        // little off your color, as painters block in a scene before any detail.
+        private val BLOCK_IN = BrushKind(
+            "block-in", "Block in", 0.75f, 0.03f, 1f, 0.1f, 0.95f, 0f, 110f, tip = shapeTip("Square", 0.05f),
+            shadeJitter = 0.02f, strokeJitter = 0.3f, followStroke = true, surface = BrushSurface(paper = 6, depth = 0.4f, rough = 0.45f),
+        )
+        private val FLAT_GOUACHE = BrushKind(
+            "flat-gouache", "Flat gouache", 0.7f, 0.025f, 1f, 0.2f, 0.95f, 0f, 90f, tip = shapeTip("Flat", 0.05f),
+            shadeJitter = 0.02f, strokeJitter = 0.2f, surface = BrushSurface(paper = 2, depth = 0.5f, rough = 0.35f),
+        )
+        private val BRISTLE_DRAG = BrushKind(
+            "bristle-drag", "Bristle drag", 0.8f, 0.025f, 0.9f, 0.35f, 0.9f, 0f, 120f, tip = shapeTip("Bristles", 0.1f),
+            strokeJitter = 0.25f, followStroke = true, surface = BrushSurface(paper = 6, depth = 0.75f, rough = 0.5f),
+        )
+        private val FACET = BrushKind(
+            "facet", "Facet", 0.3f, 0.025f, 1f, 0.05f, 1f, 0f, 80f, tip = shapeTip("Triangle", 0f),
+            strokeJitter = 0.3f, surface = BrushSurface(paper = 7, depth = 0.25f, rough = 0.3f),
+        )
+        private val PALETTE_KNIFE = BrushKind(
+            "palette-knife", "Palette knife", 0.9f, 0.025f, 1f, 0.15f, 1f, 0f, 130f, tip = turnedTip(shapeTip("Flat", 0f)),
+            shadeJitter = 0.03f, strokeJitter = 0.25f, followStroke = true, surface = BrushSurface(0.25f, 7, 0.6f, 1.4f, 0.55f),
+        )
+        private val SCUMBLE = BrushKind(
+            "scumble", "Scumble", 0.7f, 0.05f, 0.7f, 0.6f, 0.7f, 0f, 170f, tip = shapeTip("Oval", 0.3f),
+            strokeJitter = 0.2f, surface = BrushSurface(paper = 8, depth = 1f, scale = 1.2f, rough = 0.8f),
+        )
+        val PAINTERLY_BRUSHES = listOf(BLOCK_IN, FLAT_GOUACHE, BRISTLE_DRAG, FACET, PALETTE_KNIFE, SCUMBLE)
+        private val VINE_CHARCOAL = BrushKind(
+            "vine-charcoal", "Vine charcoal", 0.6f, 0.05f, 0.55f, 0.7f, 0.6f, 0f, 55f, surface = BrushSurface(paper = 5, depth = 0.9f, rough = 0.5f),
+        )
         val INK_BRUSHES = listOf(CALLIGRAPHY, DRY_INK, STIPPLE)
         val GRAIN_BRUSHES = listOf(CRAYON, PASTEL, SPATTER, NOISE, ROUGH_INK, ROUGH_ROUND, GRUNGE)
         val ELEMENT_BRUSHES = listOf(CLOUDS, STARS, SNOW)
@@ -494,13 +560,14 @@ class BrushKind(
         )
         val PAINT_BRUSHES = listOf(INK, LINER, FINE_PENCIL, PENCIL, SOFT_PENCIL, CHARCOAL, CHALK, MARKER, SOFT, WASH)
         val BRUSH_FAMILIES = listOf(
-            "Sketch" to PAINT_BRUSHES.take(7) + GRAPHITE,
+            "Sketch" to PAINT_BRUSHES.take(7) + GRAPHITE + VINE_CHARCOAL,
             "Ink" to INK_BRUSHES,
             "Paint" to WET_BRUSHES + PAINT_BRUSHES.drop(7) + TEXTURE_BRUSHES + listOf(GOUACHE, OIL),
-            "Texture" to GRAIN_BRUSHES,
+            "Painterly" to PAINTERLY_BRUSHES,
+            "Rough" to GRAIN_BRUSHES,
             "Elements" to ELEMENT_BRUSHES + SCATTER_BRUSHES,
         )
-        val entries = PAINT_BRUSHES + GRAPHITE + WET_BRUSHES + TEXTURE_BRUSHES + listOf(GOUACHE, OIL) + INK_BRUSHES + GRAIN_BRUSHES + ELEMENT_BRUSHES + SCATTER_BRUSHES + listOf(SMUDGE, CLONE, FILL, GRADIENT, LASSO_FILL) + ERASERS
+        val entries = PAINT_BRUSHES + GRAPHITE + VINE_CHARCOAL + PAINTERLY_BRUSHES + WET_BRUSHES + TEXTURE_BRUSHES + listOf(GOUACHE, OIL) + INK_BRUSHES + GRAIN_BRUSHES + ELEMENT_BRUSHES + SCATTER_BRUSHES + listOf(SMUDGE, CLONE, FILL, GRADIENT, LASSO_FILL) + ERASERS
     }
 }
 
@@ -1088,7 +1155,8 @@ val BRUSH_SHAPES = listOf("Own", "Round", "Square", "Flat", "Oval", "Triangle", 
 /**
  * A brush tip, [BRUSH_TIP_SIZE] on each side, in one of [BRUSH_SHAPES]. [softness] from 0 to 1
  * blurs its edge, so soft brushes stay soft in any shape. The engine reads 0.42 of the tip's width
- * from its middle as the brush's radius, so shapes reach about that far.
+ * from its middle as the brush's radius, so shapes reach about that far. Its edge is clean; the
+ * engine tears it when the brush is rough.
  */
 fun shapeTip(shape: String, softness: Float): ByteArray {
     val size = BRUSH_TIP_SIZE
@@ -1096,10 +1164,19 @@ fun shapeTip(shape: String, softness: Float): ByteArray {
     return ByteArray(size * size) { index ->
         val x = ((index % size) + 0.5f - size / 2f) / (0.42f * size)
         val y = ((index / size) + 0.5f - size / 2f) / (0.42f * size)
-        val distance = shapeDistance(shape, x, y)
-        val coverage = ((edge - distance) / (2f * edge)).coerceIn(0f, 1f)
+        val coverage = ((edge - shapeDistance(shape, x, y)) / (2f * edge)).coerceIn(0f, 1f)
         (coverage * coverage * (3f - 2f * coverage) * 255f).toInt().toByte()
     }
+}
+
+/** A tip turned a quarter, so one that follows the stroke paints with its wide side. */
+private fun turnedTip(tip: ByteArray) = ByteArray(tip.size) { tip[it % BRUSH_TIP_SIZE * BRUSH_TIP_SIZE + it / BRUSH_TIP_SIZE] }
+
+/** A number from 0 to 1 for a point, the same here and in web/tips.js. */
+private fun tipHash(x: Int, y: Int, seed: Int): Float {
+    var h = x * 374761393 + y * 668265263 + seed * 974634777
+    h = (h xor (h ushr 13)) * 1274126177
+    return ((h xor (h ushr 16)) and 0xFFFF) / 65535f
 }
 
 /** How far a point is outside a shape, negative inside, where 1 is the brush's radius. */
@@ -1113,7 +1190,8 @@ private fun shapeDistance(shape: String, x: Float, y: Float): Float {
         "Triangle" -> {
             // Points up; the engine's rows run down, so up is negative y.
             val k = kotlin.math.sqrt(3f)
-            max(ax * k / 2f + y / 2f, -y) - 0.5f
+            // Its corners are a little round, so they drag a clean edge.
+            kotlin.math.ln(kotlin.math.exp(9f * (ax * k / 2f + y / 2f)) + kotlin.math.exp(-9f * y)) / 9f - 0.5f
         }
         "Star" -> {
             val turn = kotlin.math.atan2(y, x) + (Math.PI / 2).toFloat()
@@ -1122,13 +1200,18 @@ private fun shapeDistance(shape: String, x: Float, y: Float): Float {
             (kotlin.math.hypot(x, y) - (0.42f + 0.58f * within * within)) * 0.6f
         }
         "Leaf" -> max(kotlin.math.hypot(x, y - 0.75f), kotlin.math.hypot(x, y + 0.75f)) - 1.25f
-        "Bristles" -> BRISTLES.minOf { (bx, by, r) -> kotlin.math.hypot(x - bx, y - by) - r }
+        "Bristles" -> BRISTLES.minOf { (bx, by, r) -> kotlin.math.hypot(y - bx, x - by) - r }
         else -> kotlin.math.hypot(x, y) - 1f
     }
 }
 
-/** Where the bristles of the bristle shape sit, and how thick each is. */
-private val BRISTLES = listOf(
-    Triple(-0.88f, 0.06f, 0.13f), Triple(-0.6f, -0.08f, 0.16f), Triple(-0.3f, 0.07f, 0.14f), Triple(0f, -0.05f, 0.17f),
-    Triple(0.3f, 0.08f, 0.13f), Triple(0.58f, -0.06f, 0.16f), Triple(0.86f, 0.04f, 0.12f),
-)
+/** Where the bristles of the bristle shape sit, and how thick each is: three uneven rows, across a stroke to the side. */
+private val BRISTLES = List(27) {
+    val row = it % 3 - 1
+    val along = (it / 3 - 4) / 4.4f
+    Triple(
+        along + row * 0.07f + (tipHash(it, 0, 4) - 0.5f) * 0.12f,
+        row * 0.24f * (1f - along * along * 0.5f) + (tipHash(it, 1, 4) - 0.5f) * 0.1f,
+        0.03f + tipHash(it, 2, 4) * 0.06f,
+    )
+}

@@ -227,7 +227,10 @@ class ArtworkStore(context: Context) {
                 strokeJitter = item.optDouble("strokeJitter", 0.0).toFloat(),
                 surface = BrushSurface(
                     item.optDouble("wet", 0.0).toFloat(), item.optInt("paper").coerceIn(PAPERS.indices), item.optDouble("paperDepth", 0.8).toFloat(),
+                    item.optDouble("paperScale", 1.0).toFloat(), item.optDouble("rough", 0.0).toFloat(),
                 ),
+                followStroke = item.optBoolean("followStroke"),
+                taper = item.optDouble("taper", 0.0).toFloat(),
             )
         }
     }
@@ -255,7 +258,11 @@ class ArtworkStore(context: Context) {
                     .put("strokeJitter", it.strokeJitter.toDouble())
                     .put("wet", it.surface.wet.toDouble())
                     .put("paper", it.surface.paper)
-                    .put("paperDepth", it.surface.depth.toDouble()),
+                    .put("paperDepth", it.surface.depth.toDouble())
+                    .put("paperScale", it.surface.scale.toDouble())
+                    .put("rough", it.surface.rough.toDouble())
+                    .put("followStroke", it.followStroke)
+                    .put("taper", it.taper.toDouble()),
             )
         }
         writeAtomically(brushesFile, array.toString().toByteArray())

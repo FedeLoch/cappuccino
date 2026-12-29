@@ -12,6 +12,7 @@ test_() {
 pids=()
 test_ fill fill.cpp & pids+=($!)
 test_ liquify liquify.cpp & pids+=($!)
+test_ papers papers.cpp & pids+=($!)
 test_ stroke stroke.cpp & pids+=($!)
 test_ model3d model3d.cpp human.cpp human_data.cpp & pids+=($!)
 for pid in "${pids[@]}"; do wait "$pid"; done

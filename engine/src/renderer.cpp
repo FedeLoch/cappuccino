@@ -1,5 +1,7 @@
 #include "renderer.h"
 
+#include "papers.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -27,8 +29,8 @@ constexpr int kDestUnit = 6;
 constexpr int kCurvesUnit = 7;  // The Curves filter's lookup table.
 constexpr int kCloneUnit = 8;   // The layer as it was before a clone stroke.
 constexpr int kCarryUnit = 9;   // The paint a wet brush has picked up.
-constexpr int kPaperUnit = 10;  // The paper heights, one kind of paper in each channel.
-constexpr int kPaperSize = 512;
+constexpr int kPaperUnit = 10;      // The paper heights, one kind of paper in each channel.
+constexpr int kPaperMoreUnit = 11;  // Four more kinds of paper.
 
 constexpr char kStampVertex[] = R"(#version 300 es
 layout(location = 0) in vec2 aPosition;
@@ -84,8 +86,23 @@ uniform sampler2D uPaper;
 uniform vec4 uPaperKind;
 uniform float uPaperDepth;
 out vec4 fragColor;
-float noise(vec2 cell) {
-    return fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+uniform sampler2D uPaperMore;
+uniform float uPaperSet;    // 1 for the papers in uPaperMore.
+uniform float uPaperScale;  // How big the grain is, where 1 is the paper's own size.
+uniform float uRough;       // How far the edge breaks up, from 0, clean, to 1.
+uniform float uRoughSize;   // How many pixels the edge's unevenness repeats over.
+vec4 sheet(vec2 at, float more) { return more > 0.5 ? texture(uPaperMore, at) : texture(uPaper, at); }
+// The tooth a brush catches on, from 0 to 1. Two parts of the tile take turns, slightly bent, over
+// a sheet that runs a little higher in some places, so the paper doesn't visibly repeat.
+float tooth(vec4 kind, float more, float size, float fine) {
+    vec2 at = vCanvas / size;
+    float across = sin(at.x * 1.9 + 1.7 * sin(at.y * 1.3)), down = sin(at.y * 2.3 + 1.4 * sin(at.x * 1.1 + 2.0));
+    float turn = smoothstep(-0.25, 0.25, sin(at.x * 3.7 + down * 1.5) + sin(at.y * 3.1 + across * 1.5));
+    at += 0.03 * vec2(down, across);
+    // Moved by a whole number of threads, so canvas stays woven where the parts meet.
+    float height = dot(mix(sheet(at, more), sheet(at + vec2(0.375, 0.625), more), turn), kind);
+    height += across * down * 0.07;
+    return height + (texture(uPaper, vCanvas.yx / 512.0).r - 0.5) * fine;
 }
 // Pigments: a color becomes how much it reflects in eight bands of light, the bands mix as paint
 // does (Kubelka-Munk), and the result turns back into a color. Same numbers as Pigment.kt.
@@ -130,18 +147,30 @@ vec3 mixPigment(vec3 from, vec3 to, float t) {
     return pow(clamp(mixed, 0.0, 1.0), vec3(1.0 / 2.2));
 }
 void main() {
-    float distance = length(vLocal);
-    float edge = max(fwidth(distance), 0.001);
+    vec2 local = vLocal;
+    if (uRough > 0.0) {
+        // The paper decides where the brush falls short, so stamps that overlap agree on one torn
+        // edge instead of smoothing it out.
+        float bite = texture(uPaper, vCanvas / uRoughSize).a * 0.8 + texture(uPaper, vCanvas.yx * 3.1 / uRoughSize).a * 0.2;
+        local *= 1.0 + uRough * (0.3 + 0.9 * uRough) * bite * bite * 1.3;
+    }
+    float distance = length(local);
+    float edge = max(fwidth(length(vLocal)), 0.001);
     float coverage = 1.0 - smoothstep(min(uHardness, 1.0 - edge), 1.0, distance);
-    float grain = mix(1.0, smoothstep(0.35, 0.75, noise(floor(gl_FragCoord.xy / 2.0))), uGrain);
+    float grain = 1.0;
+    if (uGrain > 0.0) {
+        // Stamps build up, so the slope is gentle to keep tones between bare paper and full color.
+        float height = tooth(vec4(0.72, 0.28, 0.0, 0.0), 0.0, 512.0, 0.0) + (vPressure - 0.5) * 0.18;
+        grain = mix(1.0, pow(smoothstep(0.2, 0.84, height), 1.6), uGrain);
+    }
     float alpha = vAlpha * coverage * grain;
     if (uUseTip > 0.5) {
-        alpha = vAlpha * grain * texture(uTip, vLocal * 0.42 + 0.5).r * step(distance, 1.2);
+        alpha = vAlpha * grain * texture(uTip, local * 0.42 + 0.5).r * step(distance, 1.2);
     }
     if (uPaperDepth > 0.0) {
-        float height = dot(texture(uPaper, vCanvas / 768.0), uPaperKind);
+        float height = tooth(uPaperKind, uPaperSet, 768.0 * uPaperScale, 0.3);
         float filled = mix(1.2, 0.12 + 0.95 * vPressure, uPaperDepth);
-        float caught = smoothstep(height - 0.16, height + 0.16, filled);
+        float caught = smoothstep(height - 0.13, height + 0.13, filled);
         // Overlapping stamps would fill the valleys, so each one lays only its share there.
         alpha *= caught >= 0.999 ? 1.0 : 1.0 - pow(1.0 - caught, clamp(uSpacing * 3.0, 0.05, 1.0));
     }
@@ -927,90 +956,6 @@ void createTarget(int width, int height, GLuint& texture, GLuint& fbo) {
 #endif
 }
 
-uint32_t tiledHash(int cx, int cy, int cells, uint32_t seed) {
-    uint32_t h = static_cast<uint32_t>((cx % cells + cells) % cells) * 374761393u +
-                 static_cast<uint32_t>((cy % cells + cells) % cells) * 668265263u + seed * 2246822519u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return h ^ (h >> 16);
-}
-
-// Smooth noise around 0.5 that repeats every [cells] cells across the paper. It slopes a different
-// way at each corner, so no grid shows through.
-float tiledNoise(float x, float y, int cells, uint32_t seed) {
-    static constexpr float kSlopes[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {0.7071f, 0.7071f}, {-0.7071f, 0.7071f}, {0.7071f, -0.7071f}, {-0.7071f, -0.7071f}};
-    const float px = x * cells, py = y * cells;
-    const int cx = static_cast<int>(std::floor(px)), cy = static_cast<int>(std::floor(py));
-    const float dx = px - cx, dy = py - cy;
-    const auto corner = [&](int ox, int oy) {
-        const float* slope = kSlopes[tiledHash(cx + ox, cy + oy, cells, seed) & 7u];
-        return slope[0] * (dx - ox) + slope[1] * (dy - oy);
-    };
-    const float tx = dx * dx * dx * (dx * (dx * 6.0f - 15.0f) + 10.0f);
-    const float ty = dy * dy * dy * (dy * (dy * 6.0f - 15.0f) + 10.0f);
-    const float top = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * tx;
-    const float bottom = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * tx;
-    return 0.5f + (top + (bottom - top) * ty) * 0.8f;
-}
-
-// Rounded bumps of uneven size, one in each cell, highest in their middle.
-float tiledBumps(float x, float y, int cells, uint32_t seed) {
-    const float px = x * cells, py = y * cells;
-    const int cx = static_cast<int>(std::floor(px)), cy = static_cast<int>(std::floor(py));
-    float nearest = 4.0f;
-    for (int oy = -1; oy <= 1; ++oy) {
-        for (int ox = -1; ox <= 1; ++ox) {
-            const uint32_t h = tiledHash(cx + ox, cy + oy, cells, seed);
-            const float dx = cx + ox + (h & 0xFFu) / 255.0f - px;
-            const float dy = cy + oy + ((h >> 8) & 0xFFu) / 255.0f - py;
-            nearest = std::min(nearest, dx * dx + dy * dy);
-        }
-    }
-    return 1.0f - std::min(nearest, 1.0f);
-}
-
-// The heights of four papers, one in each channel: fine sketch paper, cold-press watercolor paper,
-// woven canvas, and rough paper. Each is spread evenly from 0 to 1, so a brush at half pressure
-// covers about half of any of them.
-std::vector<uint8_t> paperHeights() {
-    constexpr float kTurn = 6.2831853f;
-    const size_t count = static_cast<size_t>(kPaperSize) * kPaperSize;
-    std::vector<uint8_t> out(count * 4);
-    std::vector<float> heights(count);
-    for (int kind = 0; kind < 4; ++kind) {
-        for (size_t i = 0; i < count; ++i) {
-            const float x = static_cast<float>(i % kPaperSize) / kPaperSize;
-            const float y = static_cast<float>(i / kPaperSize) / kPaperSize;
-            float h = 0.0f;
-            if (kind == 0) {
-                h = tiledNoise(x, y, 170, 1) * 0.6f + tiledNoise(x, y, 85, 2) * 0.4f;
-            } else if (kind == 1) {
-                // Low rounded bumps, pressed a little out of place.
-                const float wx = x + (tiledNoise(x, y, 22, 3) - 0.5f) * 0.03f, wy = y + (tiledNoise(x, y, 22, 10) - 0.5f) * 0.03f;
-                h = tiledBumps(wx, wy, 48, 4) * 0.4f + tiledNoise(wx, wy, 34, 5) * 0.7f + tiledNoise(x, y, 110, 11) * 0.3f;
-            } else if (kind == 2) {
-                const float warp = std::sin(kTurn * 48.0f * x), weft = std::sin(kTurn * 48.0f * y);
-                const bool over = (static_cast<int>(x * 96.0f) + static_cast<int>(y * 96.0f)) % 2 == 0;
-                h = (over ? std::fabs(warp) : std::fabs(weft)) * 0.7f + tiledNoise(x, y, 128, 6) * 0.35f;
-            } else {
-                const float wx = x + (tiledNoise(x, y, 14, 7) - 0.5f) * 0.05f, wy = y + (tiledNoise(x, y, 14, 12) - 0.5f) * 0.05f;
-                h = tiledBumps(wx, wy, 26, 8) * 0.45f + tiledNoise(wx, wy, 20, 9) * 0.9f + tiledNoise(x, y, 80, 13) * 0.4f;
-            }
-            heights[i] = h;
-        }
-        constexpr int kBins = 4096;
-        const auto [least, most] = std::minmax_element(heights.begin(), heights.end());
-        const float low = *least;
-        const float scale = (kBins - 1) / std::max(*most - low, 1e-6f);
-        std::vector<uint32_t> below(kBins, 0);
-        for (const float h : heights) ++below[static_cast<int>((h - low) * scale)];
-        for (int i = 1; i < kBins; ++i) below[i] += below[i - 1];
-        for (size_t i = 0; i < count; ++i) {
-            out[i * 4 + kind] = static_cast<uint8_t>(below[static_cast<int>((heights[i] - low) * scale)] * 255.0f / count);
-        }
-    }
-    return out;
-}
-
 void multiply(const float* a, const float* b, float* out) {
     for (int column = 0; column < 4; ++column) {
         for (int row = 0; row < 4; ++row) {
@@ -1091,25 +1036,31 @@ Renderer::Renderer(int canvasWidth, int canvasHeight) : width_(canvasWidth), hei
                 static_cast<float>(height_));
     glUniform1i(glGetUniformLocation(stampProgram_, "uCarry"), kCarryUnit);
     glUniform1i(glGetUniformLocation(stampProgram_, "uPaper"), kPaperUnit);
+    glUniform1i(glGetUniformLocation(stampProgram_, "uPaperMore"), kPaperMoreUnit);
+    stampPaperSet_ = glGetUniformLocation(stampProgram_, "uPaperSet");
+    stampPaperScale_ = glGetUniformLocation(stampProgram_, "uPaperScale");
+    stampRough_ = glGetUniformLocation(stampProgram_, "uRough");
+    stampRoughSize_ = glGetUniformLocation(stampProgram_, "uRoughSize");
     stampWet_ = glGetUniformLocation(stampProgram_, "uWet");
     stampCarryPlace_ = glGetUniformLocation(stampProgram_, "uCarryPlace");
     stampPaperKind_ = glGetUniformLocation(stampProgram_, "uPaperKind");
     stampPaperDepth_ = glGetUniformLocation(stampProgram_, "uPaperDepth");
     stampUseClone_ = glGetUniformLocation(stampProgram_, "uUseClone");
-    {
-        const std::vector<uint8_t> heights = paperHeights();
-        glGenTextures(1, &paperTexture_);
-        glActiveTexture(GL_TEXTURE0 + kPaperUnit);
-        glBindTexture(GL_TEXTURE_2D, paperTexture_);
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    for (int set = 0; set < 2; ++set) {
+        const std::vector<uint8_t> heights = paperHeights(set);
+        GLuint& texture = set == 0 ? paperTexture_ : paperMoreTexture_;
+        glGenTextures(1, &texture);
+        glActiveTexture(GL_TEXTURE0 + (set == 0 ? kPaperUnit : kPaperMoreUnit));
+        glBindTexture(GL_TEXTURE_2D, texture);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, kPaperSize, kPaperSize, 0, GL_RGBA, GL_UNSIGNED_BYTE, heights.data());
         glGenerateMipmap(GL_TEXTURE_2D);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        glActiveTexture(GL_TEXTURE0);
     }
+    glActiveTexture(GL_TEXTURE0);
     canvasProgram_ = link(kCanvasVertex, kCanvasFragment);
     canvasMatrix_ = glGetUniformLocation(canvasProgram_, "uMatrix");
     canvasSize_ = glGetUniformLocation(canvasProgram_, "uSize");
@@ -1310,6 +1261,7 @@ Renderer::~Renderer() {
     glDeleteTextures(1, &stampMaskTexture_);
     glDeleteTextures(1, &tipTexture_);
     glDeleteTextures(1, &paperTexture_);
+    glDeleteTextures(1, &paperMoreTexture_);
     glDeleteTextures(1, &curvesTexture_);
     glDeleteFramebuffers(kSmudgeCopies, carryFbo_);
     glDeleteTextures(kSmudgeCopies, carryTexture_);
@@ -2378,6 +2330,7 @@ void Renderer::drawPerspective(const float* matrix) {
     // The last brush may have been wet, on paper, or a clone; lines are plain.
     glUniform1f(stampUseClone_, 0.0f);
     glUniform1f(stampPaperDepth_, 0.0f);
+    glUniform1f(stampRough_, 0.0f);
     glUniform1f(stampWet_, 0.0f);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -2715,8 +2668,16 @@ void Renderer::drawStamps(const std::vector<Stamp>& stamps, const float* matrix)
     glUniform1f(stampUseClone_, cloning ? 1.0f : 0.0f);
     const bool onPaper = brush_.paper > 0 && brush_.paperDepth > 0.0f;
     glUniform1f(stampPaperDepth_, onPaper ? brush_.paperDepth : 0.0f);
-    glUniform4f(stampPaperKind_, brush_.paper == 1, brush_.paper == 2, brush_.paper == 3, brush_.paper == 4);
-    if (onPaper) {
+    const int channel = (brush_.paper - 1) % 4;
+    glUniform4f(stampPaperKind_, channel == 0, channel == 1, channel == 2, channel == 3);
+    glUniform1f(stampPaperSet_, brush_.paper > 4 ? 1.0f : 0.0f);
+    glUniform1f(stampPaperScale_, std::clamp(brush_.paperScale, 0.25f, 4.0f));
+    glUniform1f(stampRough_, std::clamp(brush_.rough, 0.0f, 1.0f));
+    // A bigger brush tears in bigger pieces.
+    glUniform1f(stampRoughSize_, 1100.0f * std::clamp(brush_.diameter / 90.0f, 0.3f, 3.0f));
+    if (onPaper || brush_.grain > 0.0f || brush_.rough > 0.0f) {
+        glActiveTexture(GL_TEXTURE0 + kPaperMoreUnit);
+        glBindTexture(GL_TEXTURE_2D, paperMoreTexture_);
         glActiveTexture(GL_TEXTURE0 + kPaperUnit);
         glBindTexture(GL_TEXTURE_2D, paperTexture_);
         glActiveTexture(GL_TEXTURE0);

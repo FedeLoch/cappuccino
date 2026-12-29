@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "model3d.h"
+#include "papers.h"
 #include "renderer.h"
 
 using cappuccino::BrushParams;
@@ -184,6 +185,11 @@ EMSCRIPTEN_KEEPALIVE void cap_resize(int width, int height) {
     projection[13] = 1.0f;
 }
 
+// Writes a size x size picture of paint on a paper into cap_tip().
+EMSCRIPTEN_KEEPALIVE void cap_paper_swatch(int paper, int size) {
+    if (size * size <= static_cast<int>(sizeof(tip))) cappuccino::paperSwatch(paper, size, tip);
+}
+
 // Takes the same brush settings as NativeEngine.beginStroke on Android. The tip, when used, is
 // read from cap_tip().
 EMSCRIPTEN_KEEPALIVE void cap_begin_stroke(float diameter, float red, float green, float blue,
@@ -193,7 +199,8 @@ EMSCRIPTEN_KEEPALIVE void cap_begin_stroke(float diameter, float red, float gree
                                            float scatter, float sizeJitter, float angleJitter,
                                            float shadeJitter, float hueJitter, int useTip,
                                            int alphaLock, int followStroke, float taper,
-                                           float wet, int paper, float paperDepth) {
+                                           float wet, int paper, float paperDepth, float paperScale,
+                                           float rough) {
     BrushParams brush;
     brush.diameter = diameter;
     brush.color[0] = red;
@@ -214,6 +221,8 @@ EMSCRIPTEN_KEEPALIVE void cap_begin_stroke(float diameter, float red, float gree
     brush.wet = wet;
     brush.paper = paper;
     brush.paperDepth = paperDepth;
+    brush.paperScale = paperScale;
+    brush.rough = rough;
     brush.hardness = hardness;
     brush.grain = grain;
     brush.eraser = eraser != 0;

@@ -50,7 +50,7 @@ import {
   loadPreference, panel, savePreference, studioView,
 } from "./studio/state.js";
 import { beginStroke, hexToRgb, hideShapeHandles, waitForSnap } from "./studio/strokes.js";
-import { exportPanel, posesPanel, settingsPanel, startWarmup } from "./studio/study.js";
+import { chooseCompanion, exportPanel, posesPanel, settingsPanel, startWarmup } from "./studio/study.js";
 import {
   cloneTouch, holdRepeat, liquifyPointer, liquifyPointerEvent, liquifying, moveGesture,
   showCopyMenu, showLiquifyRing, transformPointer, transforming,
@@ -718,6 +718,7 @@ app.home = new Home(homeView, {
   openArtwork,
   newArtwork,
   startWarmup,
+  chooseCompanion,
   startPoseSession: async () => {
     await newArtwork(4096, 2732, tr("Pose session"), "");
     togglePanel("poses", posesPanel);

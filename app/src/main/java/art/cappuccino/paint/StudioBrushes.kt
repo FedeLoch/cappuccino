@@ -100,17 +100,17 @@ internal fun MainActivity.brushPanel(): View = column().apply {
     val active = canvas.brushKind
     // Picking a brush and tuning it are side by side, so neither waits at the bottom of a scroll.
     addView(
-        segmented(listOf(tr("Library"), tr("Look"), tr("Feel")), brushPage) {
+        segmented(listOf(tr("Library"), tr("Shape"), tr("Texture"), tr("Feel")), brushPage) {
             brushPage = it
             rerender("brushes", ::brushPanel)
         },
     )
-    if (brushPage == 1) {
-        brushPaint(active)
-        return@apply
-    }
-    if (brushPage == 2) {
-        brushFeel(active)
+    if (brushPage > 0) {
+        when (brushPage) {
+            1 -> brushShape(active)
+            2 -> brushTexture(active)
+            else -> brushFeel(active)
+        }
         return@apply
     }
     val recent = recentBrushes()
@@ -269,6 +269,7 @@ internal fun MainActivity.draftBrush(source: BrushKind, name: String, shape: Flo
     scatter = shape.getOrElse(6) { 0f }, sizeJitter = shape.getOrElse(7) { 0f },
     angleJitter = shape.getOrElse(8) { 0f }, shadeJitter = shape.getOrElse(9) { 0f },
     hueJitter = shape.getOrElse(10) { 0f }, strokeJitter = shape.getOrElse(11) { 0f },
+    followStroke = canvas.followChoices[source.id] ?: source.followStroke, taper = taperFor(source),
     surface = canvas.surfaces[source.id] ?: source.surface,
 )
 

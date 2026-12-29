@@ -113,6 +113,39 @@ class StudioToolsTest {
     }
 
     @Test
+    fun sharedBrushesKeepTheirEdgeAndGrainSize() {
+        val knife = BrushKind.PAINTERLY_BRUSHES.first { it.id == "palette-knife" }
+        assertEquals(knife.surface, brushFromJson(brushJson(knife), "copy")?.surface)
+        assertTrue(knife.surface.rough > 0f && knife.surface.scale > 1f)
+    }
+
+    @Test
+    fun surfacesSavedByOlderVersionsStillRead() {
+        assertEquals(BrushSurface(0.5f, 2, 0.6f), BrushSurface.from("0.5,2,0.6"))
+        val torn = BrushSurface(0.1f, 6, 0.4f, 1.5f, 0.7f)
+        assertEquals(torn, BrushSurface.from(torn.text()))
+        assertEquals(null, BrushSurface.from("0.5,2"))
+        assertEquals(null, BrushSurface.from(null))
+        assertEquals(PAPERS.lastIndex, BrushSurface.from("0,99,1")?.paper)
+    }
+
+    @Test
+    fun tappingTheHomeCompanionGoesAroundEveryLookYouHave() {
+        fun round(owned: Boolean) = generateSequence(CompanionLook.PAINT_DROP) { nextLook(it, owned) }.take(6).toList()
+        assertEquals(CompanionLook.entries + CompanionLook.PAINT_DROP, round(owned = true))
+        assertEquals(false, CompanionLook.FLAT_WHITE in round(owned = false))
+        assertEquals(CompanionLook.PAINT_DROP, nextLook(CompanionLook.FLAT_WHITE, false))
+    }
+
+    @Test
+    fun classicBrushesHaveACleanEdgeAndRoundEnds() {
+        BrushKind.PAINT_BRUSHES.forEach {
+            assertEquals(it.label, BrushSurface(), it.surface)
+            assertEquals("${it.label} should end round", 0f, it.taper, 0f)
+        }
+    }
+
+    @Test
     fun skippedPosesNeedNoLayerAndDoNotCount() {
         val session = PoseSession(0, 30, 3L)
         assertTrue(session.needsLayer)

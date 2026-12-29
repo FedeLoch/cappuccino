@@ -1,7 +1,7 @@
 // The built-in brushes, as BrushKind in app/src/main/java/art/cappuccino/paint/Model.kt defines
 // them. Keep the two in step until step 3 shares the Kotlin model with the web.
 
-export const TIP_SIZE = 128;
+import { TIP_SIZE, shapeTip, turnedTip } from "./tips.js";
 
 // String.hashCode from Java, which seeds each brush preview's randomness.
 export function javaHash(text) {
@@ -281,13 +281,13 @@ function kind(id, label, minScale, spacing, flow, pressureFlow, hardness, grain,
     id, label, minScale, spacing, flow, pressureFlow, hardness, grain, size,
     eraser: false, mode: "paint", tip: null,
     scatter: 0, sizeJitter: 0, angleJitter: 0, shadeJitter: 0, hueJitter: 0, strokeJitter: 0, taper: 0,
-    wet: 0, paper: 0, paperDepth: 0.8,
+    wet: 0, paper: 0, paperDepth: 0.8, paperScale: 1, rough: 0,
     ...extra,
   };
 }
 
-const INK = kind("ink", "Ink", 0.12, 0.08, 1, 0, 1, 0, 24, { taper: 0.35 });
-const LINER = kind("liner", "Liner", 0.85, 0.06, 1, 0, 1, 0, 12, { taper: 0.3 });
+const INK = kind("ink", "Ink", 0.12, 0.08, 1, 0, 1, 0, 24);
+const LINER = kind("liner", "Liner", 0.85, 0.06, 1, 0, 1, 0, 12);
 const PENCIL = kind("pencil", "Pencil", 0.5, 0.1, 0.35, 0.8, 0.7, 0.8, 16);
 const FINE_PENCIL = kind("fine-pencil", "Fine pencil", 0.35, 0.05, 0.55, 0.95, 0.8, 0.65, 9);
 const SOFT_PENCIL = kind("soft-pencil", "Soft pencil", 0.55, 0.07, 0.42, 0.9, 0.55, 0.95, 30);
@@ -364,12 +364,37 @@ const DRY_CANVAS = kind("dry-canvas", "Dry canvas", 0.75, 0.07, 0.7, 0.5, 0.7, 0
   tip: dryAcrylicTip(), followStroke: true, paper: 3, paperDepth: 1,
 });
 
+const VINE_CHARCOAL = kind("vine-charcoal", "Vine charcoal", 0.6, 0.05, 0.55, 0.7, 0.6, 0, 55, { paper: 5, paperDepth: 0.9, rough: 0.5 });
+
+// Opaque paint in planes, as PAINTERLY_BRUSHES in Model.kt.
+const PAINTERLY_BRUSHES = [
+  kind("block-in", "Block in", 0.75, 0.03, 1, 0.1, 0.95, 0, 110, {
+    tip: shapeTip("Square", 0.05), shadeJitter: 0.02, strokeJitter: 0.3, followStroke: true, paper: 6, paperDepth: 0.4, rough: 0.45,
+  }),
+  kind("flat-gouache", "Flat gouache", 0.7, 0.025, 1, 0.2, 0.95, 0, 90, {
+    tip: shapeTip("Flat", 0.05), shadeJitter: 0.02, strokeJitter: 0.2, paper: 2, paperDepth: 0.5, rough: 0.35,
+  }),
+  kind("bristle-drag", "Bristle drag", 0.8, 0.025, 0.9, 0.35, 0.9, 0, 120, {
+    tip: shapeTip("Bristles", 0.1), strokeJitter: 0.25, followStroke: true, paper: 6, paperDepth: 0.75, rough: 0.5,
+  }),
+  kind("facet", "Facet", 0.3, 0.025, 1, 0.05, 1, 0, 80, {
+    tip: shapeTip("Triangle", 0), strokeJitter: 0.3, paper: 7, paperDepth: 0.25, rough: 0.3,
+  }),
+  kind("palette-knife", "Palette knife", 0.9, 0.025, 1, 0.15, 1, 0, 130, {
+    tip: turnedTip(shapeTip("Flat", 0)), shadeJitter: 0.03, strokeJitter: 0.25, followStroke: true, wet: 0.25, paper: 7, paperDepth: 0.6, paperScale: 1.4, rough: 0.55,
+  }),
+  kind("scumble", "Scumble", 0.7, 0.05, 0.7, 0.6, 0.7, 0, 170, {
+    tip: shapeTip("Oval", 0.3), strokeJitter: 0.2, paper: 8, paperDepth: 1, paperScale: 1.2, rough: 0.8,
+  }),
+];
+
 const PAINT_BRUSHES = [INK, LINER, FINE_PENCIL, PENCIL, SOFT_PENCIL, CHARCOAL, CHALK, MARKER, SOFT, WASH];
 export const BRUSH_FAMILIES = [
-  ["Sketch", [...PAINT_BRUSHES.slice(0, 7), GRAPHITE]],
+  ["Sketch", [...PAINT_BRUSHES.slice(0, 7), GRAPHITE, VINE_CHARCOAL]],
   ["Ink", [CALLIGRAPHY, DRY_INK, STIPPLE]],
   ["Paint", [WATERCOLOR, WET_OIL, SOFT_BLEND, DRY_CANVAS, ...PAINT_BRUSHES.slice(7), SPONGE, DRY_BRUSH, ACRYLIC, DRY_ACRYLIC, GOUACHE, OIL]],
-  ["Texture", [CRAYON, PASTEL, SPATTER, NOISE, ROUGH_INK, ROUGH_ROUND, GRUNGE]],
+  ["Painterly", PAINTERLY_BRUSHES],
+  ["Rough", [CRAYON, PASTEL, SPATTER, NOISE, ROUGH_INK, ROUGH_ROUND, GRUNGE]],
   ["Elements", [CLOUDS, STARS, SNOW, LEAVES, GRASS, ROCKS, PARTICLES]],
 ];
 
@@ -438,7 +463,25 @@ export function isTool(brush) {
   return !brush.eraser && brush.mode !== "paint";
 }
 
-// Stamp alpha that builds up to about opacity across one stamp width.
+// Stamp alpha that builds up to about opacity across one stamp width. Layers keep 8 bits, so a
+// fainter stamp than this would round to nothing and the brush wouldn't paint.
+const FAINTEST_STAMP = 1 / 255;
+
 export function stampFlow(brush, opacity) {
-  return opacity >= 1 ? brush.flow : brush.flow * (1 - Math.pow(1 - opacity, brush.spacing));
+  if (opacity >= 1) return brush.flow;
+  return Math.max(brush.flow * (1 - Math.pow(1 - opacity, brush.spacing)), Math.min(brush.flow, FAINTEST_STAMP));
+}
+
+// How much the stamps of a brush with a fully rough edge differ from each other.
+export const ROUGH_SIZE_JITTER = 0.1;
+export const ROUGH_ANGLE_JITTER = 0.01;
+
+// A picked shape's stamps sit closer, so its corners draw one edge and not the teeth of a saw.
+// Brushes with loose stamps, such as leaves, keep theirs.
+export const shapeSpacing = (brush) => (brush.spacing > 0.2 ? brush.spacing : Math.min(brush.spacing, 0.035));
+
+export function shapeFlow(brush, opacity) {
+  const stamp = stampFlow(brush, opacity);
+  if (stamp >= 1) return stamp;
+  return Math.max(1 - Math.pow(1 - stamp, shapeSpacing(brush) / brush.spacing), Math.min(brush.flow, FAINTEST_STAMP));
 }
