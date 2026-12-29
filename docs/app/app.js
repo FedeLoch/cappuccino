@@ -22,8 +22,10 @@ import {
 import {
   LIFT_MS, carryDrop, dropColorFrom, fadeChrome, hideMoreBar, landDrop, liftBarButton, lifted,
   placeRecentStrip, readBars, recentStrip, resizeBrush, selectTool, setColor, showRecentColors,
-  showSizeRing, toggleInterface, toggleMoreBar, verticalSlider,
+  sizeProgress, toggleInterface, toggleMoreBar,
 } from "./studio/bars.js";
+import { SLIDER_MAX } from "./studio/marks.js";
+import { brushSlider, showBrushCard } from "./studio/sliders.js";
 import {
   brushPanel, eraserPanel, importBrushFile, loadCustomBrushes, settingsFor,
 } from "./studio/brush.js";
@@ -434,14 +436,27 @@ recentDots.forEach((dot, index) => dot.addEventListener("click", () => {
 dropColorFrom(colorButton, () => app.color);
 recentDots.forEach((dot, index) => dropColorFrom(dot, () => recentColors[index]));
 
-export const sizeSlider = verticalSlider(document.getElementById("size-slider"), (value) => {
-  const share = value / 1000;
-  settingsFor(app.brush).diameter = MIN_BRUSH + (MAX_BRUSH - MIN_BRUSH) * share * share;
-  showSizeRing();
+export const sizeSlider = brushSlider(document.getElementById("size-slider"), {
+  change: (value) => {
+    const share = value / SLIDER_MAX;
+    settingsFor(app.brush).diameter = MIN_BRUSH + (MAX_BRUSH - MIN_BRUSH) * share * share;
+  },
+  touched: (past) => showBrushCard(true, past),
+  reset: () => {
+    settingsFor(app.brush).diameter = app.brush.size;
+    sizeSlider.set(sizeProgress());
+  },
 });
 
-export const opacitySlider = verticalSlider(document.getElementById("opacity-slider"), (value) => {
-  settingsFor(app.brush).opacity = Math.max(value, 10) / 1000;
+export const opacitySlider = brushSlider(document.getElementById("opacity-slider"), {
+  change: (value) => {
+    settingsFor(app.brush).opacity = Math.max(value, 10) / SLIDER_MAX;
+  },
+  touched: (past) => showBrushCard(false, past),
+  reset: () => {
+    settingsFor(app.brush).opacity = 1;
+    opacitySlider.set(SLIDER_MAX);
+  },
 });
 
 // Hides everything but the canvas, with a small tab to bring the tools back.

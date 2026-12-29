@@ -201,6 +201,8 @@ export const SPANISH = {
 "Brush name": "Nombre del pincel",
 "Brush opacity": "Opacidad del pincel",
 "Brush size": "Tamaño del pincel",
+"Mark this value on the bar": "Marcar este valor en la barra",
+"Remove this mark": "Quitar esta marca",
 "Brushes": "Pinceles",
 "Cancel": "Cancelar",
 "Chalk": "Tiza",

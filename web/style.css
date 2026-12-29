@@ -90,36 +90,67 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
   border: 2px solid var(--text);
 }
 
-/* --- Vertical sliders, like the rotated SeekBars on Android ------------------------------------ */
+/* --- Brush size and opacity -------------------------------------------------------------------- */
 
-#sliders { left: 6px; top: 50%; transform: translateY(-50%); }
-
+#sliders {
+  position: fixed;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  gap: 8px;
+  z-index: 2;
+}
+#sliders[hidden] { display: none; }
 .slider {
   position: relative;
-  width: 36px;
-  height: 158px;
-  cursor: pointer;
+  width: 40px;
+  height: 156px;
+  border-radius: 20px;
+  background: var(--surface);
+  cursor: ns-resize;
   touch-action: none;
 }
-.slider .track, .slider .fill {
+.slider .thumb, .slider .mark {
   position: absolute;
-  left: 17px;
-  width: 2px;
-  bottom: 20px;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
-.slider .track { top: 20px; background: rgba(136, 136, 136, 0.3); }
-.slider .fill { background: var(--accent); height: 0; }
-.slider .thumb {
+.slider .thumb { width: 24px; height: 8px; border-radius: 4px; background: var(--text); }
+.slider .mark { width: 14px; height: 1.5px; border-radius: 1px; background: #8B887F; }
+
+.brush-card {
+  position: fixed;
+  width: 112px;
+  height: 134px;
+  border-radius: 16px;
+  background: #F4E9D8;
+  color: #6B4226;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.16s, visibility 0.16s;
+  z-index: 3;
+}
+.brush-card.on { opacity: 1; visibility: visible; }
+.brush-card-tip { position: absolute; left: 10px; top: 8px; width: 92px; height: 92px; }
+.brush-card span { position: absolute; left: 12px; bottom: 9px; }
+.brush-card button {
   position: absolute;
-  left: 12px;
-  width: 12px;
-  height: 12px;
-  margin-bottom: -6px;
-  border-radius: 50%;
-  background: var(--accent);
+  right: 0;
+  bottom: 0;
+  width: 40px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 19px;
 }
 
-#recent { left: 9px; padding: 5px; }
+#recent { left: 16px; padding: 5px; }
 .dot {
   width: 22px;
   height: 22px;

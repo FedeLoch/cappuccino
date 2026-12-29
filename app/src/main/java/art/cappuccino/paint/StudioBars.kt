@@ -2,28 +2,24 @@ package art.cappuccino.paint
 
 import android.annotation.SuppressLint
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
-import android.widget.SeekBar
 import kotlin.math.hypot
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 // The two toolbars, the sliders, and the panels' buttons. Part of MainActivity, which holds the state.
 
-private const val MIN_BRUSH = 4
-private const val MAX_BRUSH = 300
+internal const val MIN_BRUSH = 4
+internal const val MAX_BRUSH = 300
 private const val RECENT_BRUSHES = 4
 private const val SIZE_RING_MS = 700L
 // The bar button to light for a panel: its own, or the one whose panel opened it.
@@ -112,8 +108,7 @@ internal fun MainActivity.selectTool(kind: BrushKind) {
         lastBrush = kind
         rememberBrush(kind)
     }
-    sizeBar?.progress = sizeProgress()
-    opacityBar?.progress = (settings.opacity * 1000f).roundToInt()
+    syncBrushSliders()
     markTools()
 }
 
@@ -477,19 +472,8 @@ internal fun MainActivity.showChrome() {
     barViews[1] = right
     barWindows[1] = chrome.last()
 
-    val sliders = pill(vertical = true).apply {
-        addView(verticalSlider(tr("Brush size"), sizeProgress(), { sizeBar = it }) {
-            val share = it / 1000f
-            canvas.brushDiameter = MIN_BRUSH + (MAX_BRUSH - MIN_BRUSH) * share * share
-            toolFor(canvas.brushKind).diameter = canvas.brushDiameter
-            showSizeRing()
-        })
-        addView(verticalSlider(tr("Brush opacity"), (canvas.brushOpacity * 1000f).roundToInt(), { opacityBar = it }) {
-            canvas.brushOpacity = max(it, 10) / 1000f
-            toolFor(canvas.brushKind).opacity = canvas.brushOpacity
-        })
-    }
-    place(sliders, Gravity.START or Gravity.CENTER_VERTICAL, dp(6), 0)
+    val sliders = brushSliders()
+    place(sliders, Gravity.START or Gravity.CENTER_VERTICAL, dp(12), 0)
     sliders.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
     val strip = pill(vertical = true).apply {
         setPadding(dp(5), dp(5), dp(5), dp(5))
@@ -501,7 +485,7 @@ internal fun MainActivity.showChrome() {
     }
     recentStrip = strip
     strip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-    place(strip, Gravity.START or Gravity.CENTER_VERTICAL, dp(9), (sliders.measuredHeight + strip.measuredHeight) / 2 + dp(8))
+    place(strip, Gravity.START or Gravity.CENTER_VERTICAL, dp(16), (sliders.measuredHeight + strip.measuredHeight) / 2 + dp(8))
     showRecentColors()
     selectTool(canvas.brushKind)
     markMaskEditing()
@@ -511,41 +495,16 @@ internal fun MainActivity.showChrome() {
 internal fun MainActivity.resizeBrush(factor: Float) {
     canvas.brushDiameter = (canvas.brushDiameter * factor).coerceIn(MIN_BRUSH.toFloat(), MAX_BRUSH.toFloat())
     toolFor(canvas.brushKind).diameter = canvas.brushDiameter
-    sizeBar?.progress = sizeProgress()
-    showSizeRing()
+    sizeBar?.value = sizeProgress()
+    showBrushCard(true)
 }
 
 internal fun MainActivity.sizeProgress(): Int {
     val share = (canvas.brushDiameter - MIN_BRUSH) / (MAX_BRUSH - MIN_BRUSH)
-    return (kotlin.math.sqrt(share) * 1000f).roundToInt()
+    return (kotlin.math.sqrt(share) * SLIDER_MAX).roundToInt()
 }
 
-internal fun MainActivity.verticalSlider(
-    name: String,
-    value: Int,
-    created: (SeekBar) -> Unit,
-    change: (Int) -> Unit,
-): View {
-    val length = dp(150)
-    val bar = SeekBar(this).apply {
-        max = 1000
-        progress = value
-        rotation = -90f
-        contentDescription = name
-        progressTintList = ColorStateList.valueOf(ACCENT)
-        thumbTintList = ColorStateList.valueOf(ACCENT)
-        progressBackgroundTintList = ColorStateList.valueOf(Color.GRAY)
-        onChange(change)
-    }
-    created(bar)
-    return FrameLayout(this).apply {
-        clipChildren = false
-        layoutParams = LinearLayout.LayoutParams(dp(36), length + dp(8))
-        addView(bar, FrameLayout.LayoutParams(length, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-    }
-}
-
-/** While the size slider moves, a ring in the middle of the screen shows the brush's real size. */
+/** A ring in the middle of the screen, for a brush too big for the card beside the bar. */
 internal fun MainActivity.showSizeRing() {
     val ring = sizeRing ?: BrushRing(this).also { view ->
         sizeRing = view

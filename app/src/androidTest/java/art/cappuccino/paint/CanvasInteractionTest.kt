@@ -16,6 +16,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -198,6 +199,74 @@ class CanvasInteractionTest {
         val files = InstrumentationRegistry.getInstrumentation().targetContext.filesDir
         val layer = org.json.JSONObject(java.io.File(files, "artworks/$id/manifest.json").readText()).getJSONArray("layers").getJSONObject(0)
         assertTrue("the stroke was not saved", layer.getJSONArray("tiles").length() > 0)
+    }
+
+    @Test
+    fun theSizeBarMovesFromWhereItIsAndKeepsMarks() {
+        var at = 0L
+        fun touch(action: Int, down: Float, side: Float = 0f) = scenario.onActivity {
+            val bar = it.sizeBar!!
+            if (action == MotionEvent.ACTION_DOWN) at = SystemClock.uptimeMillis()
+            val event = MotionEvent.obtain(at, SystemClock.uptimeMillis(), action, bar.width / 2f + side, down, 0)
+            bar.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        fun value(): Int {
+            var value = 0
+            scenario.onActivity { value = it.sizeBar!!.value }
+            return value
+        }
+        fun drag(from: Float, to: Float, side: Float = 0f): Int {
+            val before = value()
+            touch(MotionEvent.ACTION_DOWN, from)
+            touch(MotionEvent.ACTION_MOVE, from + (to - from) / 2f, side)
+            touch(MotionEvent.ACTION_MOVE, to, side)
+            touch(MotionEvent.ACTION_UP, to, side)
+            return value() - before
+        }
+        var tall = 0f
+        onStudio {
+            it.preferences.edit().remove("sizeMarks-${it.canvasForTest.brushKind.id}").commit()
+            it.syncBrushSliders()
+            tall = it.sizeBar!!.height.toFloat()
+        }
+        val start = value()
+        touch(MotionEvent.ACTION_DOWN, tall * 0.1f)
+        touch(MotionEvent.ACTION_UP, tall * 0.1f)
+        assertEquals("a stray touch should change nothing", start, value())
+        SystemClock.sleep(400)
+
+        val up = drag(tall * 0.8f, tall * 0.4f)
+        assertTrue("dragging up should make the brush bigger: $up", up > 100)
+        scenario.onActivity {
+            assertTrue("the card should show while the bar moves", it.brushCardWindow!!.isShowing)
+            it.brushCard!!.mark.performClick()
+            assertEquals(listOf(it.sizeBar!!.value), it.sizeBar!!.marks)
+        }
+        val marked = value()
+        val coarse = drag(tall * 0.4f, tall * 0.7f)
+        val fine = drag(tall * 0.7f, tall * 0.4f, side = tall)
+        assertTrue("away from the bar it should move less: $coarse, $fine", fine > 0 && fine * 3 < -coarse)
+
+        var spot = 0f
+        scenario.onActivity { spot = it.sizeBar!!.spotOf(marked) }
+        touch(MotionEvent.ACTION_DOWN, spot)
+        touch(MotionEvent.ACTION_UP, spot)
+        assertEquals("tapping the mark should go to it", marked, value())
+        onStudio { it.rebuildChrome() }
+        onStudio {
+            assertEquals("the mark should stay with the brush", listOf(marked), it.sizeBar!!.marks)
+            it.showBrushCard(true)
+            it.brushCard!!.mark.performClick()
+            assertEquals(emptyList<Int>(), it.sizeBar!!.marks)
+        }
+        repeat(2) {
+            touch(MotionEvent.ACTION_DOWN, tall * 0.1f)
+            touch(MotionEvent.ACTION_UP, tall * 0.1f)
+        }
+        scenario.onActivity { assertEquals(it.canvasForTest.brushKind.defaultSize, it.canvasForTest.brushDiameter, 0.01f) }
+        SystemClock.sleep(3400)
+        scenario.onActivity { assertNull("the card should leave on its own", it.brushCardWindow) }
     }
 
     @Test

@@ -27,7 +27,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
-import android.widget.SeekBar
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -281,8 +280,15 @@ class MainActivity : Activity(), ReferenceHost {
     internal var toolsButton: ImageButton? = null
     internal var brushTab: String? = null
     internal var brushPage = 0
-    internal var sizeBar: SeekBar? = null
-    internal var opacityBar: SeekBar? = null
+    internal var sizeBar: BrushSlider? = null
+    internal var opacityBar: BrushSlider? = null
+    internal var brushCard: BrushCard? = null
+    internal var brushCardWindow: PopupWindow? = null
+    internal var cardShowsSize = true
+    internal val hideBrushCard = Runnable {
+        brushCardWindow?.dismiss()
+        brushCardWindow = null
+    }
     internal var brushButton: View? = null
     internal var eraserButton: View? = null
     internal var colorBeforePanel = 0
@@ -811,6 +817,7 @@ class MainActivity : Activity(), ReferenceHost {
 
     private fun fadeChrome(alpha: Float) {
         if (interfaceHidden && alpha > 0f) return
+        if (alpha < 1f) hideBrushCard.run()
         companion.still = alpha == 0f
         peek?.still = alpha == 0f
         (chrome + listOfNotNull(companionWindow)).forEach {
@@ -1523,6 +1530,7 @@ class MainActivity : Activity(), ReferenceHost {
     }
 
     internal fun rebuildChrome() {
+        hideBrushCard.run()
         chrome.forEach { it.dismiss() }
         chrome.clear()
         companionWindow?.dismiss()
@@ -1547,6 +1555,7 @@ class MainActivity : Activity(), ReferenceHost {
         transformControls?.dismiss()
         selectionBar?.dismiss()
         sizeRingWindow?.dismiss()
+        brushCardWindow?.dismiss()
         focusTab?.dismiss()
         printWindow?.dismiss()
         figureWindow?.dismiss()

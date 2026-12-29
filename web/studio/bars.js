@@ -3,7 +3,7 @@
 import ICONS from "../icons.js";
 import { BRUSH_FAMILIES, ERASERS, TOOLS, isTool } from "../brushes.js";
 import { drawHands } from "../companion.js";
-import { h, toUi, uiScale, viewHeight } from "../ui.js";
+import { h, toUi, viewHeight } from "../ui.js";
 import { refreshAnimationBar } from "./animation.js";
 import {
   animationBar, colorButton, companion, engine, focusTab, opacitySlider, peek, peekCanvas,
@@ -18,6 +18,7 @@ import {
   LEFT_PANELS, MAX_BRUSH, MIN_BRUSH, PANEL_BUTTONS, app, canvas, loadPreference, savePreference,
   studioView,
 } from "./state.js";
+import { hideBrushCard, showBrushCard, showBrushMarks } from "./sliders.js";
 import { hexToRgb } from "./strokes.js";
 import { showWarmupBar, warmupBar } from "./study.js";
 import { hideCloneRing, showCloneRing } from "./transform.js";
@@ -212,6 +213,7 @@ export function selectTool(kind) {
   }
   sizeSlider.set(sizeProgress());
   opacitySlider.set(Math.round(settingsFor(kind).opacity * 1000));
+  showBrushMarks();
   markTools();
 }
 
@@ -334,7 +336,7 @@ export function showRecentColors() {
   });
 }
 
-function sizeProgress() {
+export function sizeProgress() {
   const share = (settingsFor(app.brush).diameter - MIN_BRUSH) / (MAX_BRUSH - MIN_BRUSH);
   return Math.round(Math.sqrt(Math.max(0, share)) * 1000);
 }
@@ -343,46 +345,10 @@ export function resizeBrush(factor) {
   const settings = settingsFor(app.brush);
   settings.diameter = Math.min(MAX_BRUSH, Math.max(MIN_BRUSH, settings.diameter * factor));
   sizeSlider.set(sizeProgress());
+  showBrushCard(true);
 }
 
-// A vertical slider from 0 to 1000, drawn like Android's rotated SeekBar.
-export function verticalSlider(element, change) {
-  const fill = element.querySelector(".fill");
-  const thumb = element.querySelector(".thumb");
-  let value = 0;
-  const travel = () => element.clientHeight - 40;
-  const set = (next) => {
-    value = Math.min(1000, Math.max(0, Math.round(next)));
-    const offset = 20 + travel() * value / 1000;
-    fill.style.height = `${offset - 20}px`;
-    thumb.style.bottom = `${offset}px`;
-    element.setAttribute("aria-valuenow", String(value));
-  };
-  const pick = (event) => {
-    const box = element.getBoundingClientRect();
-    const edge = 20 * uiScale();
-    set((box.bottom - edge - event.clientY) / (box.height - edge * 2) * 1000);
-    change(value);
-  };
-  element.addEventListener("pointerdown", (event) => {
-    element.setPointerCapture(event.pointerId);
-    pick(event);
-  });
-  element.addEventListener("pointermove", (event) => {
-    if (element.hasPointerCapture(event.pointerId)) pick(event);
-  });
-  element.addEventListener("keydown", (event) => {
-    const step = event.key === "ArrowUp" || event.key === "ArrowRight" ? 20
-      : event.key === "ArrowDown" || event.key === "ArrowLeft" ? -20 : 0;
-    if (!step) return;
-    event.preventDefault();
-    set(value + step);
-    change(value);
-  });
-  return { set };
-}
-
-// While the size slider moves, a ring in the middle of the screen shows the brush's real size.
+// A ring in the middle of the screen, for a brush too big for the card beside the bar.
 let sizeRingTimer = 0;
 export let sizeRingShown = false;
 
@@ -404,6 +370,7 @@ export function placeRecentStrip() {
 
 export function toggleInterface() {
   app.interfaceHidden = !app.interfaceHidden;
+  hideBrushCard();
   closePanel();
   for (const element of chrome) element.hidden = app.interfaceHidden;
   focusTab.hidden = !app.interfaceHidden;
@@ -414,6 +381,7 @@ export function toggleInterface() {
 
 // Chrome steps back while the pen draws, as fadeChrome() does on Android.
 export function fadeChrome(opacity) {
+  if (opacity < 1) hideBrushCard();
   for (const window of references.values()) window.setDrawing(opacity < 1);
   app.smallView?.setDrawing(opacity < 1);
   for (const element of chrome) element.style.opacity = String(opacity);

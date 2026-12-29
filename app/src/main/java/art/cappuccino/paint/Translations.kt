@@ -228,6 +228,8 @@ val SPANISH = mapOf(
     "Brush name" to "Nombre del pincel",
     "Brush opacity" to "Opacidad del pincel",
     "Brush size" to "Tamaño del pincel",
+    "Mark this value on the bar" to "Marcar este valor en la barra",
+    "Remove this mark" to "Quitar esta marca",
     "Brushes" to "Pinceles",
     "Cancel" to "Cancelar",
     "Chalk" to "Tiza",

@@ -111,6 +111,12 @@ export function shapeTipFor(kind) {
   return shapeTips.get(key);
 }
 
+// The tip a brush paints with, and whether it's drawn here, which leaves a margin around it.
+export function tipFor(kind) {
+  const own = shapeTipFor(kind) || kind.tip;
+  return own ? { tip: own, drawn: false } : { tip: shapeTip("Round", 1 - kind.hardness), drawn: true };
+}
+
 // How a brush meets what's under it: how wet it is, its paper, and how much grain shows, as you set
 // it or as the brush comes.
 export const surfaceFor = (kind) => loadPreference(`surface-${kind.id}`, null)
