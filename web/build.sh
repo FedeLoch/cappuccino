@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Builds the web version into docs/app/ as plain static files.
-# Needs Emscripten on the PATH (brew install emscripten).
+# Needs Emscripten on the PATH (brew install emscripten), except for "web/build.sh pages", which
+# leaves the engine as it was.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 ENGINE=engine/src
 OUT=docs/app
 MODE="${1:-release}"
+
+mkdir -p "$OUT"
+
+if [ "$MODE" != pages ]; then
 
 if ! command -v em++ >/dev/null; then
     echo "em++ not found. Install Emscripten: brew install emscripten" >&2
@@ -19,8 +24,6 @@ else
     OPT=(-O3 -flto)
 fi
 
-mkdir -p "$OUT"
-
 em++ "${OPT[@]}" -std=c++20 -Wall -Wextra \
     -I"$ENGINE" \
     web/src/web_api.cpp \
@@ -32,8 +35,13 @@ em++ "${OPT[@]}" -std=c++20 -Wall -Wextra \
     -sSTACK_SIZE=1MB \
     -o "$OUT/engine.js"
 
+fi
+
 python3 web/tools/icons.py app/src/main/res/drawable "$OUT/icons.js"
 python3 web/tools/translations.py app/src/main/java/art/cappuccino/paint/Translations.kt "$OUT/translations.js"
-cp web/index.html web/style.css web/app.js web/brushes.js web/companion.js web/ui.js web/home.js web/storage.js web/analysis.js web/warmups.js web/practice.js web/lessons.js web/psd.js web/references.js web/match.js web/zip.js web/i18n.js web/shapes.js web/print.js web/lettering.js web/figure.js web/pigment.js web/demos.js shared/assets/tool_demos.json \
+cp web/index.html web/style.css web/*.js shared/assets/tool_demos.json \
     app/src/main/res/drawable-nodpi/model_poses.png app/src/main/res/drawable-nodpi/model_hands.png "$OUT/"
+mkdir -p "$OUT/studio"
+rm -f "$OUT"/studio/*.js
+cp web/studio/*.js "$OUT/studio/"
 echo "Built $OUT: $(du -sh "$OUT" | cut -f1)"

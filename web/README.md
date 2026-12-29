@@ -14,7 +14,8 @@ translations are generated from the Android sources at build time. Everything we
 | File | What it is |
 | --- | --- |
 | `src/web_api.cpp` | A small C API over `Renderer`, the web counterpart of `app/src/main/cpp/jni.cpp` |
-| `index.html`, `style.css`, `app.js` | The page, and the drawing screen: canvas, toolbars, panels, pointer input, saving |
+| `index.html`, `style.css`, `app.js` | The page, and the drawing screen's start: the engine, pointer and keyboard input, and the filters |
+| `studio/` | The drawing screen by topic, such as `layers.js`, `brush.js`, and `artworks.js`. `state.js` holds what more than one file changes |
 | `home.js` | The home screen and its sheets, from `GalleryActivity.kt` and `ArtworkSheets.kt` |
 | `storage.js` | Reads and writes artworks, references, palettes, and brushes in the Android format |
 | `zip.js` | Writes and reads backup files, the same zip `ArtworkStore.backup()` makes |

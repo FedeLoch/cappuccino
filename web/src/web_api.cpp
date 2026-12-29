@@ -352,6 +352,13 @@ EMSCRIPTEN_KEEPALIVE void cap_model_body(int body, int hand) { modelScene.setBod
 // Poses the figure from cap_points(), three floats a joint.
 EMSCRIPTEN_KEEPALIVE void cap_model_pose() { modelScene.setPose(points); }
 
+// Posing by hand, all through cap_points(): a pose to keep and bring back, the joints on screen after
+// the view that's there, and a drag of one of them.
+EMSCRIPTEN_KEEPALIVE void cap_model_save_pose() { modelScene.savePose(points); }
+EMSCRIPTEN_KEEPALIVE void cap_model_restore_pose() { modelScene.restorePose(points); }
+EMSCRIPTEN_KEEPALIVE void cap_model_joints() { modelScene.jointSpots(modelView(), points); }
+EMSCRIPTEN_KEEPALIVE void cap_model_drag(int joint, float x, float y) { modelScene.dragJoint(modelView(), joint, x, y); }
+
 EMSCRIPTEN_KEEPALIVE int cap_model_load_obj(const char* text, int length) {
     return modelScene.loadObj(std::string(text, static_cast<size_t>(length))) ? 1 : 0;
 }
@@ -369,6 +376,7 @@ EMSCRIPTEN_KEEPALIVE void cap_clear_layer_pixels(int id) { renderer->clearLayerP
 // is cleared and redrawn without one, as the model turns.
 EMSCRIPTEN_KEEPALIVE int cap_model_place(int layerId, int live) {
     const cappuccino::ModelView placed = modelView();
+    modelScene.refine();
     if (live) renderer->clearLayerPixels(layerId);
     int box[4];
     modelScene.bounds(placed, canvasWidth, canvasHeight, box);

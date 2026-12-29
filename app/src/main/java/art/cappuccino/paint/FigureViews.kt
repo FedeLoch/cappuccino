@@ -152,6 +152,8 @@ class FigureOverlay(context: Context, private val toScreen: (Float, Float) -> Fl
  * The 3D model's preview over the canvas, drawn where the model will land. While a new frame
  * renders, the last one slides to wherever the model has moved since, so moving it follows the finger.
  */
+private const val DOT_REACH_DP = 26
+
 class ModelPreview(
     context: Context,
     private val canvasMatrix: () -> Matrix,
@@ -161,11 +163,37 @@ class ModelPreview(
     var scale = 1f
     var renderedX = 0f
     var renderedY = 0f
+    /** Where each joint shows in canvas pixels, while the figure is posed by hand. */
+    var joints: FloatArray? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+    var heldJoint = -1
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val place = Matrix()
 
+    private fun spot(joint: Int): FloatArray? = joints?.let { floatArrayOf(it[joint * 2], it[joint * 2 + 1]).also(canvasMatrix()::mapPoints) }
+
+    /** The joint whose dot is under a spot on screen, or -1. */
+    fun jointAt(x: Float, y: Float): Int {
+        fun reach(joint: Int) = spot(joint)?.let { hypot(it[0] - x, it[1] - y) } ?: Float.MAX_VALUE
+        return POSE_DOTS.minByOrNull(::reach)?.takeIf { reach(it) < context.dp(DOT_REACH_DP) } ?: -1
+    }
+
     override fun onDraw(canvas: Canvas) {
-        val image = bitmap ?: return
+        bitmap?.let { drawModel(canvas, it) }
+        for (joint in POSE_DOTS) {
+            val at = spot(joint) ?: return
+            dot.color = if (joint == heldJoint) Color.WHITE else ACCENT
+            canvas.drawCircle(at[0], at[1], context.dp(8).toFloat(), dot)
+            dot.color = if (joint == heldJoint) ACCENT else Color.WHITE
+            canvas.drawCircle(at[0], at[1], context.dp(5).toFloat(), dot)
+        }
+    }
+
+    private fun drawModel(canvas: Canvas, image: Bitmap) {
         val now = center()
         place.setScale(1f / scale, 1f / scale)
         place.postTranslate(now[0] - renderedX, now[1] - renderedY)

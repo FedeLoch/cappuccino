@@ -18,6 +18,12 @@ const val HEAD_TOP = 0
 const val CHIN = 1
 const val NECK = 2
 const val PELVIS = 9
+/** The joints with a dot when the 3D figure is posed by hand: head, neck, shoulders, elbows, hands, knees, feet. */
+val POSE_DOTS = intArrayOf(0, 2, 3, 6, 4, 7, 5, 8, 11, 14, 12, 15)
+
+/** A 3D pose as the engine keeps it: 16 joints and the spot it stands around. */
+const val POSE_VALUES = 51
+const val POSE_JOINTS = 16
 const val BODY_JOINTS = 16
 
 /** Each joint's parent, so moving a joint carries everything that hangs from it. */

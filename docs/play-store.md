@@ -52,9 +52,16 @@ A free, ad-free drawing app with a cute companion that gives you art feedback.
 
 Cappuccino is a free illustration app for Android tablets, with no ads, accounts, or tracking.
 
-Draw with a pen that feels immediate: sixteen brushes, scatter brushes for leaves and rocks,
-smudge, fill, gradients, layers with masks and blend modes, symmetry, perspective guides,
-selections with soft edges, and perspective transforms. Animate with frames and onion skin.
+Draw with a pen that feels immediate: pencils, inks, paints, and textures in many shapes, brushes
+that scatter leaves and rocks, smudge, fill, gradients, layers with masks and blend modes,
+symmetry, perspective guides, selections with soft edges, and warps. Animate with frames and
+onion skin.
+
+Study with realistic 3D figures: turn them, light them, and drag their joints into the pose you
+need. Run timed pose sessions, take short lessons with a score, and check your values in gray.
+
+Plan and finish: grow a thumbnail into its own canvas, lay out comic pages with speech balloons,
+mark corrections and tick them off, and keep milestones you can compare and return to.
 
 A little companion keeps you company. It looks at your values, palette, composition, and
 silhouette, compares your work with your references, and leaves a small note when it has an idea.
@@ -68,7 +75,8 @@ Export PNG, layered PSD, time-lapse videos, and animations.
 **Category:** Art & Design
 
 **Graphics:**
-- Feature graphic (1024 × 500): `marketing/banner-1024x500.png`
+- Feature graphic (1024 × 500): `marketing/banner-1024x500.png`. All the brand pictures are drawn by
+  `swift marketing/cards.swift`.
 - Screenshots: `docs/screenshots/` (use landscape tablet shots for the 10-inch tablet slot)
 - App icon (512 × 512): `marketing/icon-512.png`
 

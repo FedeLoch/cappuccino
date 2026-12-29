@@ -10,6 +10,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 const val FRAME_COLUMNS = 3
 const val FRAME_ROWS = 2
@@ -34,6 +35,14 @@ fun thumbnailFrames(width: Int, height: Int, columns: Int = FRAME_COLUMNS, rows:
             floatArrayOf(left, top, left + frameWidth, top + frameHeight)
         }
     }
+}
+
+/** The size of a canvas for one thumbnail frame: its proportions, as large as the sheet it's on. */
+fun enlargedFrame(frame: FloatArray, width: Int, height: Int): Pair<Int, Int> {
+    val wide = frame[2] - frame[0]
+    val tall = frame[3] - frame[1]
+    val scale = max(width, height) / max(wide, tall)
+    return (wide * scale).roundToInt() to (tall * scale).roundToInt()
 }
 
 /** Names variations A, B, C, and so on, then AA, AB, past the alphabet. */

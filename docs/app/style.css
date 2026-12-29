@@ -729,10 +729,13 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
 .lesson-best { margin-top: 6px; font-size: 13px; color: #9A7B66; }
 @media (max-width: 620px) {
   .lesson-top { flex-direction: column; gap: 16px; }
+  .lesson-demo { width: 200px; height: 200px; }
+  .lesson-end { flex-wrap: wrap; justify-content: flex-end; }
+  .lesson-end .chips { flex: 1 0 100%; }
 }
 
 .warmup-score { display: flex; align-items: center; gap: 10px; }
-.warmup-score .serif { font-size: 30px; line-height: 1.1; }
+.warmup-score .serif { font-size: 30px; line-height: 1.1; color: var(--text); }
 .warmup-next { margin-top: 8px; }
 
 #warmup-bar {
@@ -1149,3 +1152,36 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
 .tool-demo span { margin-top: 2px; font-size: 12px; color: var(--muted); }
 @keyframes demo-in { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { .tool-demo { animation: none; } }
+
+/* --- Then and now ----------------------------------------------------------------------------------- */
+
+.compare { position: fixed; inset: 0; z-index: 12; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box; padding: 12px 16px 16px; background: #1E1C1B; color: var(--text); }
+.compare .row { display: flex; align-items: center; align-self: stretch; gap: 6px; flex: none; }
+.compare-title { flex: 1; min-width: 0; text-align: left; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-space { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.compare-stage { position: relative; max-width: 100%; max-height: 100%; display: flex; touch-action: none; cursor: ew-resize; outline: none; user-select: none; }
+.compare-stage img { display: block; max-width: 100%; max-height: calc(var(--vh) - 86px); }
+.compare-stage img + img { position: absolute; inset: 0; width: 100%; height: 100%; clip-path: inset(0 calc(100% - var(--share)) 0 0); }
+.compare-line { position: absolute; top: 0; bottom: 0; left: var(--share); width: 2px; margin-left: -1px; background: var(--accent); }
+.compare-line span { position: absolute; top: 50%; left: 50%; box-sizing: border-box; width: 36px; height: 36px; margin: -18px; border: 3px solid #FFFFFF; border-radius: 50%; background: var(--accent); }
+.compare-tag { position: absolute; top: 8px; left: 8px; padding: 4px 8px; border-radius: 8px; background: var(--surface); font-size: 13px; }
+.compare-tag.now { left: auto; right: 8px; }
+.no-then .compare-tag:not(.now), .no-now .compare-tag.now { visibility: hidden; }
+
+/* The whole drawing in a corner, over the canvas and under the panels. */
+.small-view { position: fixed; z-index: 1; padding: 4px; border-radius: 10px; background: var(--surface); touch-action: none; cursor: grab; transition: opacity 120ms; }
+.small-view canvas { display: block; border-radius: 6px; }
+.frame-choice { display: block; width: 100%; border-radius: 8px; background: #FFFFFF; }
+.frame-grid { grid-template-columns: repeat(3, 1fr); }
+
+.chip-grid.two { grid-template-columns: 1fr 1fr; margin-top: 4px; }
+.comic-grid { grid-template-columns: repeat(4, 1fr); }
+.comic-page { display: grid; place-items: center; padding: 8px; background: var(--surface-raised); border-radius: 10px; }
+.comic-page canvas { max-width: 100%; max-height: 72px; }
+
+.correction { display: flex; align-items: center; gap: 10px; }
+.correction .tick { flex: none; width: 26px; height: 26px; padding: 0; border-radius: 13px; background: var(--accent); color: #FFFFFF; font-size: 13px; }
+.correction .words { flex: 1; min-width: 0; padding: 8px 0; text-align: left; overflow-wrap: anywhere; }
+.correction .icon { flex: none; width: 36px; height: 36px; padding: 8px; }
+.correction.done .tick { background: var(--surface-raised); }
+.correction.done .words { color: var(--muted); text-decoration: line-through; }

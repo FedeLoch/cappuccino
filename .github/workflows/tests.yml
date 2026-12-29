@@ -1,0 +1,55 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: engine/test/run.sh
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: for file in web/*.js web/studio/*.js; do node --input-type=module --check < "$file"; done
+      - run: node --test web/test/*.test.mjs
+      - name: docs/app matches web/
+        run: |
+          web/build.sh pages
+          git diff --exit-code --stat -- docs/app || { echo "::error::Run web/build.sh and commit docs/app"; exit 1; }
+          test -z "$(git ls-files --others --exclude-standard docs/app)"
+
+  # The tests on a device need an ARM emulator, which GitHub's runners don't have: run those locally.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest --parallel
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: unit-tests
+          path: app/build/reports/tests

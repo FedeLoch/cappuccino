@@ -32,6 +32,9 @@ data class TextStyle(
     val outlineColor: Int = android.graphics.Color.BLACK,
     /** A soft drop shadow under the letters. */
     val shadow: Boolean = false,
+    /** A speech balloon behind the text, by its place in [BALLOONS], and where its tail points. */
+    val balloon: Int = 0,
+    val tail: Int = 1,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("font", font)
@@ -44,6 +47,8 @@ data class TextStyle(
         .put("outline", outline.toDouble())
         .put("outlineColor", outlineColor)
         .put("shadow", shadow)
+        .put("balloon", balloon)
+        .put("tail", tail)
 
     companion object {
         fun fromJson(item: JSONObject?): TextStyle = if (item == null) {
@@ -60,6 +65,8 @@ data class TextStyle(
                 item.optDouble("outline", 0.0).toFloat(),
                 item.optInt("outlineColor", android.graphics.Color.BLACK),
                 item.optBoolean("shadow"),
+                item.optInt("balloon").coerceIn(BALLOONS.indices),
+                item.optInt("tail", 1).coerceIn(BALLOON_TAILS.indices),
             )
         }
     }
@@ -160,13 +167,17 @@ fun drawLettering(context: Context, canvas: Canvas, text: String, style: TextSty
     val room = (if (sideways) canvas.height else canvas.width) * FIT_SHARE
     var fitted = size
     var layout = textLayout(context, text, style, fitted, color)
-    if (layout.width > room) {
-        fitted = size * room / layout.width
+    val wide = if (style.balloon > 0) balloonWidth(layout, style, fitted) else layout.width.toFloat()
+    if (wide > room) {
+        fitted = size * room / wide
         layout = textLayout(context, text, style, fitted, color)
     }
     canvas.save()
     canvas.translate(centerX, centerY)
     if (sideways) canvas.rotate(style.turn.toFloat())
+    if (style.balloon > 0) {
+        drawBalloon(canvas, balloonOutlines(style.balloon, style.tail, layout.width.toFloat(), layout.height.toFloat(), fitted), fitted, color)
+    }
     canvas.translate(-layout.width / 2f, -layout.height / 2f)
     val paint = layout.paint
     if (style.shadow) {
@@ -185,6 +196,23 @@ fun drawLettering(context: Context, canvas: Canvas, text: String, style: TextSty
     }
     layout.draw(canvas)
     canvas.restore()
+}
+
+private fun balloonWidth(layout: StaticLayout, style: TextStyle, size: Float): Float {
+    val xs = balloonOutlines(style.balloon, 0, layout.width.toFloat(), layout.height.toFloat(), size)[0].filterIndexed { i, _ -> i % 2 == 0 }
+    return xs.max() - xs.min() + size * BALLOON_LINE * 2
+}
+
+/** How far the middle of all that's painted sits from the middle of the text, since a tail sticks out. */
+fun letteringShift(context: Context, text: String, style: TextStyle, size: Float): FloatArray {
+    if (style.balloon == 0) return floatArrayOf(0f, 0f)
+    val layout = textLayout(context, text, style, size, 0)
+    val (x, y) = balloonShift(balloonOutlines(style.balloon, style.tail, layout.width.toFloat(), layout.height.toFloat(), size))
+    return when {
+        style.turn > 0 -> floatArrayOf(-y, x)
+        style.turn < 0 -> floatArrayOf(y, -x)
+        else -> floatArrayOf(x, y)
+    }
 }
 
 private const val SHADOW_BLUR = 0.08f

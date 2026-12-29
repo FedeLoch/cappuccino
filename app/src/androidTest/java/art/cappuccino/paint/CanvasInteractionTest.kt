@@ -117,6 +117,159 @@ class CanvasInteractionTest {
     }
 
     @Test
+    fun comicPanelsCoverTheGuttersAndBalloonsHoldTheirPlace() {
+        var before = 0
+        onStudio {
+            before = it.activeLayer()!!.id
+            it.addComicPage(2)
+        }
+        settle()
+        onStudio {
+            assertEquals("you stay on your layer", before, it.activeLayer()!!.id)
+            assertEquals("the panels go on top", it.documentForTest.layers.last().id, it.documentForTest.nextLayerId - 1)
+            it.addText("Hola", 0.05f, TextStyle(balloon = 1, tail = 2))
+        }
+        settle()
+        onStudio {
+            it.finishTransform(true)
+            val balloon = it.activeLayer()!!
+            assertEquals(1, balloon.textStyle.balloon)
+            it.replaceText(balloon, "Chau", 0.05f, balloon.textStyle.copy(balloon = 3))
+        }
+        settle()
+        onStudio {
+            assertEquals("Chau", it.activeLayer()!!.text)
+            assertEquals(3, it.activeLayer()!!.textStyle.balloon)
+        }
+    }
+
+    @Test
+    fun theFigureIsPosedByItsDots() {
+        onStudio {
+            it.openModel(0)
+            it.modelPosing = true
+            it.placeModel()
+            it.openModel(0)
+        }
+        fun spot(joint: Int): FloatArray {
+            var found: FloatArray? = null
+            val until = SystemClock.uptimeMillis() + 5000
+            while (found == null && SystemClock.uptimeMillis() < until) onStudio { found = it.jointSpotForTest(joint) }
+            return requireNotNull(found) { "no dots" }
+        }
+        val hand = spot(5)
+        val hips = spot(9)
+        val shoulder = spot(3)
+        val target = floatArrayOf(shoulder[0] + (hand[0] - shoulder[0]) * 0.5f + 60f, shoulder[1] + (hand[1] - shoulder[1]) * 0.5f)
+        fun touch(action: Int, x: Float, y: Float) = onStudio { it.modelTouch(MotionEvent.obtain(0L, 0L, action, x, y, 0)) }
+        touch(MotionEvent.ACTION_DOWN, hand[0], hand[1])
+        touch(MotionEvent.ACTION_MOVE, (hand[0] + target[0]) / 2f, (hand[1] + target[1]) / 2f)
+        touch(MotionEvent.ACTION_MOVE, target[0], target[1])
+        touch(MotionEvent.ACTION_UP, target[0], target[1])
+        settle()
+        SystemClock.sleep(1500)
+        fun away(a: FloatArray, b: FloatArray) = kotlin.math.hypot(a[0] - b[0], a[1] - b[1])
+        assertTrue("the hand should follow: ${away(spot(5), target)}", away(spot(5), target) < 12f)
+        assertTrue("the hips should stay put", away(spot(9), hips) < 4f)
+        // Closing and opening it again keeps the pose.
+        onStudio {
+            it.placeModel()
+            it.openModel(0)
+        }
+        SystemClock.sleep(1000)
+        assertTrue("the pose was lost", away(spot(5), target) < 12f)
+        onStudio { it.modelPosing = false }
+    }
+
+    @Test
+    fun closingWhileASaveWaitsForTheEngineKeepsTheStroke() {
+        var id = ""
+        stroke(width * 0.2f, height * 0.5f, width * 0.8f, height * 0.5f)
+        settle()
+        onStudio {
+            id = it.documentForTest.id
+            // Longer than closing the surface waits for the engine.
+            it.canvasForTest.snapshot { SystemClock.sleep(6000) }
+            it.markUnsaved()
+        }
+        scenario.close()
+        repeat(40) { if (PendingSaves.busy) SystemClock.sleep(250) }
+        assertFalse("the save never finished", PendingSaves.busy)
+        val files = InstrumentationRegistry.getInstrumentation().targetContext.filesDir
+        val layer = org.json.JSONObject(java.io.File(files, "artworks/$id/manifest.json").readText()).getJSONArray("layers").getJSONObject(0)
+        assertTrue("the stroke was not saved", layer.getJSONArray("tiles").length() > 0)
+    }
+
+    @Test
+    fun aMilestoneKeepsHowItLookedAndComesBack() {
+        var id = ""
+        onStudio { id = it.documentForTest.id }
+        val store = ArtworkStore(InstrumentationRegistry.getInstrumentation().targetContext)
+        onStudio { it.saveMilestone("Empty page") }
+        repeat(20) { if (store.versions(id).none { it.name == "Empty page" }) SystemClock.sleep(250) }
+        val kept = store.versions(id).single { it.name == "Empty page" }
+        stroke(width * 0.2f, height * 0.5f, width * 0.8f, height * 0.5f)
+        settle()
+        onStudio { it.compareWithNow(kept) }
+        repeat(20) {
+            var open = false
+            onStudio { open = it.comparing?.isShowing == true }
+            if (!open) SystemClock.sleep(250)
+        }
+        onStudio {
+            assertTrue("the comparison did not open", it.comparing?.isShowing == true)
+            it.comparing?.dismiss()
+        }
+        val copy = requireNotNull(store.restoreVersion(id, kept.time, kept.name))
+        assertTrue("the copy should join the artwork's variations", store.variations(id).any { it.id == copy })
+        val backup = ByteArrayOutputStream()
+        store.backup(backup)
+        store.deleteArtwork(copy)
+        store.deleteVersion(id, kept.time)
+        assertTrue(store.versions(id).none { it.name == "Empty page" })
+        store.restore(ByteArrayInputStream(backup.toByteArray()))
+        assertTrue("a backup should bring milestones back", store.versions(id).any { it.name == "Empty page" })
+        store.deleteArtwork(copy)
+    }
+
+    @Test
+    fun theSmallViewAndCorrectionsStayOffTheArtwork() {
+        onStudio {
+            if (!it.smallViewShownForTest) it.toggleSmallView()
+            it.openCorrections()
+            it.addCorrection(it.documentForTest.width / 2f, it.documentForTest.height / 2f, "Fix the hand")
+        }
+        settle()
+        val spot = floatArrayOf(0f, 0f)
+        onStudio { it.canvasForTest.canvasToScreen(it.documentForTest.width / 2f, it.documentForTest.height / 2f).copyInto(spot) }
+        // Beside the number, where the pin is orange: little blue.
+        fun pinShows() = Color.blue(screenshot().getPixel(spot[0].toInt() + 24, spot[1].toInt())) < 120
+        assertTrue("the pin should show over the canvas", pinShows())
+        onStudio {
+            assertTrue(it.smallViewShownForTest)
+            it.tickCorrection(0)
+            assertTrue(it.documentForTest.corrections.single().done)
+            it.toggleSmallView()
+            it.closePanelForTest()
+        }
+        settle()
+        assertFalse("a fixed correction should leave the drawing", pinShows())
+    }
+
+    @Test
+    fun aFrameOpensOnItsOwnCanvas() {
+        val store = ArtworkStore(InstrumentationRegistry.getInstrumentation().targetContext)
+        val before = store.artworks().map { it.id }.toSet()
+        onStudio { it.enlargeFrame(1) }
+        repeat(40) { if (store.artworks().all { it.id in before || it.name.isEmpty() }) SystemClock.sleep(250) }
+        val made = store.artworks().first { it.id !in before && it.name.endsWith("· 2") }
+        val loaded = requireNotNull(store.load(made.id))
+        assertEquals(2, loaded.layers.size)
+        assertEquals("the clean layer should be the one you're on", loaded.layers[1].id, loaded.activeLayer)
+        assertTrue("the sketch should be faint", loaded.layers[0].opacity < 0.5f)
+    }
+
+    @Test
     fun droppingAColorFillsTheArea() {
         onStudio { it.dropColorAt(Color.BLACK, width / 2f, height / 2f) }
         settle()

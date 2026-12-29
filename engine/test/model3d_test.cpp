@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -168,7 +170,53 @@ static void testPartsShadeEachOther() {
     assert(at(image, 100, 45)[0] > at(image, 100, 145)[0] + 50);
 }
 
+static void testDraggedJointsFollowTheFinger() {
+    ModelScene scene;
+    float before[kFigureJoints * 2], after[kFigureJoints * 2];
+    for (const float yaw : {0.0f, 0.4f, 1.2f, 2.8f}) {
+        ModelView view = centered();
+        view.yaw = yaw;
+        view.pitch = 0.12f;
+        for (const int joint : {0, 2, 4, 5, 7, 8, 11, 12, 14, 15}) {
+            scene.setPose(standardPose());
+            scene.jointSpots(view, before);
+            // Toward its root, where every limb can reach.
+            const int root = joint == 0 ? 1 : joint == 2 ? 9 : joint == 4 || joint == 7 || joint == 11 || joint == 14 ? joint - 1 : joint - 2;
+            const float x = before[joint * 2] * 0.7f + before[root * 2] * 0.3f + 4.0f;
+            const float y = before[joint * 2 + 1] * 0.7f + before[root * 2 + 1] * 0.3f;
+            scene.dragJoint(view, joint, x, y);
+            scene.jointSpots(view, after);
+            const float miss = std::hypot(after[joint * 2] - x, after[joint * 2 + 1] - y);
+            if (miss > 3.0f) std::printf("yaw %.1f joint %d misses by %.1f\n", yaw, joint, miss);
+            assert(miss <= 3.0f);
+            // The hips stay where they stand.
+            assert(std::hypot(after[18] - before[18], after[19] - before[19]) < 0.5f);
+        }
+    }
+    // Pulled out of reach, a hand points there without coming off.
+    const ModelView view = centered();
+    scene.setPose(standardPose());
+    scene.dragJoint(view, 5, 1000.0f, 0.0f);
+    scene.jointSpots(view, after);
+    for (const float value : after) assert(std::isfinite(value) && std::fabs(value) < 400.0f);
+    // A shoulder twists the torso, but never all the way around.
+    scene.jointSpots(view, before);
+    for (int i = 0; i < 40; ++i) scene.dragJoint(view, 3, -500.0f, before[7]);
+    scene.jointSpots(view, after);
+    assert(after[6] < before[6] - 2.0f && after[6] > kSize / 2.0f);
+    // A pose brought back is the same picture.
+    float kept[kPoseValues];
+    scene.refine();
+    const auto posed = draw(scene, view);
+    scene.savePose(kept);
+    scene.setPose(standardPose());
+    assert(draw(scene, view) != posed);
+    scene.restorePose(kept);
+    assert(draw(scene, view) == posed);
+}
+
 int main() {
+    testDraggedJointsFollowTheFinger();
     testEveryShapeDraws();
     testLightComesFromItsSide();
     testLinesOnlyLeavesTheInsideClear();

@@ -1,5 +1,7 @@
 # Cappuccino captions
 
+The pictures come from `cards.swift`, which draws them again from the app's own screenshots.
+
 Replace the link placeholder before posting. Each caption has English first, then Spanish.
 
 ## Reel: `cappuccino-companion-reel.mp4`
@@ -40,6 +42,6 @@ Cappuccino ☕ App de dibujo gratis y sin anuncios, con un pequeño compañero. 
 
 ## Three quick post ideas
 
-1. Show a real artwork with the ink blot's note on it, then the finished piece.
+1. Show a real artwork with the companion's note on it, then the finished piece.
 2. Ask followers to vote: Paint drop, Ink blot, Foam cup, or Coffee drop?
 3. Post a time-lapse from the app, ending on the companion's happy face.

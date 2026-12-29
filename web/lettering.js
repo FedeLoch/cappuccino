@@ -1,8 +1,11 @@
 // How text layers are set, as Lettering.kt: font, weight, spacing, alignment, turn, outline, and shadow.
 
+import { BALLOON_LINE, balloonOutlines, balloonShift, drawBalloon } from "./comics.js";
+
 // Same keys as on Android, so a text layer keeps its style across a backup.
 export const DEFAULT_STYLE = {
   font: "", bold: false, italic: false, tracking: 0, leading: 1, align: 1, turn: 0, outline: 0, outlineColor: -16777216, shadow: false,
+  balloon: 0, tail: 1,
 };
 
 // System families by key, with stacks that find a close face on Windows, macOS, and Android.
@@ -64,8 +67,14 @@ export function drawLettering(c, text, style, size, color, centerX, centerY) {
   };
   let fitted = size;
   let widest = measure(fitted);
-  if (widest > room) {
-    fitted = size * room / widest;
+  const height = (fontSize) => fontSize * 1.17 * style.leading * lines.length;
+  let wide = widest;
+  if (style.balloon) {
+    const xs = balloonOutlines(style.balloon, 0, widest, height(fitted), fitted)[0].map((point) => point[0]);
+    wide = Math.max(...xs) - Math.min(...xs) + fitted * BALLOON_LINE * 2;
+  }
+  if (wide > room) {
+    fitted = size * room / wide;
     widest = measure(fitted);
   }
   const lineHeight = fitted * 1.17 * style.leading;
@@ -73,6 +82,7 @@ export function drawLettering(c, text, style, size, color, centerX, centerY) {
   c.save();
   c.translate(centerX, centerY);
   if (sideways) c.rotate(style.turn * Math.PI / 180);
+  if (style.balloon) drawBalloon(c, balloonOutlines(style.balloon, style.tail, widest, blockHeight, fitted), fitted, color, isLight(color));
   c.textBaseline = "middle";
   c.textAlign = style.align === 0 ? "left" : style.align === 2 ? "right" : "center";
   const x = style.align === 0 ? -widest / 2 : style.align === 2 ? widest / 2 : 0;
@@ -103,4 +113,21 @@ export function drawLettering(c, text, style, size, color, centerX, centerY) {
     });
   });
   c.restore();
+}
+
+function isLight(color) {
+  const value = parseInt(color.slice(1), 16);
+  return 0.2126 * (value >> 16 & 255) + 0.7152 * (value >> 8 & 255) + 0.0722 * (value & 255) > 188;
+}
+
+// How far the middle of all that's painted sits from the middle of the text, since a tail sticks out.
+export function letteringShift(text, style, size) {
+  if (!style.balloon) return [0, 0];
+  const c = new OffscreenCanvas(1, 1).getContext("2d");
+  c.font = cssFont(style, size);
+  c.letterSpacing = `${style.tracking * size}px`;
+  const lines = text.split("\n");
+  const widest = Math.max(...lines.map((line) => c.measureText(line).width));
+  const [x, y] = balloonShift(balloonOutlines(style.balloon, style.tail, widest, size * 1.17 * style.leading * lines.length, size));
+  return style.turn > 0 ? [-y, x] : style.turn < 0 ? [y, -x] : [x, y];
 }

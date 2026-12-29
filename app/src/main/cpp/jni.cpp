@@ -520,6 +520,40 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelPose(JNIEnv* 
     if (values.size() >= cappuccino::kFigureJoints * 3) modelScene().setPose(values.get());
 }
 
+// Posing by hand: a pose to keep and bring back, where the joints show, and a drag of one of them.
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelSavePose(JNIEnv* env, jobject, jfloatArray pose) {
+    float values[cappuccino::kPoseValues];
+    {
+        const std::lock_guard<std::mutex> guard(modelLock());
+        modelScene().savePose(values);
+    }
+    env->SetFloatArrayRegion(pose, 0, cappuccino::kPoseValues, values);
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelRestorePose(JNIEnv* env, jobject, jfloatArray pose) {
+    const FloatArray values(env, pose);
+    const std::lock_guard<std::mutex> guard(modelLock());
+    if (values.size() >= cappuccino::kPoseValues) modelScene().restorePose(values.get());
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelJoints(JNIEnv* env, jobject, jfloatArray view,
+                                                                          jfloatArray spots) {
+    const FloatArray values(env, view);
+    float places[cappuccino::kFigureJoints * 2];
+    {
+        const std::lock_guard<std::mutex> guard(modelLock());
+        modelScene().jointSpots(modelView(values.get()), places);
+    }
+    env->SetFloatArrayRegion(spots, 0, cappuccino::kFigureJoints * 2, places);
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelDrag(JNIEnv* env, jobject, jfloatArray view,
+                                                                        jint joint, jfloat x, jfloat y) {
+    const FloatArray values(env, view);
+    const std::lock_guard<std::mutex> guard(modelLock());
+    modelScene().dragJoint(modelView(values.get()), joint, x, y);
+}
+
 JNIEXPORT jboolean JNICALL Java_art_cappuccino_paint_NativeEngine_modelLoadObj(JNIEnv* env, jobject,
                                                                                jstring text) {
     const char* chars = env->GetStringUTFChars(text, nullptr);
@@ -551,6 +585,7 @@ JNIEXPORT jboolean JNICALL Java_art_cappuccino_paint_NativeEngine_modelPlace(
     if (live) renderer(handle)->clearLayerPixels(layerId);
     const cappuccino::ModelView placed = modelView(values.get());
     const std::lock_guard<std::mutex> guard(modelLock());
+    modelScene().refine();
     int box[4];
     modelScene().bounds(placed, width, height, box);
     const cappuccino::Rect rect{box[0], box[1], box[2], box[3]};

@@ -424,13 +424,18 @@ class CanvasView(
 
     fun redo() = act { NativeEngine.redo(it) }
 
-    fun release() {
+    /** Closes the engine once everything queued has run, such as a last save, then calls [then]. */
+    fun release(then: () -> Unit) {
         removeCallbacks(publishUntilComposed)
         removeCallbacks(pickAtPress)
         removeCallbacks(penHold)
         removeCallbacks(snapHold)
-        renderer.execute { glCallback.destroyEngine() }
-        renderer.release(true)
+        renderer.execute {
+            glCallback.destroyEngine()
+            then()
+        }
+        // Not true: that would drop the saves still in the queue.
+        renderer.release(false)
     }
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {

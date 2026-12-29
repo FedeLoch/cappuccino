@@ -10,6 +10,7 @@
 // The files live either in a folder you choose (the File System Access API, in Chrome and Edge)
 // or in this browser's private storage (the origin private file system, everywhere else).
 
+import { tr } from "./i18n.js";
 import { readZip, writeZip } from "./zip.js";
 
 export const TILE_SIZE = 256;
@@ -86,6 +87,8 @@ async function inflate(blob) {
 }
 
 // --- Small file helpers ------------------------------------------------------------------------
+
+const MILESTONE = "milestone.txt";
 
 async function directory(parent, name, create = true) {
   return parent.getDirectoryHandle(name, { create });
@@ -240,6 +243,14 @@ export class ArtworkStore {
       }
     };
     for (const folder of ["artworks", "references", "fonts"]) await walk(await directory(this.root, folder), `${folder}/`);
+    // Milestones go along. The versions kept automatically stay in this browser.
+    const versions = await directory(this.root, "versions");
+    for await (const [id, artwork] of versions.entries()) {
+      if (artwork.kind !== "directory") continue;
+      for await (const [time, handle] of artwork.entries()) {
+        if (handle.kind === "directory" && await readFile(handle, MILESTONE)) await walk(handle, `versions/${id}/${time}/`);
+      }
+    }
     for (const name of ["projects.json", "palettes.json", "brushes.json"]) {
       const file = await readFile(this.root, name);
       if (file) entries.push([name, file]);
@@ -261,7 +272,7 @@ export class ArtworkStore {
     for (const [path, bytes] of entries) {
       const parts = path.split("/");
       const fonts = parts[0] === "fonts" && parts.length === 2;
-      if (!fonts && (!["artworks", "references"].includes(parts[0]) || parts.length < 3)) continue;
+      if (!fonts && (!["artworks", "references", "versions"].includes(parts[0]) || parts.length < 3)) continue;
       if (parts.some((part) => part === "" || part === "." || part === "..")) throw new Error("Invalid backup");
       let dir = this.root;
       for (const part of parts.slice(0, -1)) dir = await directory(dir, part);
@@ -585,14 +596,30 @@ export class ArtworkStore {
   async saveVersionIfDue(id) {
     const folder = await directory(await directory(this.root, "versions"), id);
     const times = [];
-    for await (const [name, handle] of folder.entries()) if (handle.kind === "directory" && /^\d+$/.test(name)) times.push(Number(name));
+    for (const version of await this.versions(id)) if (!version.name) times.push(version.time);
     const now = Date.now();
     if (times.length && now - Math.max(...times) < 60 * 60 * 1000) return;
     await copyDirectory(await this.artworkDir(id), await directory(folder, String(now)));
     for (const old of times.sort((a, b) => b - a).slice(11)) await remove(folder, String(old), true);
   }
 
-  // Newest first, as [time, picture file or null].
+  // Keeps the artwork as it's saved under a name, for good.
+  async keepMilestone(id, name) {
+    const folder = await directory(await directory(await directory(this.root, "versions"), id), String(Date.now()));
+    await copyDirectory(await this.artworkDir(id), folder);
+    await writeFile(folder, MILESTONE, name);
+  }
+
+  // Naming a version the app kept makes it a milestone.
+  async nameVersion(id, time, name) {
+    await writeFile(await directory(await directory(await directory(this.root, "versions"), id), String(time), false), MILESTONE, name);
+  }
+
+  async deleteVersion(id, time) {
+    await remove(await directory(await directory(this.root, "versions"), id), String(time), true);
+  }
+
+  // Newest first, as { time, name, picture }, with a name only for milestones.
   async versions(id) {
     const list = [];
     let folder;
@@ -603,9 +630,12 @@ export class ArtworkStore {
     }
     for await (const [name, handle] of folder.entries()) {
       if (handle.kind !== "directory" || !/^\d+$/.test(name)) continue;
-      list.push([Number(name), (await readFile(handle, "preview.jpg")) || (await readFile(handle, "thumbnail.png"))]);
+      list.push({
+        time: Number(name), name: (await readText(handle, MILESTONE)) || "",
+        picture: (await readFile(handle, "preview.jpg")) || (await readFile(handle, "thumbnail.png")),
+      });
     }
-    return list.sort((a, b) => b[0] - a[0]);
+    return list.sort((a, b) => b.time - a.time);
   }
 
   // Opens an earlier version as a new variation, so nothing is overwritten.
@@ -615,12 +645,25 @@ export class ArtworkStore {
     const root = family.find((a) => !a.variationOf) || family[0];
     const copy = crypto.randomUUID();
     await copyDirectory(folder, await this.artworkDir(copy, true));
+    await remove(await this.artworkDir(copy), MILESTONE);
     await this.updateManifest(copy, (m) => {
       m.name = `${m.name || "Untitled"} · ${label}`;
       m.variationOf = root?.id || id;
       m.updated = Date.now();
     });
     return copy;
+  }
+
+  // Starts an artwork over a faint sketch of it, on a clean layer.
+  async startOverSketch(source, name, width, height, pixels, thumbnail) {
+    const doc = await this.create(name, source.manifest.project, width, height);
+    const [first] = doc.manifest.layers;
+    doc.manifest.layers = [{ ...first, name: tr("Sketch"), opacity: 0.3 }, { ...first, id: 2, name: tr("Layer %1", 2) }];
+    doc.manifest.activeLayer = 2;
+    doc.manifest.nextLayerId = 3;
+    doc.manifest.followedBoards = [...(source.manifest.followedBoards || [])];
+    await this.save(doc, new Map([[1, { left: 0, top: 0, width, height, pixels }]]), thumbnail, null);
+    return doc.id;
   }
 
   // Saves layers at a new size as a new variation, as ArtworkStore.saveResized() does.
@@ -634,6 +677,7 @@ export class ArtworkStore {
       layers: keep.layers.map((layer) => ({ ...layer, file: "", tiles: null, maskFile: "", maskTiles: null })),
     };
     delete doc.manifest.print;
+    delete doc.manifest.corrections;
     await this.save(doc, regions, thumbnail, null);
     return doc.id;
   }

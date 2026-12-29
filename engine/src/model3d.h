@@ -18,6 +18,8 @@ enum class ModelShape { kFigure = 0, kHead = 1, kBox = 2, kSphere = 3, kCylinder
 // shoulder, elbow, wrist, pelvis, left hip, knee, ankle, right hip, knee, ankle. "Left" is the
 // figure's own left, which faces you on the right of the picture.
 constexpr int kFigureJoints = 16;
+// A pose with the spot it stands around: its joints, then the figure's middle.
+constexpr int kPoseValues = kFigureJoints * 3 + 3;
 
 struct ModelView {
     float yaw = 0.0f;    // Turn around the vertical axis, in radians.
@@ -40,6 +42,17 @@ public:
     void setBody(int body, HandPose hand);
     // kFigureJoints points in head units: x to the picture's right, y up, z toward you.
     void setPose(const float* joints);
+    // The pose as kPoseValues floats, to bring back a figure posed by hand right where it stood.
+    void savePose(float* values);
+    void restorePose(const float* values);
+    // Where each joint shows, as x and y in output pixels.
+    void jointSpots(const ModelView& view, float* spots);
+    // Brings one joint under a spot. A hand or foot takes its whole limb along, an elbow or knee turns
+    // the limb from its root, the neck bends the torso, a shoulder twists it, and the head tips.
+    // It draws faster until refine().
+    void dragJoint(const ModelView& view, int joint, float x, float y);
+    // Goes back to full quality after dragging.
+    void refine();
     // Reads the vertices and faces of a Wavefront OBJ file. False when there's nothing to draw.
     bool loadObj(const std::string& text);
     ModelShape shape() const { return shape_; }
@@ -92,6 +105,9 @@ private:
     int body_ = 0;
     HandPose hand_ = HandPose::kRelaxed;
     float joints_[kFigureJoints * 3] = {};
+    Vec3 middle_;          // What sits at the view's center, in the shape's own units.
+    bool pinned_ = false;  // Keeps the middle still while the figure is posed, so its feet don't slide.
+    bool rough_ = false;
     std::vector<Vec3> importedPositions_;
     std::vector<uint32_t> importedIndices_;
 

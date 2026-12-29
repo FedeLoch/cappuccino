@@ -52,6 +52,8 @@ class ArtworkDocument(
     /** The figure guide's body joints and face points, in canvas pixels. Empty when not placed. */
     var body: List<Float> = emptyList(),
     var face: List<Float> = emptyList(),
+    /** What you marked to fix, in the order you marked it. */
+    var corrections: List<Correction> = emptyList(),
 ) {
     val thumbnailHeight get() = ArtworkStore.thumbnailHeight(width, height)
 }
@@ -364,24 +366,46 @@ class ArtworkStore(context: Context) {
         if (!File(source, MANIFEST).exists()) return
         val folder = File(versionsDir, id).apply { mkdirs() }
         val now = System.currentTimeMillis()
-        val newest = folder.listFiles().orEmpty().mapNotNull { it.name.toLongOrNull() }.maxOrNull()
+        val newest = versions(id).filter { it.name.isEmpty() }.maxOfOrNull { it.time }
         if (newest != null && now - newest < VERSION_EVERY_MS) return
+        if (!keepVersion(id, now, "")) return
+        versionsToDrop(versions(id).map { it.time to it.name.isNotEmpty() }, KEPT_VERSIONS)
+            .forEach { File(folder, it.toString()).deleteRecursively() }
+    }
+
+    /** Keeps the artwork as it is on disk under a [name], for good. */
+    fun keepMilestone(id: String, name: String): Boolean = keepVersion(id, System.currentTimeMillis(), name)
+
+    private fun keepVersion(id: String, now: Long, name: String): Boolean {
+        val source = artworkDir(id)
+        val folder = File(versionsDir, id).apply { mkdirs() }
         val target = File(folder, now.toString())
         val copied = runCatching { source.copyRecursively(File(folder, "$now.tmp"), overwrite = true) }.getOrDefault(false)
         if (!copied || !File(folder, "$now.tmp").renameTo(target)) {
             File(folder, "$now.tmp").deleteRecursively()
-            return
+            return false
         }
-        folder.listFiles().orEmpty().filter { it.name.toLongOrNull() != null }.sortedByDescending { it.name.toLong() }
-            .drop(KEPT_VERSIONS).forEach { it.deleteRecursively() }
+        if (name.isNotEmpty()) File(target, MILESTONE).writeText(name)
+        return true
     }
 
-    /** Earlier versions, newest first, as the time each was kept and its picture. */
-    fun versions(id: String): List<Pair<Long, File>> =
+    /** Naming a version the app kept makes it a milestone. */
+    fun nameVersion(id: String, time: Long, name: String) {
+        val folder = File(File(versionsDir, id), time.toString())
+        if (folder.exists()) writeAtomically(File(folder, MILESTONE), name.toByteArray())
+    }
+
+    fun deleteVersion(id: String, time: Long) {
+        File(File(versionsDir, id), time.toString()).deleteRecursively()
+    }
+
+    /** Earlier versions, newest first. */
+    fun versions(id: String): List<ArtworkVersion> =
         File(versionsDir, id).listFiles().orEmpty().mapNotNull { folder ->
             val time = folder.name.toLongOrNull() ?: return@mapNotNull null
-            time to (File(folder, PREVIEW).takeIf { it.exists() } ?: File(folder, THUMBNAIL))
-        }.sortedByDescending { it.first }
+            val name = File(folder, MILESTONE).takeIf { it.exists() }?.readText().orEmpty()
+            ArtworkVersion(time, File(folder, PREVIEW).takeIf { it.exists() } ?: File(folder, THUMBNAIL), name)
+        }.sortedByDescending { it.time }
 
     /** Opens an earlier version as a new variation, so nothing is overwritten. Returns its id. */
     fun restoreVersion(id: String, time: Long, label: String): String? {
@@ -391,6 +415,7 @@ class ArtworkStore(context: Context) {
         val root = family.firstOrNull { it.variationOf.isEmpty() } ?: family.firstOrNull()
         val copy = UUID.randomUUID().toString()
         source.copyRecursively(artworkDir(copy))
+        File(artworkDir(copy), MILESTONE).delete()
         updateManifest(copy) {
             it.put("name", "${it.optString("name", "Untitled")} · $label")
             it.put("variationOf", root?.id ?: id)
@@ -518,6 +543,7 @@ class ArtworkStore(context: Context) {
             PrintSetup.fromJson(manifest.optJSONObject("print")),
             floats(manifest.optJSONArray("body")),
             floats(manifest.optJSONArray("face")),
+            correctionsFromJson(manifest.optJSONArray("corrections")),
         )
     }
 
@@ -673,6 +699,7 @@ class ArtworkStore(context: Context) {
             .put("figure", JSONArray(document.figure.map { it.toDouble() }))
             .put("body", JSONArray(document.body.map { it.toDouble() }))
             .put("face", JSONArray(document.face.map { it.toDouble() }))
+            .put("corrections", correctionsToJson(document.corrections))
             .put("variationOf", document.variationOf)
             .put("journalSequence", snapshot.journalSequence)
             .put("symmetry", document.symmetry)
@@ -853,6 +880,17 @@ class ArtworkStore(context: Context) {
         return id
     }
 
+    /** Starts an artwork over a faint sketch of it, on a clean layer. Returns its id. */
+    fun startOverSketch(source: ArtworkDocument, name: String, width: Int, height: Int, sketch: ByteBuffer, thumbnail: ByteBuffer): String {
+        val layers = mutableListOf(LayerInfo(1, tr("Sketch"), opacity = SKETCH_OPACITY), LayerInfo(2, tr("Layer %1", 2)))
+        val art = ArtworkDocument(
+            UUID.randomUUID().toString(), name, source.projectId, 2, 3, layers,
+            width = width, height = height, followedBoards = source.followedBoards,
+        )
+        save(art, ArtworkSnapshot(layers, 2, 3, mapOf(1 to LayerRegion(0, 0, width, height, sketch)), thumbnail, emptyList(), 1))
+        return art.id
+    }
+
     /**
      * Saves [document]'s layers at a new size as a new variation and returns its id. [pixels] holds
      * every engine layer, masks included, already at [width] by [height].
@@ -956,7 +994,10 @@ class ArtworkStore(context: Context) {
     /** Packs all artworks, references, projects, and palettes into one zip file. */
     fun backup(output: OutputStream) {
         ZipOutputStream(output.buffered()).use { zip ->
-            listOf(artworks, references, projectsFile, palettesFile, brushesFile, File(root, "fonts")).forEach { item ->
+            // Milestones go along. The versions kept automatically stay on this device.
+            val milestones = versionsDir.listFiles().orEmpty().flatMap { it.listFiles().orEmpty().toList() }
+                .filter { File(it, MILESTONE).exists() }
+            (listOf(artworks, references, projectsFile, palettesFile, brushesFile, File(root, "fonts")) + milestones).forEach { item ->
                 item.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.forEach { file ->
                     zip.putNextEntry(ZipEntry(file.relativeTo(root).path))
                     file.inputStream().use { it.copyTo(zip) }
@@ -990,7 +1031,7 @@ class ArtworkStore(context: Context) {
         val savedPalettes = palettes()
         val addedPalettes = readPalettes(File(incoming, palettesFile.name))
             .filter { palette -> savedPalettes.none { it.id == palette.id } }
-        listOf("artworks", "references", "fonts").forEach { name ->
+        listOf("artworks", "references", "fonts", "versions").forEach { name ->
             File(incoming, name).takeIf { it.exists() }?.copyRecursively(File(root, name), overwrite = false) { _, error ->
                 if (error is FileAlreadyExistsException) OnErrorAction.SKIP else throw error
             }
@@ -1024,10 +1065,12 @@ class ArtworkStore(context: Context) {
         private const val POINTS_PER_INCH = 72f
         private const val VERSION_EVERY_MS = 60 * 60 * 1000L
         private const val KEPT_VERSIONS = 12
+        private const val SKETCH_OPACITY = 0.3f
         private const val JPEG_QUALITY = 95
         private const val MANIFEST = "manifest.json"
         private const val PREVIOUS_MANIFEST = "manifest.prev.json"
         private const val THUMBNAIL = "thumbnail.png"
+        private const val MILESTONE = "milestone.txt"
         private const val SNAPSHOT = "snapshot.json"
         private const val FIRST_SNAPSHOT = "first-snapshot.json"
         private const val REFERENCE_NOTES = "library.json"

@@ -46,6 +46,56 @@ float ramp(float low, float high, float v) {
     return t * t * (3.0f - 2.0f * t);
 }
 
+// Turns points to face a view, puts them on screen, and goes back.
+struct Camera {
+    explicit Camera(const ModelView& from) : view(from) {
+        cosYaw = std::cos(view.yaw), sinYaw = std::sin(view.yaw);
+        cosPitch = std::cos(view.pitch), sinPitch = std::sin(view.pitch);
+        const float flat = 1.0f - std::clamp(view.lens, 0.0f, 1.0f);
+        distance = 1.4f + flat * flat * 30.0f;
+    }
+    Vec3 turn(Vec3 p) const {
+        const float x = p.x * cosYaw + p.z * sinYaw, z = -p.x * sinYaw + p.z * cosYaw;
+        return {x, p.y * cosPitch - z * sinPitch, p.y * sinPitch + z * cosPitch};
+    }
+    Vec3 back(Vec3 p) const {
+        const float y = p.y * cosPitch + p.z * sinPitch, z = -p.y * sinPitch + p.z * cosPitch;
+        return {p.x * cosYaw - z * sinYaw, y, p.x * sinYaw + z * cosYaw};
+    }
+    float near(float depth) const { return distance / std::max(distance - depth, 0.1f); }
+    float screenX(Vec3 p) const { return view.centerX + view.size * p.x * near(p.z); }
+    float screenY(Vec3 p) const { return view.centerY - view.size * p.y * near(p.z); }
+    // The turned point that shows at a spot, at a given depth.
+    Vec3 under(float x, float y, float depth) const {
+        const float size = view.size * near(depth);
+        return {(x - view.centerX) / size, (view.centerY - y) / size, depth};
+    }
+    ModelView view;
+    float cosYaw, sinYaw, cosPitch, sinPitch, distance;
+};
+
+Vec3 rotated(Vec3 v, Vec3 axis, float angle) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    return v * c + cross(axis, v) * s + axis * (dot(axis, v) * (1.0f - c));
+}
+// Turns v the way that brings one direction onto another.
+Vec3 swung(Vec3 v, Vec3 from, Vec3 to) {
+    from = normalize(from);
+    to = normalize(to);
+    const Vec3 axis = cross(from, to);
+    const float size = length(axis), angle = std::atan2(size, dot(from, to));
+    if (size < 1e-5f) return dot(from, to) > 0.0f ? v : v * -1.0f;
+    return rotated(v, axis * (1.0f / size), angle);
+}
+// A bone pointing so its end shows as near a spot as its length lets it. Foreshortened, it leans
+// toward you unless it already leans away.
+Vec3 leaned(Vec3 now, Vec3 want) {
+    const float size = length(now), flat = std::hypot(want.x, want.y);
+    if (flat >= size) return Vec3{want.x, want.y, 0} * (size / flat);
+    const float depth = std::sqrt(size * size - flat * flat);
+    return {want.x, want.y, now.z < -0.18f * size ? -depth : depth};
+}
+
 bool isHuman(ModelShape shape) {
     return shape == ModelShape::kFigure || shape == ModelShape::kHead || shape == ModelShape::kHand;
 }
@@ -122,7 +172,117 @@ void ModelScene::setBody(int body, HandPose hand) {
 void ModelScene::setPose(const float* joints) {
     if (std::equal(joints, joints + kFigureJoints * 3, joints_)) return;
     std::copy(joints, joints + kFigureJoints * 3, joints_);
+    pinned_ = false;
     if (shape_ == ModelShape::kFigure) stale_ = true;
+}
+
+void ModelScene::savePose(float* values) {
+    if (stale_) rebuild();
+    std::copy(joints_, joints_ + kFigureJoints * 3, values);
+    values[kFigureJoints * 3] = middle_.x;
+    values[kFigureJoints * 3 + 1] = middle_.y;
+    values[kFigureJoints * 3 + 2] = middle_.z;
+}
+
+void ModelScene::restorePose(const float* values) {
+    std::copy(values, values + kFigureJoints * 3, joints_);
+    middle_ = {values[kFigureJoints * 3], values[kFigureJoints * 3 + 1], values[kFigureJoints * 3 + 2]};
+    pinned_ = true;
+    if (shape_ == ModelShape::kFigure) stale_ = true;
+}
+
+void ModelScene::jointSpots(const ModelView& view, float* spots) {
+    if (stale_) rebuild();
+    Vec3 places[kFigureJoints];
+    humanJoints(body_, joints_, places);
+    const Camera camera(view);
+    for (int i = 0; i < kFigureJoints; ++i) {
+        const Vec3 p = camera.turn((places[i] - middle_) * (1.0f / kFigureHeight));
+        spots[i * 2] = camera.screenX(p);
+        spots[i * 2 + 1] = camera.screenY(p);
+    }
+}
+
+void ModelScene::refine() {
+    if (rough_ && isHuman(shape_)) stale_ = true;
+    rough_ = false;
+}
+
+void ModelScene::dragJoint(const ModelView& view, int joint, float x, float y) {
+    if (shape_ != ModelShape::kFigure || joint < 0 || joint >= kFigureJoints) return;
+    if (stale_) rebuild();
+    const Camera camera(view);
+    const auto get = [&](int i) { return Vec3{joints_[i * 3], joints_[i * 3 + 1], joints_[i * 3 + 2]}; };
+    const auto put = [&](int i, Vec3 p) {
+        joints_[i * 3] = p.x;
+        joints_[i * 3 + 1] = p.y;
+        joints_[i * 3 + 2] = p.z;
+    };
+    // The shoulders ride along as an arm lifts, so it settles over a few rounds.
+    for (int round = 0; round < 4; ++round) {
+        Vec3 at[kFigureJoints];
+        humanJoints(body_, joints_, at);
+        for (Vec3& p : at) p = camera.turn((p - middle_) * (1.0f / kFigureHeight));
+        const Vec3 want = camera.under(x, y, at[joint].z);
+        // Turns a bone of the pose the way its place on screen turned.
+        const auto follow = [&](int root, int end, Vec3 from, Vec3 to) {
+            return swung(get(end) - get(root), camera.back(from), camera.back(to));
+        };
+        if (joint == 5 || joint == 8 || joint == 12 || joint == 15) {
+            const int root = joint - 2, middle = joint - 1;
+            const Vec3 upper = at[middle] - at[root], lower = at[joint] - at[middle], before = at[joint] - at[root];
+            const float high = length(upper), low = length(lower);
+            const float far = (high + low) * 0.999f, close = std::fabs(high - low) + high * 0.25f;
+            Vec3 reach = want - at[root];
+            const float flat = std::hypot(reach.x, reach.y);
+            if (flat >= far) {
+                reach = Vec3{reach.x, reach.y, 0} * (far / flat);
+            } else if (length(reach) > far) {
+                reach.z = std::copysign(std::sqrt(far * far - flat * flat), reach.z);
+            } else if (length(reach) < close) {
+                reach.z = std::copysign(std::sqrt(close * close - flat * flat), reach.z + 1e-4f);
+            }
+            const Vec3 way = normalize(reach);
+            const float span = length(reach);
+            // It keeps bending to the side it did. Straight, elbows go down and back, and knees forward.
+            const Vec3 line = normalize(before);
+            Vec3 side = upper - line * dot(upper, line);
+            side = length(side) < high * 0.06f ? camera.turn(joint < 9 ? Vec3{0, -0.35f, -1} : Vec3{0, 0, 1}) : swung(side, before, reach);
+            side = normalize(side - way * dot(side, way));
+            const float along = (high * high - low * low + span * span) / (2.0f * span);
+            const Vec3 bend = way * along + side * std::sqrt(std::max(high * high - along * along, 0.0f));
+            const Vec3 first = follow(root, middle, upper, bend), second = follow(middle, joint, lower, reach - bend);
+            put(middle, get(root) + first);
+            put(joint, get(middle) + second);
+        } else if (joint == 4 || joint == 7 || joint == 11 || joint == 14) {
+            const Vec3 bone = at[joint] - at[joint - 1], tail = get(joint + 1) - get(joint);
+            put(joint, get(joint - 1) + follow(joint - 1, joint, bone, leaned(bone, want - at[joint - 1])));
+            put(joint + 1, get(joint) + tail);
+        } else if (joint == 0) {
+            const Vec3 head = at[0] - at[1];
+            put(0, get(1) + follow(1, 0, head, leaned(head, want - at[1])));
+        } else if (joint == 2) {
+            const Vec3 spine = at[2] - at[9], next = leaned(spine, want - at[9]), hips = get(9);
+            for (int i = 0; i < 9; ++i) put(i, hips + swung(get(i) - hips, camera.back(spine), camera.back(next)));
+        } else if (joint == 3 || joint == 6) {
+            const Vec3 axis = normalize(at[2] - at[9]), arm = at[joint] - at[9];
+            const Vec3 path = cross(axis, arm - axis * dot(arm, axis));
+            const Vec3 miss = want - at[joint];
+            float angle = (miss.x * path.x + miss.y * path.y) /
+                          (path.x * path.x + path.y * path.y + 0.05f * dot(path, path) + 1e-9f);
+            // A torso only twists so far over the hips.
+            const Vec3 hipLine = at[10] - at[13], line = at[3] - at[6];
+            const float twist = std::atan2(dot(cross(hipLine, line), axis), dot(hipLine - axis * dot(hipLine, axis), line));
+            angle = std::clamp(twist + std::clamp(angle, -0.5f, 0.5f), -1.0f, 1.0f) - twist;
+            const Vec3 hips = get(9), around = camera.back(axis);
+            for (int i = 3; i < 9; ++i) put(i, hips + rotated(get(i) - hips, around, angle));
+        } else {
+            return;
+        }
+    }
+    pinned_ = true;
+    rough_ = true;
+    stale_ = true;
 }
 
 bool ModelScene::loadObj(const std::string& text) {
@@ -335,12 +495,12 @@ void ModelScene::fit() {
         low = {std::min(low.x, point.x), std::min(low.y, point.y), std::min(low.z, point.z)};
         high = {std::max(high.x, point.x), std::max(high.y, point.y), std::max(high.z, point.z)};
     }
-    const Vec3 middle = (low + high) * 0.5f;
+    if (!pinned_ || shape_ != ModelShape::kFigure) middle_ = (low + high) * 0.5f;
     const Vec3 extent = high - low;
     // The figure keeps one scale as it's posed; anything else fills its size.
     const float scale = shape_ == ModelShape::kFigure ? 1.0f / kFigureHeight
                                                        : 1.0f / std::max({extent.x, extent.y, extent.z, 1e-6f});
-    for (Vec3& point : positions_) point = (point - middle) * scale;
+    for (Vec3& point : positions_) point = (point - middle_) * scale;
 }
 
 // Looks at the model from all around and counts, for each point, how often something is in the way.
@@ -348,7 +508,7 @@ void ModelScene::fit() {
 void ModelScene::findOpenness() {
     open_.assign(positions_.size(), 1.0f);
     if (!castsOnItself(shape_)) return;
-    const int views = indices_.size() > 300000 ? 14 : 36;
+    const int views = rough_ ? 8 : indices_.size() > 300000 ? 14 : 36;
     constexpr int kSize = 224;
     constexpr float kNear = 0.006f;
     float reach = 0.0f;
@@ -383,21 +543,12 @@ void ModelScene::findOpenness() {
 
 void ModelScene::project(const ModelView& view, float scale, float offsetX, float offsetY,
                          std::vector<Projected>& out) const {
-    const float cosYaw = std::cos(view.yaw), sinYaw = std::sin(view.yaw);
-    const float cosPitch = std::cos(view.pitch), sinPitch = std::sin(view.pitch);
-    const float lens = std::clamp(view.lens, 0.0f, 1.0f);
-    const float distance = 1.4f + (1.0f - lens) * (1.0f - lens) * 30.0f;
-    const auto turn = [&](Vec3 p) {
-        const float x = p.x * cosYaw + p.z * sinYaw;
-        const float z = -p.x * sinYaw + p.z * cosYaw;
-        return Vec3{x, p.y * cosPitch - z * sinPitch, p.y * sinPitch + z * cosPitch};
-    };
+    const Camera camera(view);
     out.resize(positions_.size());
     for (size_t i = 0; i < positions_.size(); ++i) {
-        const Vec3 p = turn(positions_[i]);
-        const float near = distance / std::max(distance - p.z, 0.1f);
-        out[i] = {(view.centerX + view.size * p.x * near) * scale - offsetX,
-                  (view.centerY - view.size * p.y * near) * scale - offsetY, p.z, p, turn(normals_[i]), local_[i], open_[i]};
+        const Vec3 p = camera.turn(positions_[i]);
+        out[i] = {camera.screenX(p) * scale - offsetX, camera.screenY(p) * scale - offsetY,
+                  p.z, p, camera.turn(normals_[i]), local_[i], open_[i]};
     }
 }
 

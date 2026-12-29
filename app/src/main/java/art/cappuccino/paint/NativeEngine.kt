@@ -162,6 +162,11 @@ object NativeEngine {
     /** Whose body, 0 a woman's or 1 a man's, and how the hand model is posed, as HAND_POSES. */
     external fun modelBody(body: Int, hand: Int)
     external fun modelPose(joints: FloatArray)
+    /** Posing by hand: [pose] is POSE_VALUES long, and [spots] takes x and y for each joint. */
+    external fun modelSavePose(pose: FloatArray)
+    external fun modelRestorePose(pose: FloatArray)
+    external fun modelJoints(view: FloatArray, spots: FloatArray)
+    external fun modelDrag(view: FloatArray, joint: Int, x: Float, y: Float)
     external fun modelLoadObj(text: String): Boolean
     external fun modelRender(view: FloatArray, width: Int, height: Int, pixels: ByteBuffer)
     external fun modelPlace(handle: Long, layerId: Int, view: FloatArray, width: Int, height: Int, live: Boolean): Boolean

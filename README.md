@@ -19,15 +19,15 @@ ask.
 
 <table>
   <tr>
-    <td><img src="marketing/carousel-1-meet.png" alt="The ink blot companion saying hello"></td>
-    <td><img src="marketing/carousel-2-notes.png" alt="The ink blot companion leaving a note about hues"></td>
-    <td><img src="marketing/carousel-4-hide.png" alt="The ink blot companion peeking from behind a toolbar"></td>
+    <td><img src="marketing/carousel-1-meet.png" alt="The coffee drop companion saying hello"></td>
+    <td><img src="marketing/carousel-2-notes.png" alt="The coffee drop companion leaving a note about hues"></td>
+    <td><img src="marketing/carousel-4-hide.png" alt="The coffee drop companion peeking from behind a toolbar"></td>
   </tr>
 </table>
 
 See it in motion in the [short companion video](marketing/cappuccino-companion-reel.mp4).
 
-Choose a paint drop, ink blot, foam cup, coffee drop, or flat white:
+Choose a coffee drop, paint drop, ink blot, foam cup, or flat white:
 
 ![The companions, each shown idle, with a tip ready, thinking, and napping](docs/screenshots/companions.png)
 
@@ -38,7 +38,7 @@ toolbar. The flat white keeps steaming while it hides.
 
 ![Each companion hiding behind the toolbar, holding its edge with two small hands](docs/screenshots/companions-hidden.png)
 
-![The companion's note about how the artwork compares with its references](docs/screenshots/companion-note.png)
+![The companion's note about how the artwork compares with its references](docs/screenshots/companion-note.jpg)
 
 ### It looks at your drawing
 
@@ -74,7 +74,7 @@ gone, because it's never part of your artwork.
 Every note also takes you one tap from what helps, such as a gray view, the thirds guide, your
 colors, or the closest reference.
 
-![A companion note marking the area furthest from the reference on the canvas](docs/screenshots/companion-marks.png)
+![A companion note marking the area furthest from the reference on the canvas](docs/screenshots/companion-marks.jpg)
 
 ### It gives you ideas
 
@@ -132,7 +132,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 | Brushes | Tools and snapping |
 |---|---|
-| ![Brush picker](docs/screenshots/brushes.png) | ![Smudge, fill, gradient, and lasso fill tools with shape snapping](docs/screenshots/tools.png) |
+| ![Brush picker](docs/screenshots/brushes.jpg) | ![Smudge, fill, gradient, and lasso fill tools with shape snapping](docs/screenshots/tools.jpg) |
 
 ![Rocks from a scatter brush mirrored across a symmetry line](docs/screenshots/scatter-symmetry.png)
 
@@ -144,7 +144,9 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 - Filters: blur, motion blur, sharpen, noise, gradient map, levels, and depth fade
 - Layer rows that slide: left to duplicate or delete, right to choose several, or hold and drag to move
 - A short looping demo of each tool when you hold it or rest the pen or mouse on it, in English and Spanish
-- Realistic 3D figures, heads, and hands to turn and draw from
+- Realistic 3D figures, heads, and hands to turn and draw from. Pick a pose, or drag the dots on the figure to make your own
+- Speech balloons for text layers: speech, thought, shout, and caption, with a tail you point
+- Comic pages: ready-made panel layouts that keep your drawing inside them
 - Adjustment layers: hue, curves, levels, color balance, recolor, gradient map, depth fade, and time of day over everything below, or one layer. Change them whenever you like, paint on them to hide the effect, or merge them in
 - Import images as new layers, then move, scale, and rotate them into place
 - Make a sticker from your drawing: a new top layer with a die-cut border and soft shadow, or a transparent PNG
@@ -156,7 +158,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 | Layers | Layer tools |
 |---|---|
-| ![Layers panel over an illustration](docs/screenshots/layers.png) | ![Layer tools including liquify, filters, and masks](docs/screenshots/layer-tools.png) |
+| ![Layers panel over an illustration](docs/screenshots/layers.jpg) | ![Layer tools including liquify, filters, and masks](docs/screenshots/layer-tools.png) |
 
 | Liquify | Filters |
 |---|---|
@@ -168,13 +170,15 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 - Color picker, harmony suggestions, and palettes collected from artwork or references
 - Grayscale and value views, canvas flip, and composition guides
+- A small live view of the whole piece in the corner, to check it reads while you paint a detail
+- Corrections: tap the drawing to pin what needs fixing, then tick it off. They never show in what you export
 - Perspective guides with up to three vanishing points
-- Isometric, turnaround view, and thumbnail frame guides
+- Isometric, turnaround view, and thumbnail frame guides. Turn the thumbnail you like best into its own canvas, with its sketch enlarged underneath
 - Light direction and figure height guides
 
 | Art direction | Color |
 |---|---|
-| ![Art direction panel with guides and symmetry](docs/screenshots/art-direction.png) | ![Color picker](docs/screenshots/color.png) |
+| ![Art direction panel with guides and symmetry](docs/screenshots/art-direction.jpg) | ![Color picker](docs/screenshots/color.jpg) |
 
 ### Make a book cover
 
@@ -209,7 +213,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 | Floating references | Boards and stars |
 |---|---|
-| ![A floating reference with a companion note](docs/screenshots/references.png) | ![Reference library with stars and boards](docs/screenshots/reference-boards.png) |
+| ![A floating reference with a companion note](docs/screenshots/references.jpg) | ![Reference library with stars and boards](docs/screenshots/reference-boards.png) |
 
 ### Start and pick up work
 
@@ -225,6 +229,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 ### Keep your work
 
 - Automatic saving that writes only the tiles you changed, with the previous version kept
+- Milestones: save a moment with a name, slide between it and today's version, and go back to it whenever you like. Automatic versions are kept too
 - Finished strokes are written to disk as you draw, and return after a crash
 - CMYK sliders and a print preview that show how colors may change on paper, as a close guide without a printer profile
 - Export to PNG, layered PSD, print-ready PDF, animation video, and time-lapse video in the length you choose. Time-lapses end with your companion
@@ -258,24 +263,16 @@ Requires Android Studio with its SDK, plus JDK 21. Gradle installs the NDK and C
 
 ## Test
 
-Stroke, fill, and liquify logic, on the computer:
+The engine's strokes, fills, liquify, and 3D models, on the computer:
 
 ```bash
-c++ -std=c++20 -Iengine/src engine/src/stroke.cpp engine/test/stroke_test.cpp -o /tmp/stroke_test && /tmp/stroke_test
+engine/test/run.sh
 ```
 
-```bash
-c++ -std=c++20 -Iengine/src engine/src/fill.cpp engine/test/fill_test.cpp -o /tmp/fill_test && /tmp/fill_test
-```
+The web version's logic, with Node:
 
 ```bash
-c++ -std=c++20 -Iengine/src engine/src/liquify.cpp engine/test/liquify_test.cpp -o /tmp/liquify_test && /tmp/liquify_test
-```
-
-3D models:
-
-```bash
-c++ -std=c++20 -Iengine/src engine/src/model3d.cpp engine/src/human.cpp engine/src/human_data.cpp engine/test/model3d_test.cpp -o /tmp/model3d_test && /tmp/model3d_test
+node --test web/test/*.test.mjs
 ```
 
 The figure, head, and hand start from [MakeHuman](https://github.com/makehumancommunity/makehuman)'s
@@ -294,5 +291,7 @@ its artwork, so don't run it on a device with drawings you want to keep:
 ```bash
 ./gradlew :app:connectedDebugAndroidTest
 ```
+
+GitHub runs all of these on every push, except the ones that need an emulator.
 
 See [DESIGN.md](DESIGN.md) for the product and technical design.

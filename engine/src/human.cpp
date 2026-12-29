@@ -514,11 +514,33 @@ void cut(HumanMesh& mesh, Vec3 through, Vec3 up) {
 
 }  // namespace
 
+// What brings a body to kHeads heads tall.
+static float headUnits(const Skeleton& bones) {
+    return kHeads / (bones.marker(kCrownAt).y - bones.marker(kBallAt).y + 0.1f);
+}
+
+void humanJoints(int body, const float* joints, Vec3* places) {
+    const Skeleton bones = posed(body, joints);
+    places[0] = bones.places[kHead] + turn(bones.turns[kHead], bones.marker(kCrownAt) - bones.rests[kHead]);
+    places[1] = bones.places[kHead];
+    places[2] = bones.places[kNeck];
+    places[9] = bones.places[kPelvis];
+    for (const int side : {1, -1}) {
+        const int base = kSideBones + (side > 0 ? 0 : kBonesPerSide), arm = side > 0 ? 3 : 6, leg = side > 0 ? 10 : 13;
+        places[arm] = bones.places[base + kUpperArmRoot];
+        places[arm + 1] = bones.places[base + kForearm];
+        places[arm + 2] = bones.places[base + kHand];
+        places[leg] = bones.places[base + kThighRoot];
+        places[leg + 1] = bones.places[base + kShin];
+        places[leg + 2] = bones.places[base + kFoot];
+    }
+    for (int i = 0; i < 16; ++i) places[i] = places[i] * headUnits(bones);
+}
+
 HumanMesh humanFigure(int body, const float* joints) {
     const Skeleton bones = posed(body, joints);
     std::vector<Vec3> points = skin(bones);
-    const float tall = bones.marker(kCrownAt).y - kHumanMarkerPlaces[body][kBallAt][1] + 0.1f;
-    for (Vec3& p : points) p = p * (kHeads / tall);
+    for (Vec3& p : points) p = p * headUnits(bones);
     return finish(points, facesWhere([](const Quad&) { return true; }));
 }
 
