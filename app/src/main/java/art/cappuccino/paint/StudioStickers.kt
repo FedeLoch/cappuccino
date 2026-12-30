@@ -192,7 +192,7 @@ internal fun MainActivity.stickerPanel(): View = column().apply {
     gapped(
         wrapRow(
             listOf(
-                smallChip(tr("Add sticker layer"), true) { makeSticker(export = false) },
+                smallChip(tr("Add sticker layer"), main = true) { makeSticker(export = false) },
                 smallChip(tr("Save as PNG")) { makeSticker(export = true) },
             ),
         ),

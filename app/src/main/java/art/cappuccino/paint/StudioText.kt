@@ -217,7 +217,7 @@ internal fun MainActivity.showTextSheet(draft: TextDraft) {
                 addView(label(if (draft.editing == null) tr("Add text") else tr("Edit text"), 18f), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(smallChip(tr("Cancel")) { dialog.dismiss() })
                 addView(
-                    smallChip(if (draft.editing == null) tr("Add") else tr("Save"), true) {
+                    smallChip(if (draft.editing == null) tr("Add") else tr("Save"), main = true) {
                         val text = input.text.toString()
                         if (text.isBlank()) return@smallChip
                         dialog.dismiss()
@@ -258,8 +258,8 @@ internal fun MainActivity.valueSlider(name: String, from: Int, to: Int, value: I
             max = to
             progress = value.coerceIn(from, to)
             contentDescription = name
-            progressTintList = ColorStateList.valueOf(ACCENT)
-            thumbTintList = ColorStateList.valueOf(ACCENT)
+            progressTintList = ColorStateList.valueOf(SELECTED)
+            thumbTintList = ColorStateList.valueOf(SELECTED)
             onChange {
                 shown.text = show(it)
                 change(it)

@@ -125,6 +125,11 @@ export function explained(element, demo) {
   return element;
 }
 
+/** What a panel is for, such as Done or Apply. */
+export function mainChip(text, click) {
+  return h("button", { className: "chip main", onClick: click }, text);
+}
+
 export function smallChip(text, selected, click) {
   return h("button", { className: selected ? "chip on" : "chip", onClick: click }, text);
 }

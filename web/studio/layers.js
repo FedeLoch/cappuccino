@@ -9,7 +9,7 @@ import {
 import { animationShare, refreshAnimationBar } from "./animation.js";
 import { ADJUSTMENT_KINDS, engine } from "../app.js";
 import { markUnsaved } from "./artworks.js";
-import { closePanel, explained, gap, rerender, say, showPanel, smallChip } from "./panels.js";
+import { closePanel, explained, gap, rerender, say, showPanel, mainChip, smallChip } from "./panels.js";
 import { chooseBlend, layerRow } from "./quickmenu.js";
 import { markSelection, selectWholeLayer } from "./selection.js";
 import { app } from "./state.js";
@@ -616,7 +616,7 @@ export function layersPanel() {
   const body = h("div", { className: "column" },
     app.pickingLayers ? h("div", { className: "row header picking" },
       h("div", { className: "title grow" }, tr("Chosen layers: %1", pickedLayers.size)),
-      smallChip("Done", true, stopPickingLayers)) : h("div", { className: "row header" },
+      mainChip("Done", stopPickingLayers)) : h("div", { className: "row header" },
       h("div", { className: "title grow" }, "Layers"),
       h("button", { className: "icon", ariaLabel: "Select layers", innerHTML: ICONS.check_layers, onClick: () => pickLayer(null) }),
       // In an animation every layer is a frame, so there's nothing below for it to change.

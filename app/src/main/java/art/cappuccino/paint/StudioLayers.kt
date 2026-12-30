@@ -224,7 +224,7 @@ internal fun MainActivity.layersPanel(): View = column().apply {
         if (pickingLayers) {
             minimumHeight = dp(40)
             addView(label(tr("Chosen layers: %1", pickedLayers.size), 16f), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(smallChip(tr("Done"), true) { stopPickingLayers() })
+            addView(smallChip(tr("Done"), main = true) { stopPickingLayers() })
             return@apply
         }
         addView(label(tr("Layers"), 16f), LinearLayout.LayoutParams(0, -2, 1f))
@@ -325,8 +325,8 @@ internal fun MainActivity.layerTools(active: LayerInfo): View = column().apply {
                 SeekBar(context).apply {
                     max = 100
                     progress = (active.opacity * 100).roundToInt()
-                    progressTintList = ColorStateList.valueOf(ACCENT)
-                    thumbTintList = ColorStateList.valueOf(ACCENT)
+                    progressTintList = ColorStateList.valueOf(SELECTED)
+                    thumbTintList = ColorStateList.valueOf(SELECTED)
                     contentDescription = tr("Layer opacity")
                     onChange {
                         val value = it / 100f
@@ -698,7 +698,7 @@ internal fun MainActivity.layerRow(layer: LayerInfo, rows: List<View>, list: Lin
     val content = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         val highlighted = if (pickingLayers) layer.id in pickedLayers else selected
-        background = rounded(if (highlighted) ACCENT else SURFACE_RAISED, 10)
+        background = rounded(if (highlighted) SELECTED else SURFACE_RAISED, 10)
         setPadding(dp(6), 0, dp(2), 0)
         setOnClickListener {
             finishRename()
@@ -748,6 +748,9 @@ internal fun MainActivity.layerRow(layer: LayerInfo, rows: List<View>, list: Lin
                 refreshLayers()
             },
         )
+        if (highlighted) {
+            for (index in 0 until childCount) getChildAt(index).takeIf { it !== thumbnail && it !is EditText }?.darkened()
+        }
     }
     val actions = LinearLayout(this).apply {
         fun action(icon: Int, name: String, color: Int, run: () -> Unit) = addView(

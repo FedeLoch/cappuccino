@@ -1522,6 +1522,20 @@ class CanvasInteractionTest {
     }
 
     @Test
+    fun pickingABrushPutsTheLassoAway() {
+        onStudio {
+            it.startSelection(SelectionTool.LASSO)
+            it.selectTool(BrushKind.entries.first { kind -> !kind.isEraser && !kind.isTool && kind.sketch < 0 })
+            assertEquals(SelectionTool.NONE, it.canvasForTest.selectionTool)
+            it.startSelection(SelectionTool.LASSO)
+            it.clearSelection()
+            assertEquals(SelectionTool.NONE, it.canvasForTest.selectionTool)
+        }
+        stroke(width * 0.4f, height * 0.5f, width * 0.6f, height * 0.5f)
+        assertTrue("the pen should paint again", soon { hasInk(width * 0.5f, height * 0.5f) })
+    }
+
+    @Test
     fun lassoFillPaintsAShapeAndLassoEraseRemovesIt() {
         val x = width / 2f
         val y = height / 2f

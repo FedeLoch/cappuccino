@@ -74,7 +74,7 @@ internal fun MainActivity.showSketchBar() {
         fun button(icon: Int, name: String, on: Boolean, action: () -> Unit) = addView(
             iconButton(icon, name) { action() }.apply {
                 tooltipText = name
-                if (on) background = rounded(ACCENT, 18)
+                if (on) darkened().background = rounded(SELECTED, 18)
             },
         )
         SKETCH_SURFACES.forEach { choice ->

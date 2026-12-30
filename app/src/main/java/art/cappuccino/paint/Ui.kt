@@ -35,6 +35,8 @@ const val SURFACE_RAISED = 0xFF444441.toInt()
 const val TEXT_COLOR = 0xFFF1EFE8.toInt()
 const val MUTED_TEXT = 0xFFB4B2A9.toInt()
 const val ACCENT = 0xFFD85A30.toInt()
+/** What is chosen in a dark panel, with SURFACE on it. The accent is for the tool in hand and a panel's main action. */
+const val SELECTED = 0xFFD9D6CC.toInt()
 const val ESPRESSO = 0xFF2A1D16.toInt()
 const val ROAST = 0xFF3A291F.toInt()
 const val FOAM = 0xFFFBFAF6.toInt()
@@ -66,6 +68,15 @@ fun Context.label(content: String, size: Float = 14f, color: Int = TEXT_COLOR) =
         setTextColor(color)
     }
 
+/** Turns the words and icons in it dark, to read on [SELECTED]. */
+fun <T : View> T.darkened(): T = apply {
+    when (this) {
+        is TextView -> setTextColor(SURFACE)
+        is ImageView -> setColorFilter(SURFACE)
+        is ViewGroup -> for (index in 0 until childCount) getChildAt(index).darkened()
+    }
+}
+
 /** Sinks a little while it's held, so a tap feels answered. */
 fun <T : View> T.pressable(): T = apply {
     fun to(scale: Float, time: Long) = ObjectAnimator.ofPropertyValuesHolder(
@@ -79,32 +90,34 @@ fun <T : View> T.pressable(): T = apply {
     }
 }
 
-fun Context.chip(content: String, selected: Boolean = false, onClick: () -> Unit) =
-    label(content).apply {
+fun Context.chip(content: String, selected: Boolean = false, main: Boolean = false, onClick: () -> Unit) =
+    label(content, color = if (selected) SURFACE else TEXT_COLOR).apply {
         gravity = Gravity.CENTER
         minHeight = dp(40)
         setPadding(dp(14), dp(8), dp(14), dp(8))
-        background = rounded(if (selected) ACCENT else SURFACE_RAISED, 20)
+        background = rounded(chipColor(selected, main), 20)
         pressable()
         setOnClickListener { onClick() }
     }
 
+private fun chipColor(selected: Boolean, main: Boolean) = if (main) ACCENT else if (selected) SELECTED else SURFACE_RAISED
+
 /** A small button for compact surfaces, such as the companion bubble. */
 /** A chip for the cream home screen. */
 fun Context.creamChip(content: String, selected: Boolean = false, onClick: () -> Unit) =
-    chip(content, selected, onClick).apply {
+    chip(content, main = selected, onClick = onClick).apply {
         if (!selected) {
             background = rounded(OAT, 20)
             setTextColor(ESPRESSO)
         }
     }
 
-fun Context.smallChip(content: String, selected: Boolean = false, onClick: () -> Unit) =
-    label(content, 12f).apply {
+fun Context.smallChip(content: String, selected: Boolean = false, main: Boolean = false, onClick: () -> Unit) =
+    label(content, 12f, if (selected) SURFACE else TEXT_COLOR).apply {
         gravity = Gravity.CENTER
         minHeight = dp(28)
         setPadding(dp(10), dp(4), dp(10), dp(4))
-        background = rounded(if (selected) ACCENT else SURFACE_RAISED, 14)
+        background = rounded(chipColor(selected, main), 14)
         pressable()
         setOnClickListener { onClick() }
     }
@@ -116,11 +129,11 @@ fun Context.segmented(options: List<String>, selected: Int, onPick: (Int) -> Uni
         setPadding(dp(2), dp(2), dp(2), dp(2))
         options.forEachIndexed { index, option ->
             addView(
-                label(option, 11f).apply {
+                label(option, 11f, if (index == selected) SURFACE else TEXT_COLOR).apply {
                     gravity = Gravity.CENTER
                     maxLines = 1
                     minHeight = dp(30)
-                    if (index == selected) background = rounded(ACCENT, 8)
+                    if (index == selected) background = rounded(SELECTED, 8)
                     setOnClickListener { onPick(index) }
                 },
                 // Many options share the row by the length of their names, so none is cut short.
@@ -137,7 +150,7 @@ fun Context.iconTile(icon: Int, title: String, selected: Boolean = false, onClic
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         setPadding(dp(2), dp(7), dp(2), dp(5))
-        background = rounded(if (selected) ACCENT else SURFACE_RAISED, 10)
+        background = rounded(if (selected) SELECTED else SURFACE_RAISED, 10)
         contentDescription = title
         pressable()
         setOnClickListener { onClick() }
@@ -151,6 +164,7 @@ fun Context.iconTile(icon: Int, title: String, selected: Boolean = false, onClic
             },
             LinearLayout.LayoutParams(-1, dp(14)).apply { topMargin = dp(3) },
         )
+        if (selected) darkened()
     }
 
 fun Context.tileGrid(tiles: List<View>, columns: Int = 4) = LinearLayout(this).apply {
@@ -195,12 +209,13 @@ fun Context.toolCard(icon: Int, title: String, detail: String, selected: Boolean
     LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(10), dp(10), dp(10), dp(10))
-        background = rounded(if (selected) ACCENT else SURFACE_RAISED, 12)
+        background = rounded(if (selected) SELECTED else SURFACE_RAISED, 12)
         pressable()
         setOnClickListener { onClick() }
         addView(ImageView(context).apply { setImageResource(icon) }, LinearLayout.LayoutParams(dp(24), dp(24)))
         addView(label(title, 13f), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
-        addView(label(detail, 11f, if (selected) TEXT_COLOR else MUTED_TEXT))
+        addView(label(detail, 11f, MUTED_TEXT))
+        if (selected) darkened()
     }
 
 /** A scroll area that stops growing at [maxHeight]. */

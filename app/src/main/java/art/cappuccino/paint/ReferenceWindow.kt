@@ -158,11 +158,12 @@ class ReferenceWindow(
     }
 
     private fun createBar(): View {
-        fun toggle(button: View, on: Boolean) {
-            button.background = if (on) activity.rounded(ACCENT, 8) else null
+        fun toggle(button: ImageView, on: Boolean) {
+            button.background = if (on) activity.rounded(SELECTED, 8) else null
+            if (on) button.setColorFilter(SURFACE) else button.clearColorFilter()
         }
-        lateinit var grayButton: View
-        lateinit var flipButton: View
+        lateinit var grayButton: ImageView
+        lateinit var flipButton: ImageView
         val actions = listOf<Triple<Int, String, () -> Unit>>(
             Triple(R.drawable.ic_invert, tr("Grayscale")) {
                 state.grayscale = !state.grayscale
@@ -203,8 +204,8 @@ class ReferenceWindow(
             min = 15
             progress = (state.opacity * 100).roundToInt()
             contentDescription = tr("Reference opacity")
-            progressTintList = ColorStateList.valueOf(ACCENT)
-            thumbTintList = ColorStateList.valueOf(ACCENT)
+            progressTintList = ColorStateList.valueOf(SELECTED)
+            thumbTintList = ColorStateList.valueOf(SELECTED)
             onChange {
                 state.opacity = it / 100f
                 root.alpha = state.opacity

@@ -90,7 +90,8 @@ internal fun MainActivity.showCanvasSize() {
                         label(if (index == anchor) "●" else "○", 16f).apply {
                             gravity = Gravity.CENTER
                             minHeight = dp(36)
-                            background = rounded(if (index == anchor) ACCENT else SURFACE_RAISED, 8)
+                            background = rounded(if (index == anchor) SELECTED else SURFACE_RAISED, 8)
+                            if (index == anchor) darkened()
                             setOnClickListener {
                                 anchor = index
                                 cropBox = null
@@ -124,7 +125,7 @@ internal fun MainActivity.showCanvasSize() {
                 gravity = Gravity.END
                 addView(smallChip(tr("Cancel")) { dialog.dismiss() })
                 addView(
-                    smallChip(tr("Make it"), true) {
+                    smallChip(tr("Make it"), main = true) {
                         val w = widthText.toIntOrNull()
                         val h = heightText.toIntOrNull()
                         if (w == null || h == null || w !in 64..MAX_CANVAS_SIDE || h !in 64..MAX_CANVAS_SIDE) {
@@ -235,8 +236,8 @@ internal fun MainActivity.historyPanel(): View = column().apply {
             max = total
             progress = history.undoCount
             contentDescription = tr("History")
-            progressTintList = ColorStateList.valueOf(ACCENT)
-            thumbTintList = ColorStateList.valueOf(ACCENT)
+            progressTintList = ColorStateList.valueOf(SELECTED)
+            thumbTintList = ColorStateList.valueOf(SELECTED)
             onChange { target ->
                 // Stops if a step can't move right now, such as while liquify is open.
                 while (history.undoCount > target) {
@@ -340,7 +341,7 @@ internal fun MainActivity.compareWithNow(version: ArtworkVersion) {
                             dialog.dismiss()
                         }
                     },
-                    smallChip(tr("Open as a variation"), true) {
+                    smallChip(tr("Open as a variation"), main = true) {
                         dialog.dismiss()
                         save {
                             val copy = store.restoreVersion(id, version.time, version.name.ifEmpty { date })
@@ -443,7 +444,7 @@ internal fun MainActivity.correctionsPanel(): View = column().apply {
                 },
             )
             addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
-            addView(smallChip(tr("Done"), true) { closePanel() })
+            addView(smallChip(tr("Done"), main = true) { closePanel() })
         },
     )
 }

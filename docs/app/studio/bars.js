@@ -19,6 +19,7 @@ import {
   LEFT_PANELS, MAX_BRUSH, MIN_BRUSH, PANEL_BUTTONS, app, canvas, loadPreference, savePreference,
   studioView,
 } from "./state.js";
+import { showSelectionBar } from "./selection.js";
 import { hideBrushCard, showBrushCard, showBrushMarks } from "./sliders.js";
 import { hexToRgb } from "./strokes.js";
 import { showWarmupBar, warmupBar } from "./study.js";
@@ -102,19 +103,19 @@ export function hideMoreBar() {
 // The bar button to light for a panel: its own, or the one whose panel opened it.
 const PANEL_MARKS = { ...PANEL_BUTTONS, filter: "layers", adjust: "layers", adjustment: "layers", figure: "study", model: "study", poses: "study" };
 
-// Lights each bar button that's in use: the tool you paint with, the button whose panel is open,
+// Lights each bar button that's in use: the tool in hand in the accent, the button whose panel is open,
 // More while its bar shows, and Layers in the accent while you paint on a mask, as markBars() on Android.
 export function markBars() {
   const open = app.panelKey ? PANEL_MARKS[app.panelKey] : null;
+  const hand = app.selectionTool !== "none" || isTool(app.brush) ? "tools" : app.brush.eraser ? "eraser" : "brushes";
   for (const button of document.querySelectorAll("[data-key]")) {
     const key = button.dataset.key;
     const inUse = key === open
-      || (key === "brushes" && !app.brush.eraser && !isTool(app.brush))
-      || (key === "eraser" && app.brush.eraser)
-      || (key === "tools" && (app.hasSelection || isTool(app.brush)))
+      || (key === "tools" && app.hasSelection)
       // More stays lit while a panel from its bar is open, since that button is tucked away.
       || (key === "more" && (!moreBar.hidden || (open && app.bars[MORE_BAR].includes(open))));
     button.classList.toggle("on", inUse);
+    button.classList.toggle("active", key === hand);
   }
 }
 
@@ -214,6 +215,12 @@ export function selectTool(kind) {
     kind = lastPencil();
   }
   app.brush = kind;
+  // Whatever you pick is what the pen does next, so an armed lasso or wand is put away.
+  if (app.selectionTool !== "none") {
+    app.selectionTool = "none";
+    app.selectionMode = 0;
+    showSelectionBar();
+  }
   if (kind.mode === "clone") showCloneRing();
   else hideCloneRing();
   if (kind.eraser) app.lastEraser = kind;

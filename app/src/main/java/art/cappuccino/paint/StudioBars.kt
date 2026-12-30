@@ -74,7 +74,7 @@ internal fun MainActivity.pictureGrid(names: List<String>, current: Int, side: I
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                background = rounded(SURFACE_RAISED, 10).apply { if (index == current) setStroke(dp(2), ACCENT) }
+                background = rounded(SURFACE_RAISED, 10).apply { if (index == current) setStroke(dp(2), SELECTED) }
                 setPadding(dp(4), dp(6), dp(4), dp(4))
                 contentDescription = tr(name)
                 addView(ImageView(context).apply { setImageBitmap(picture) }, LinearLayout.LayoutParams(dp(side), dp(side)))
@@ -111,6 +111,12 @@ internal fun MainActivity.selectTool(wanted: BrushKind) {
     }
     val settings = toolFor(kind)
     canvas.brushKind = kind
+    // Whatever you pick is what the pen does next, so an armed lasso or wand is put away.
+    if (canvas.selectionTool != SelectionTool.NONE) {
+        canvas.selectionTool = SelectionTool.NONE
+        selectionMode = 0
+        showSelectionBar()
+    }
     canvas.brushDiameter = settings.diameter
     canvas.brushOpacity = settings.opacity
     canvas.stabilizerStrength = settings.stabilizer
@@ -137,23 +143,22 @@ internal fun MainActivity.selectTool(wanted: BrushKind) {
 }
 
 /**
- * Lights each bar button that's in use: the tool you paint with, the button whose panel is
- * open, More while its bar shows, and Layers in the accent while you paint on a mask.
+ * Lights each bar button that's in use: the tool in hand in the accent, the button whose
+ * panel is open, More while its bar shows, and Layers in the accent while you paint on a mask.
  */
 internal fun MainActivity.markBars() {
     val kind = canvas.brushKind
+    val hand = if (canvas.selectionTool != SelectionTool.NONE || kind.isTool) "tools" else if (kind.isEraser) "eraser" else "brushes"
     val open = PANEL_MARKS[panelKey].takeIf { panel?.isShowing == true }
     barButtons.forEach { (key, button) ->
         val inUse = key == open || when (key) {
-            "brushes" -> !kind.isEraser && !kind.isTool
-            "eraser" -> kind.isEraser
-            "tools" -> hasSelection || kind.isTool
+            "tools" -> hasSelection
             // More stays lit while a panel from its bar is open, since that button is tucked away.
             "more" -> moreWindow?.isShowing == true || (open != null && open in bars[MORE_BAR])
             else -> false
         }
         button.background = when {
-            key == "layers" && editingMask -> rounded(ACCENT, 18)
+            key == hand || (key == "layers" && editingMask) -> rounded(ACCENT, 18)
             inUse -> rounded(SURFACE_RAISED, 18)
             else -> null
         }
@@ -242,7 +247,7 @@ internal fun MainActivity.barButton(key: String): View {
         "tools" -> Triple(R.drawable.ic_select, "Tools", group("tools", ::toolsPanel))
         "brushes" -> Triple(R.drawable.ic_brush, "Brushes") {
             hideMoreBar()
-            if (canvas.brushKind.isEraser || canvas.brushKind.isTool) {
+            if (canvas.brushKind.isEraser || canvas.brushKind.isTool || canvas.selectionTool != SelectionTool.NONE) {
                 closePanel()
                 selectTool(lastBrush)
             } else {
@@ -251,7 +256,7 @@ internal fun MainActivity.barButton(key: String): View {
         }
         "eraser" -> Triple(R.drawable.ic_eraser, "Eraser") {
             hideMoreBar()
-            if (canvas.brushKind.isEraser) {
+            if (canvas.brushKind.isEraser && canvas.selectionTool == SelectionTool.NONE) {
                 togglePanel("erasers", ::eraserPanel)
             } else {
                 closePanel()

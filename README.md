@@ -6,7 +6,7 @@ A free, ad-free illustration app for Android tablets, with a small companion tha
 direction while you work. Your artwork stays on your device, and the interface stays out of your
 way until you need it.
 
-![Cappuccino home screen with an artwork and sketchbooks](docs/screenshots/home.png)
+![Cappuccino home screen with an artwork and sketchbooks](docs/screenshots/home.jpg)
 
 Cappuccino is in active development and hasn't had a public release yet.
 
@@ -74,7 +74,7 @@ gone, because it's never part of your artwork.
 Every note also takes you one tap from what helps, such as a gray view, the thirds guide, your
 colors, or the closest reference.
 
-![A companion note marking the area furthest from the reference on the canvas](docs/screenshots/companion-marks.jpg)
+![A companion note marking the visual weight on the canvas, and where to move it](docs/screenshots/companion-marks.jpg)
 
 ### It gives you ideas
 
@@ -84,7 +84,7 @@ is one tap from the canvas.
 
 | Why | Match | Idea |
 |---|---|---|
-| ![The measurements behind a note, with the artwork beside its closest reference](docs/screenshots/companion-why.png) | ![Scores for palette, values, composition, and mood, with colors to try](docs/screenshots/companion-match.png) | ![An idea from the companion with a Try it button](docs/screenshots/companion-idea.png) |
+| ![The measurements behind a note, with the artwork beside its closest reference](docs/screenshots/companion-why.jpg) | ![Scores for palette, values, composition, and mood, with colors to try](docs/screenshots/companion-match.jpg) | ![An idea from the companion with a Try it button](docs/screenshots/companion-idea.jpg) |
 
 ### It grows with your work
 
@@ -135,7 +135,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 |---|---|
 | ![Brush picker](docs/screenshots/brushes.jpg) | ![Smudge, fill, gradient, and lasso fill tools with shape snapping](docs/screenshots/tools.jpg) |
 
-![Rocks from a scatter brush mirrored across a symmetry line](docs/screenshots/scatter-symmetry.png)
+![Rocks from a scatter brush mirrored across a symmetry line](docs/screenshots/scatter-symmetry.jpg)
 
 ### Build your image
 
@@ -161,13 +161,13 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 | Layers | Layer tools |
 |---|---|
-| ![Layers panel over an illustration](docs/screenshots/layers.jpg) | ![Layer tools including liquify, filters, and masks](docs/screenshots/layer-tools.png) |
+| ![Layers panel over an illustration](docs/screenshots/layers.jpg) | ![Layer tools including liquify, filters, and masks](docs/screenshots/layer-tools.jpg) |
 
 | Liquify | Filters |
 |---|---|
-| ![A mountain peak pushed upward with liquify](docs/screenshots/liquify.png) | ![A live blur on distant mountains](docs/screenshots/filters.png) |
+| ![A mountain peak pushed upward with liquify](docs/screenshots/liquify.jpg) | ![A live blur on distant mountains](docs/screenshots/filters.jpg) |
 
-![A layer mask hiding part of a mountain range](docs/screenshots/masks.png)
+![A layer mask hiding part of a mountain range](docs/screenshots/masks.jpg)
 
 ### Direct your art
 
@@ -201,9 +201,9 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 | Color variants | Variations |
 |---|---|
-| ![Six recolored versions of an artwork](docs/screenshots/color-variants.png) | ![Two variations side by side with export options](docs/screenshots/variations.png) |
+| ![Six recolored versions of an artwork](docs/screenshots/color-variants.jpg) | ![Two variations side by side in the artwork panel](docs/screenshots/variations.jpg) |
 
-![A design sheet showing two variations of an artwork](docs/screenshots/design-sheet.png)
+![A design sheet showing two variations of an artwork](docs/screenshots/design-sheet.jpg)
 
 ### Work with references
 
@@ -216,7 +216,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 | Floating references | Boards and stars |
 |---|---|
-| ![A floating reference with a companion note](docs/screenshots/references.jpg) | ![Reference library with stars and boards](docs/screenshots/reference-boards.png) |
+| ![A floating reference over an illustration](docs/screenshots/references.jpg) | ![Reference library with stars and boards](docs/screenshots/reference-boards.jpg) |
 
 ### Start and pick up work
 
@@ -227,7 +227,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 | New artwork | Artwork details |
 |---|---|
-| ![New artwork sheet with canvas presets](docs/screenshots/new-artwork.png) | ![Artwork details with a large preview and actions](docs/screenshots/artwork-details.png) |
+| ![New artwork sheet with canvas presets](docs/screenshots/new-artwork.jpg) | ![Artwork details with a large preview and actions](docs/screenshots/artwork-details.jpg) |
 
 ### Keep your work
 

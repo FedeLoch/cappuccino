@@ -483,7 +483,7 @@ internal fun MainActivity.companionNote(): View = warmupFeedbackNote() ?: column
             gapped(
                 wrapRow(
                     listOf(
-                        smallChip(tr("Try it"), true) {
+                        smallChip(tr("Try it"), main = true) {
                             brush?.let(::selectTool)
                             idea.accentHue?.let { hue ->
                                 flashPickRing(
@@ -688,12 +688,12 @@ internal fun MainActivity.topicIcon(topic: String) = when (topic) {
 
 /** One tap from a note to the tool that helps with it. */
 internal fun MainActivity.noteChip(tip: Tip): View? {
-    fun toggle(active: Boolean, on: String, off: String, change: () -> Unit) = smallChip(if (active) off else on, true) {
+    fun toggle(active: Boolean, on: String, off: String, change: () -> Unit) = smallChip(if (active) off else on, main = true) {
         change()
         canvas.post { applyViewOptions() }
         rerender("companion", ::companionPanel)
     }
-    fun open(name: String, run: () -> Unit) = smallChip(name, true) {
+    fun open(name: String, run: () -> Unit) = smallChip(name, main = true) {
         closePanel()
         run()
     }
@@ -758,7 +758,7 @@ internal fun MainActivity.offerFlatWhite() {
                 addView(smallChip(tr("Not now")) { dialog.dismiss() })
                 if (price != null) {
                     addView(
-                        smallChip(tr("Support Cappuccino · %1", price), true) {
+                        smallChip(tr("Support Cappuccino · %1", price), main = true) {
                             dialog.dismiss()
                             pendingFlatWhite = true
                             if (!flatWhite.buy(this@offerFlatWhite)) say(tr("Google Play couldn't open the purchase. Try again in a moment."))

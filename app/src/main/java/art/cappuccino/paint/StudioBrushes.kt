@@ -47,7 +47,7 @@ internal fun MainActivity.toolGrid(
         addView(
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = rounded(SURFACE_RAISED, 12).apply { if (selected) setStroke(dp(2), ACCENT) }
+                background = rounded(SURFACE_RAISED, 12).apply { if (selected) setStroke(dp(2), SELECTED) }
                 setPadding(dp(8), dp(4), dp(8), dp(8))
                 setOnClickListener {
                     selectTool(kind)
@@ -158,8 +158,8 @@ internal fun MainActivity.toolSlider(name: String, value: Int, change: (Int) -> 
             max = 100
             progress = value
             contentDescription = name
-            progressTintList = ColorStateList.valueOf(ACCENT)
-            thumbTintList = ColorStateList.valueOf(ACCENT)
+            progressTintList = ColorStateList.valueOf(SELECTED)
+            thumbTintList = ColorStateList.valueOf(SELECTED)
             onChange(change)
         },
     )
@@ -193,8 +193,8 @@ internal fun MainActivity.varietyRow(kind: BrushKind): View = column().apply {
             max = 100
             progress = (canvas.colorVariety * 100).roundToInt()
             contentDescription = tr("Color variety")
-            progressTintList = ColorStateList.valueOf(ACCENT)
-            thumbTintList = ColorStateList.valueOf(ACCENT)
+            progressTintList = ColorStateList.valueOf(SELECTED)
+            thumbTintList = ColorStateList.valueOf(SELECTED)
             onChange {
                 canvas.colorVariety = it / 100f
                 value.text = "$it%"
@@ -336,7 +336,7 @@ internal fun MainActivity.brushEditor(source: BrushKind, editing: Boolean): View
                         PICK_TIP,
                     )
                 },
-                smallChip(tr("Save"), true) {
+                smallChip(tr("Save"), main = true) {
                     val brush = draftBrush(source, name.text.toString(), shape)
                     store.saveBrush(brush)
                     customBrushes.removeAll { it.id == brush.id }

@@ -23,7 +23,7 @@ import {
 } from "./layers.js";
 import { applyPose, modelImage } from "./model.js";
 import {
-  actionRow, closePanel, gap, rerender, say, segmented, showPanel, smallChip,
+  actionRow, closePanel, gap, rerender, say, segmented, showPanel, mainChip, smallChip,
 } from "./panels.js";
 import { toggleReference } from "./references.js";
 import { app, savePreference, studioView } from "./state.js";
@@ -54,7 +54,7 @@ export function posesPanel() {
     ...choice("Draw", ["Figures", "Heads", "Hands", "Forms"], poseSubject, (index) => { poseSubject = index; }),
     ...choice("Time for each", ["30 s", "1 min", "2 min", "5 min"], POSE_TIMES.indexOf(poseSeconds), (index) => { poseSeconds = POSE_TIMES[index]; }),
     ...choice("New layer for each", ["Off", "On"], poseLayers ? 1 : 0, (index) => { poseLayers = index === 1; }),
-    gap(h("div", { className: "chips" }, smallChip("Start", true, () => {
+    gap(h("div", { className: "chips" }, mainChip("Start", () => {
       closePanel();
       startPoses();
     }))));
@@ -259,7 +259,7 @@ export function showWarmupBar() {
   warmupBar.replaceChildren(
     h("div", { className: "column" }, h("div", { className: "warmup-name" }, warmup.title), sun && h("div", { className: "warmup-sun" }, sun)),
     h("div", { className: "chips" },
-      smallChip(lastWarmupNote === null ? "How did I do?" : "Look again", true, () => warmupFeedbackNow()),
+      mainChip(lastWarmupNote === null ? "How did I do?" : "Look again", () => warmupFeedbackNow()),
       smallChip("Show me how", false, () => lessonSheet(warmup, { level: app.doc.layout.level })),
       smallChip("Again", false, () => startWarmup(warmup, app.doc.layout.level)),
       smallChip("Another", false, () => warmupPicker(app.companionLook, WARMUPS[(WARMUPS.indexOf(warmup) + 1) % WARMUPS.length], startWarmup)),
@@ -310,18 +310,18 @@ export function warmupFeedbackNote() {
       : h("div", { className: "warmup-score beside" }, h("span", { className: "serif" }, `${score}`), h("span", { className: "caption" }, about)),
     h("div", { className: "note-text" }, lastWarmupNote),
     score !== null && score >= PASSING_SCORE && levelsOf(warmup.kind).includes(harder)
-      && h("div", { className: "chips warmup-next" }, smallChip(`Try it on ${LEVEL_NAMES[harder - 1]}`, true, () => startWarmup(warmup, harder))));
+      && h("div", { className: "chips warmup-next" }, mainChip(`Try it on ${LEVEL_NAMES[harder - 1]}`, () => startWarmup(warmup, harder))));
 }
 
 // One tap from a note to the tool that helps with it.
 export function noteChip(tip) {
-  const toggle = (active, on, off, change) => smallChip(active ? off : on, true, () => {
+  const toggle = (active, on, off, change) => mainChip(active ? off : on, () => {
     change();
     engine._cap_set_view_options(app.viewMode, app.guide);
     queueCompose();
     rerender();
   });
-  const open = (name, run) => smallChip(name, true, () => {
+  const open = (name, run) => mainChip(name, () => {
     closePanel();
     run();
   });

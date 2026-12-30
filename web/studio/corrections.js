@@ -4,7 +4,7 @@ import { tr } from "../i18n.js";
 import { askSheet, h, svg, uiScale } from "../ui.js";
 import { PIN_RADIUS, PIN_REACH, markUnsaved } from "./artworks.js";
 import { canvasToScreen, drawOverlay } from "./companion.js";
-import { closePanel, gap, rerender, showPanel, smallChip } from "./panels.js";
+import { closePanel, gap, rerender, showPanel, mainChip, smallChip } from "./panels.js";
 import { app, loadPreference, savePreference } from "./state.js";
 import { dpr, toCanvasX, toCanvasY } from "./view.js";
 
@@ -85,5 +85,5 @@ function correctionsPanel() {
         savePreference("correctionsShown", !shown);
         rerender();
         drawOverlay();
-      }), h("div", { className: "grow" }), smallChip("Done", true, () => closePanel()))));
+      }), h("div", { className: "grow" }), mainChip("Done", () => closePanel()))));
 }

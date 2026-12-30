@@ -15,7 +15,7 @@ import { SPEED_FULL, SPEED_SMOOTHING, feltPressure, pressureTable } from "./brus
 import { canvasToScreen, drawOverlay, printGuidesShown, setCompanionMood } from "./companion.js";
 import { recordStroke } from "./layers.js";
 import { openModel } from "./model.js";
-import { actionRow, closePanel, gap, rerender, segmented, showPanel, smallChip } from "./panels.js";
+import { actionRow, closePanel, gap, rerender, segmented, showPanel, mainChip, smallChip } from "./panels.js";
 import { GUIDES, VIEW_CHECKS, app, loadPreference, savePreference } from "./state.js";
 import { stabilizerFollow } from "./strokes.js";
 import { undoneWarmupStrokes, warmupStrokes } from "./study.js";
@@ -546,7 +546,7 @@ function figurePanel() {
       closePanel();
     }),
     h("span", { className: "grow" }),
-    smallChip("Done", true, () => closePanel()))));
+    mainChip("Done", () => closePanel()))));
   return body;
 }
 

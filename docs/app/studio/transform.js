@@ -253,7 +253,7 @@ export function startTransform() {
       },
     }, "Warp"),
     h("button", { className: "chip-dark", onClick: () => finishTransform(false) }, "Cancel"),
-    h("button", { className: "chip-dark on", onClick: () => finishTransform(true) }, "Done")));
+    h("button", { className: "chip-dark main", onClick: () => finishTransform(true) }, "Done")));
   transformBar.hidden = false;
   say("Drag to move. Drag a corner to resize. Pinch to rotate.");
   showTransformHandles(layer.id);
@@ -306,7 +306,7 @@ function startWarp() {
   transformBar.replaceChildren(h("div", { className: "pill-bar" },
     h("span", { className: "small" }, "Drag the points to bend the layer"),
     h("button", { className: "chip-dark", onClick: () => finishWarp(false) }, "Cancel"),
-    h("button", { className: "chip-dark on", onClick: () => finishWarp(true) }, "Done")));
+    h("button", { className: "chip-dark main", onClick: () => finishWarp(true) }, "Done")));
   transformBar.hidden = false;
   app.guideTouch = warpTouch;
 }
@@ -574,7 +574,7 @@ export function startLiquify() {
         onInput: (event) => { liquifyStrength = Math.max(Number(event.target.value), 5) / 100; },
       }),
       h("button", { className: "chip-dark", onClick: () => finishLiquify(false) }, "Cancel"),
-      h("button", { className: "chip-dark on", onClick: () => finishLiquify(true) }, "Done")));
+      h("button", { className: "chip-dark main", onClick: () => finishLiquify(true) }, "Done")));
   };
   build();
   transformBar.hidden = false;

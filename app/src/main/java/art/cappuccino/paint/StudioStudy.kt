@@ -80,7 +80,7 @@ internal fun MainActivity.warmupFeedbackNote(): View? {
         val harder = warmupLayout.level + 1
         if (score != null && score >= PASSING_SCORE && harder in practice.levels(exercise.kind)) {
             addView(
-                smallChip(tr("Try it on %1", tr(LEVEL_NAMES[harder - 1])), true) { startWarmup(exercise, harder) },
+                smallChip(tr("Try it on %1", tr(LEVEL_NAMES[harder - 1])), main = true) { startWarmup(exercise, harder) },
                 LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) },
             )
         }
@@ -112,7 +112,7 @@ internal fun MainActivity.showWarmupBar(exercise: Warmup) {
                 )
                 fun gap() = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) }
                 addView(
-                    smallChip(if (lastWarmupNote == null) tr("How did I do?") else tr("Look again"), true) { warmupFeedbackNow(exercise) },
+                    smallChip(if (lastWarmupNote == null) tr("How did I do?") else tr("Look again"), main = true) { warmupFeedbackNow(exercise) },
                     LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(16) },
                 )
                 addView(smallChip(tr("Show me how")) { lessonSheet(exercise, practice, warmupLayout.level) }, gap())
@@ -256,7 +256,7 @@ internal fun MainActivity.posesPanel(): View = column().apply {
     gapped(
         wrapRow(
             listOf(
-                smallChip(tr("Start"), true) {
+                smallChip(tr("Start"), main = true) {
                     closePanel()
                     startPoses()
                 },

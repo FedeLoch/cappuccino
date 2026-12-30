@@ -38,7 +38,7 @@ internal fun MainActivity.artworkPanel(): View = column().apply {
                             addView(
                                 ImageView(context).apply {
                                     scaleType = ImageView.ScaleType.CENTER_CROP
-                                    background = rounded(if (art.id == document.id) ACCENT else SURFACE_RAISED, 8)
+                                    background = rounded(if (art.id == document.id) SELECTED else SURFACE_RAISED, 8)
                                     setPadding(dp(2), dp(2), dp(2), dp(2))
                                     contentDescription = tr("%1 preview", art.name)
                                     thumbnails.show(store.thumbnail(art.id), cell, this)

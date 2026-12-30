@@ -8,7 +8,7 @@ import {
   editLayers, engineLayers, groupsOf, layerSlots, layers, newLayer, premultiplied, sayFull,
   setEditingMask, writeLayerPixels,
 } from "./layers.js";
-import { closePanel, gap, rerender, say, showPanel, smallChip, toolSlider } from "./panels.js";
+import { closePanel, gap, rerender, say, showPanel, mainChip, smallChip, toolSlider } from "./panels.js";
 import { app } from "./state.js";
 import { hexToRgb } from "./strokes.js";
 
@@ -253,7 +253,7 @@ function stickerPanel() {
       rerender();
     }))));
   body.append(gap(h("div", { className: "chips wrap" },
-    smallChip("Add sticker layer", true, () => makeSticker(false)),
+    mainChip("Add sticker layer", () => makeSticker(false)),
     smallChip("Save as PNG", false, () => makeSticker(true)))));
   requestAnimationFrame(() => drawStickerPreview(preview));
   return body;

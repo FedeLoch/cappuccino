@@ -393,7 +393,7 @@ for (const button of document.querySelectorAll("[data-key]")) {
 
 brushButton.addEventListener("click", () => {
   hideMoreBar();
-  if (app.brush.eraser || isTool(app.brush)) {
+  if (app.brush.eraser || isTool(app.brush) || app.selectionTool !== "none") {
     closePanel();
     selectTool(app.lastBrush);
   } else {
@@ -403,7 +403,7 @@ brushButton.addEventListener("click", () => {
 
 eraserButton.addEventListener("click", () => {
   hideMoreBar();
-  if (app.brush.eraser) {
+  if (app.brush.eraser && app.selectionTool === "none") {
     togglePanel("erasers", eraserPanel);
   } else {
     closePanel();

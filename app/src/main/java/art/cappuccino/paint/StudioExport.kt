@@ -239,7 +239,7 @@ internal fun MainActivity.showPreflight(issues: List<String>) {
                 gravity = Gravity.END
                 addView(smallChip(tr("Fix first")) { dialog.dismiss() })
                 addView(
-                    smallChip(tr("Export anyway"), true) {
+                    smallChip(tr("Export anyway"), main = true) {
                         dialog.dismiss()
                         writePrintPdf()
                     },

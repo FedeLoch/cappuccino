@@ -15,7 +15,7 @@ import { hsvToColor } from "./color.js";
 import { drawCorrections } from "./corrections.js";
 import { drawFigure, perspectiveLog } from "./guides.js";
 import { drawModel, drawPoseDots } from "./model.js";
-import { closePanel, gap, rerender, smallChip } from "./panels.js";
+import { closePanel, gap, rerender, mainChip, smallChip } from "./panels.js";
 import { drawLasso, isLassoKind, shapePreview } from "./selection.js";
 import {
   TEXT_COLOR, app, loadPreference, overlay, overlayContext, panel, savePreference, studioView,
@@ -321,7 +321,7 @@ function companionNote() {
     body.append(gap(h("div", { className: "small" }, "Idea")), h("div", { className: "note-text" }, idea.text));
     const brushKind = allBrushes().find((kind) => kind.id === idea.brushId);
     if (brushKind || idea.accentHue !== undefined) {
-      body.append(gap(h("div", { className: "chips" }, smallChip("Try it", true, () => {
+      body.append(gap(h("div", { className: "chips" }, mainChip("Try it", () => {
         if (brushKind) selectTool(brushKind);
         if (idea.accentHue !== undefined) {
           const [x, y] = placeCompanion();

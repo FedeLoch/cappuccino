@@ -11,7 +11,7 @@ import {
   activeLayer, addLayer, deleteLayer, editLayers, layerById, refreshLayers, setEditingMask,
 } from "./layers.js";
 import {
-  closePanel, gap, rerender, say, segmented, showPanel, smallChip, toolSlider,
+  closePanel, gap, rerender, say, segmented, showPanel, mainChip, smallChip, toolSlider,
 } from "./panels.js";
 import { drawOnReference } from "./sketch.js";
 import { app, loadPreference, savePreference } from "./state.js";
@@ -136,7 +136,7 @@ function scenePanel() {
       },
     }, svg(icon), h("span", {}, title))))),
     gap(h("div", { className: "scene-roll" },
-      h("button", { className: "chip on", onClick: rollScene }, svg("dice"), h("span", {}, "Roll another")),
+      h("button", { className: "chip main", onClick: rollScene }, svg("dice"), h("span", {}, "Roll another")),
       h("button", {
         className: "icon", ariaLabel: tr("Previous roll"), title: tr("Previous roll"), disabled: !sceneRolls.length,
         onClick: () => {
@@ -412,7 +412,7 @@ function placing() {
       }),
       modelShape === SCENE && smallChip("Draw on it in 3D", false, drawOnScene),
       h("span", { className: "grow" }),
-      smallChip("Done", true, () => placeModel()))),
+      mainChip("Done", () => placeModel()))),
   ];
 }
 

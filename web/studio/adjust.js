@@ -10,7 +10,7 @@ import {
   newLayer, recordStroke, refreshLayers, sayFull, setEditingMask, syncLayers,
 } from "./layers.js";
 import {
-  closePanel, gap, rerender, say, segmented, showPanel, smallChip, toolSlider,
+  closePanel, gap, rerender, say, segmented, showPanel, mainChip, smallChip, toolSlider,
 } from "./panels.js";
 import { markSelection } from "./selection.js";
 import { PAPERS, app, panel } from "./state.js";
@@ -268,7 +268,7 @@ export function adjustPanel() {
   slider("Highlights", 5, -0.5, 0.5);
   body.append(gap(h("div", { className: "chips" },
     smallChip("Cancel", false, () => closePanel()),
-    smallChip("Apply", true, () => {
+    mainChip("Apply", () => {
       app.panelKey = "";
       panel.hidden = true;
       pushAdjustment();
@@ -396,7 +396,7 @@ function filterPanel() {
     smallChip("Reset", false, () => chooseFilter(app.filter)),
     h("span", { className: "grow" }),
     smallChip("Cancel", false, () => closePanel()),
-    smallChip("Apply", true, () => {
+    mainChip("Apply", () => {
       app.panelKey = "";
       panel.hidden = true;
       stopPlacingFilter();
@@ -540,7 +540,7 @@ function adjustmentPanel() {
       closePanel();
       deleteLayer(activeLayer());
     }),
-    smallChip("Done", true, () => closePanel()))));
+    mainChip("Done", () => closePanel()))));
   return body;
 }
 

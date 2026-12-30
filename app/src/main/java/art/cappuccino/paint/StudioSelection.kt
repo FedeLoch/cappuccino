@@ -119,7 +119,7 @@ internal fun MainActivity.showSelectionBar() {
     fun button(icon: Int, name: String, on: Boolean = false, action: () -> Unit) =
         iconButton(icon, name) { action() }.apply {
             tooltipText = name
-            if (on) background = rounded(ACCENT, 18)
+            if (on) darkened().background = rounded(SELECTED, 18)
         }
     val bar = pill().apply {
         setPadding(dp(8), dp(2), dp(8), dp(2))
@@ -131,8 +131,8 @@ internal fun MainActivity.showSelectionBar() {
                 max = 100
                 progress = selectionFeather
                 contentDescription = tr("Soft edge")
-                progressTintList = ColorStateList.valueOf(ACCENT)
-                thumbTintList = ColorStateList.valueOf(ACCENT)
+                progressTintList = ColorStateList.valueOf(SELECTED)
+                thumbTintList = ColorStateList.valueOf(SELECTED)
                 onChange { value ->
                     selectionFeather = value
                     featherSelection(value * max(document.width, document.height) / FEATHER_SHARE)
@@ -180,6 +180,7 @@ internal fun MainActivity.selectWholeLayer(layer: LayerInfo) {
 }
 
 internal fun MainActivity.clearSelection() {
+    canvas.selectionTool = SelectionTool.NONE
     canvas.act { NativeEngine.clearSelection(it) }
     markSelection(false)
     closePanel()

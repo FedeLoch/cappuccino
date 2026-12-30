@@ -12,7 +12,7 @@ import { brushFilePicker, engine, tipPointer } from "../app.js";
 import { recentBrushes, selectTool } from "./bars.js";
 import { luminance } from "./color.js";
 import {
-  closePanel, gap, rerender, say, segmented, showPanel, smallChip, toolSlider,
+  closePanel, gap, rerender, say, segmented, showPanel, mainChip, smallChip, toolSlider,
 } from "./panels.js";
 import { PAPERS, TEXT_COLOR, app, loadPreference, savePreference } from "./state.js";
 import { SKETCH_PENCILS, onSketch } from "./sketch.js";
@@ -516,7 +516,7 @@ function brushEditor(source, editing) {
       });
       input.click();
     }),
-    smallChip("Save", true, async () => {
+    mainChip("Save", async () => {
       const kind = draftBrush(source, name.value, shape);
       await app.store.saveBrush(kind);
       customBrushes = [...customBrushes.filter((other) => other.id !== kind.id), kind];

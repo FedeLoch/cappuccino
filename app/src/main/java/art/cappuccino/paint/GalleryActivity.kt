@@ -110,7 +110,7 @@ class GalleryActivity : Activity() {
                 LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) },
             )
             addView(
-                chip(tr("New artwork"), true) { showNewArtwork() },
+                chip(tr("New artwork"), main = true) { showNewArtwork() },
                 LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) },
             )
         }

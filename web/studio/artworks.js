@@ -18,7 +18,7 @@ import {
 import { pngBlob, readComposite, readLayerPixels } from "./exports.js";
 import { perspectiveLog, pushGuides } from "./guides.js";
 import { engineLayers, history, layers, markMaskEditing, redo, undo } from "./layers.js";
-import { actionRow, closePanel, gap, say, smallChip } from "./panels.js";
+import { actionRow, closePanel, gap, say, mainChip, smallChip } from "./panels.js";
 import { closeReferences, restoreReferences } from "./references.js";
 import {
   AUTOSAVE_DELAY_MS, app, homeView, loadPreference, savePreference, studioView,
@@ -303,7 +303,7 @@ async function compareWithNow(version) {
       await app.store.deleteVersion(id, version.time);
       close();
     })),
-    smallChip("Open as a variation", true, async () => {
+    mainChip("Open as a variation", async () => {
       close();
       const copy = await app.store.restoreVersion(id, version.time, name).catch(() => null);
       if (copy) await openArtwork(copy); else say("Couldn't open this version");

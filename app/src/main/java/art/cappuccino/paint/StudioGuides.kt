@@ -161,7 +161,7 @@ internal fun MainActivity.figurePanel(): View = column().apply {
                 },
             )
             addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
-            addView(smallChip(tr("Done"), true) { closePanel() })
+            addView(smallChip(tr("Done"), main = true) { closePanel() })
         },
     )
 }

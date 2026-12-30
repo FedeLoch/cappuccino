@@ -47,7 +47,7 @@ internal fun MainActivity.modelPictures(sheet: Int, titles: List<String>, select
             setImageBitmap(Bitmap.createBitmap(pictures, index * width, modelBody * height, width, height))
             adjustViewBounds = true
             setPadding(dp(2), dp(3), dp(2), dp(3))
-            background = rounded(if (index == selected) ACCENT else SURFACE_RAISED, 10)
+            background = rounded(if (index == selected) SELECTED else SURFACE_RAISED, 10)
             contentDescription = tr(title)
             tooltipText = tr(title)
             pressable()
@@ -380,7 +380,7 @@ private fun MainActivity.placingControls(into: LinearLayout) = with(into) {
                 )
             }
             addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
-            addView(smallChip(tr("Done"), true) { placeModel() })
+            addView(smallChip(tr("Done"), main = true) { placeModel() })
         },
     )
 }

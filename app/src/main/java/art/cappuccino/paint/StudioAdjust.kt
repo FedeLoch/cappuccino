@@ -38,7 +38,7 @@ internal fun MainActivity.adjustPanel(): View = column().apply {
         wrapRow(
             listOf(
                 smallChip(tr("Cancel")) { closePanel() },
-                smallChip(tr("Apply"), true) {
+                smallChip(tr("Apply"), main = true) {
                     panelKey = ""
                     panel?.dismiss()
                     applyAdjustment()
@@ -100,7 +100,7 @@ internal fun MainActivity.filterPanel(): View = column().apply {
             addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
             addView(smallChip(tr("Cancel")) { closePanel() })
             addView(
-                smallChip(tr("Apply"), true) {
+                smallChip(tr("Apply"), main = true) {
                     panelKey = ""
                     panel?.dismiss()
                     stopPlacingFilter()
@@ -157,8 +157,8 @@ internal fun MainActivity.filterSlider(
             max = FILTER_STEPS
             progress = ((values[index] - slider.low) / span * FILTER_STEPS).roundToInt()
             contentDescription = tr(slider.label)
-            progressTintList = ColorStateList.valueOf(ACCENT)
-            thumbTintList = ColorStateList.valueOf(ACCENT)
+            progressTintList = ColorStateList.valueOf(SELECTED)
+            thumbTintList = ColorStateList.valueOf(SELECTED)
             onChange {
                 values[index] = slider.low + span * it / FILTER_STEPS
                 value.text = tr(filterValueText(slider, values[index]))
@@ -196,11 +196,13 @@ internal fun MainActivity.compareChip(show: (Boolean) -> Unit = { showFilter(it)
     setOnTouchListener { _, event ->
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                background = rounded(ACCENT, 14)
+                background = rounded(SELECTED, 14)
+                setTextColor(SURFACE)
                 show(false)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 background = rounded(SURFACE_RAISED, 14)
+                setTextColor(TEXT_COLOR)
                 show(true)
             }
         }
@@ -353,7 +355,7 @@ internal fun MainActivity.adjustmentPanel(): View = column().apply {
                     activeLayer()?.let(::deleteLayer)
                 },
             )
-            addView(smallChip(tr("Done"), true) { closePanel() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+            addView(smallChip(tr("Done"), main = true) { closePanel() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         },
     )
 }

@@ -265,7 +265,7 @@ class NewArtworkSheet(
                 val note = label("", 13f, COCOA)
                 summary = note
                 addView(note, LinearLayout.LayoutParams(0, -2, 1f))
-                createButton = chip(tr("Create"), true) {
+                createButton = chip(tr("Create"), main = true) {
                     size()?.let { (width, height) ->
                         dialog.dismiss()
                         create(width, height, name.trim(), project, printSetup())

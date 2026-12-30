@@ -152,7 +152,7 @@ internal fun MainActivity.referenceGrid(files: List<File>, notes: Map<String, Re
         addView(
             FrameLayout(context).apply {
                 val marked = if (pickingReferences) file.name in pickedReferences else open
-                background = rounded(if (marked) ACCENT else SURFACE, 10)
+                background = rounded(if (marked) SELECTED else SURFACE, 10)
                 setPadding(dp(3), dp(3), dp(3), dp(3))
                 addView(
                     ImageView(context).apply {

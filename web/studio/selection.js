@@ -274,7 +274,7 @@ export function markSelection(active) {
   showSelectionBar();
 }
 
-function showSelectionBar() {
+export function showSelectionBar() {
   selectionBar.hidden = !app.hasSelection;
   if (!app.hasSelection) return;
   const armed = app.selectionTool !== "none";
@@ -327,6 +327,7 @@ export function selectWholeLayer(layer) {
 }
 
 function clearSelection() {
+  app.selectionTool = "none";
   engine._cap_clear_selection();
   markSelection(false);
   queueCompose();

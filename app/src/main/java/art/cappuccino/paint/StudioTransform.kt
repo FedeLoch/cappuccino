@@ -66,7 +66,7 @@ internal fun MainActivity.beginWarp(layer: LayerInfo, drawn: IntArray) {
         setPadding(dp(14), dp(4), dp(6), dp(4))
         addView(label(tr("Drag the points to bend the layer"), 13f))
         addView(chip(tr("Cancel")) { finishWarp(keep = false) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) })
-        addView(chip(tr("Done"), true) { finishWarp(keep = true) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+        addView(chip(tr("Done"), main = true) { finishWarp(keep = true) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
     }
     warpBar = PopupWindow(bar, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
         showAtLocation(canvas, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, 0, dp(24))
@@ -275,8 +275,8 @@ internal fun MainActivity.startLiquify() {
                     SeekBar(context).apply {
                         max = 100
                         progress = (canvas.liquifyStrength * 100).roundToInt()
-                        progressTintList = ColorStateList.valueOf(ACCENT)
-                        thumbTintList = ColorStateList.valueOf(ACCENT)
+                        progressTintList = ColorStateList.valueOf(SELECTED)
+                        thumbTintList = ColorStateList.valueOf(SELECTED)
                         contentDescription = tr("Strength")
                         onChange { canvas.liquifyStrength = max(it, 5) / 100f }
                     },
@@ -284,7 +284,7 @@ internal fun MainActivity.startLiquify() {
                 )
                 addView(chip(tr("Cancel")) { finishLiquify(keep = false) })
                 addView(
-                    chip(tr("Done"), true) { finishLiquify(keep = true) },
+                    chip(tr("Done"), main = true) { finishLiquify(keep = true) },
                     LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) },
                 )
             },
@@ -323,11 +323,12 @@ internal fun MainActivity.startTransform() {
     canvas.beginTransform(layer.id)
     distorting = false
     val controls = pill().apply {
-        lateinit var distort: View
+        lateinit var distort: android.widget.TextView
         distort = chip(tr("Distort")) {
             distorting = !distorting
             distort.isSelected = distorting
-            distort.background = rounded(if (distorting) ACCENT else SURFACE_RAISED, 20)
+            distort.background = rounded(if (distorting) SELECTED else SURFACE_RAISED, 20)
+            distort.setTextColor(if (distorting) SURFACE else TEXT_COLOR)
             say(if (distorting) tr("Drag a corner to bend the layer into perspective.") else tr("Drag a corner to resize."))
         }
         addView(distort)
@@ -340,7 +341,7 @@ internal fun MainActivity.startTransform() {
         )
         addView(chip(tr("Cancel")) { finishTransform(keep = false) }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
         addView(
-            chip(tr("Done"), true) { finishTransform(keep = true) },
+            chip(tr("Done"), main = true) { finishTransform(keep = true) },
             LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) },
         )
     }
