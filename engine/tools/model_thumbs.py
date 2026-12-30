@@ -55,7 +55,7 @@ def main():
         tool = os.path.join(folder, "thumbs")
         engine = os.path.join(ROOT, "engine")
         subprocess.run(["c++", "-std=c++20", "-O2", "-I" + engine + "/src", engine + "/tools/model_thumbs.cpp"]
-                       + [f"{engine}/src/{name}.cpp" for name in ("model3d", "human", "human_data")] + ["-o", tool], check=True)
+                       + [f"{engine}/src/{name}.cpp" for name in ("model3d", "town", "people", "face", "human", "human_data")] + ["-o", tool], check=True)
         res = os.path.join(ROOT, "app/src/main/res/drawable-nodpi")
         os.makedirs(res, exist_ok=True)
         sheet(tool, os.path.join(res, "model_poses.png"),

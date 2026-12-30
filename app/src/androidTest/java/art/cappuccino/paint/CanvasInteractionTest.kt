@@ -2173,7 +2173,8 @@ class CanvasInteractionTest {
         event.recycle()
     }
 
-    private fun settle() = SystemClock.sleep(1200)
+    /** Time for the canvas to draw. A slow emulator can take more, with `-e settle 4000`. */
+    private fun settle() = SystemClock.sleep(InstrumentationRegistry.getArguments().getString("settle")?.toLong() ?: 1200)
 
     /** Whether [check] comes true within a few seconds, since a busy emulator can be slow. */
     private fun soon(check: () -> Boolean): Boolean {

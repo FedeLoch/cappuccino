@@ -281,7 +281,7 @@ Skeleton arranged(const Rest& body, const Directions& to) {
         const Vec3 upper = to.upperArm[which], lower = to.forearm[which];
         const Vec3 inChest = turn(inverse(chest), normalize(upper));
         const float lift = std::asin(std::clamp(inChest.y, -1.0f, 1.0f));
-        const Quat clavicle = chest * about({0, 0, 1}, side * (0.62f * ramp(-0.3f, 1.3f, lift) - 0.03f)) *
+        const Quat clavicle = chest * about({0, 0, 1}, side * (0.54f * ramp(-0.3f, 1.4f, lift) - 0.03f)) *
                               about({0, 1, 0}, -side * 0.35f * std::clamp(inChest.z, -0.6f, 1.0f) * ramp(-1.5f, -0.3f, lift));
         bones.hang(base + kClavicle, kChest, rest(kClavicleAt), clavicle);
         const Vec3 upperRest = rest(kElbowAt) - rest(kShoulderAt), lowerRest = rest(kWristAt) - rest(kElbowAt);
@@ -352,6 +352,51 @@ Skeleton posed(const Rest& body, const float* joints) {
     return arranged(body, to);
 }
 
+constexpr int kSkinVertices = 13380;  // Then come the eyes, which a HumanShape draws its own way.
+
+// Smooths the skin over, each point as much as [soft] says, from 0 to 1.
+void relax(std::vector<Vec3>& points, const std::vector<float>& soft, int passes) {
+    constexpr float kFirm = 0.02f;
+    std::vector<const uint16_t*> faces;
+    for (int f = 0; f < kHumanFaces; ++f) {
+        const uint16_t* q = restFaces() + f * 4;
+        if (q[0] < kSkinVertices && std::max({soft[q[0]], soft[q[1]], soft[q[2]], soft[q[3]]}) > kFirm) faces.push_back(q);
+    }
+    std::vector<Vec3> sum(kSkinVertices);
+    std::vector<float> count(kSkinVertices);
+    for (int pass = 0; pass < passes; ++pass) {
+        std::fill(sum.begin(), sum.end(), Vec3{});
+        std::fill(count.begin(), count.end(), 0.0f);
+        for (const uint16_t* q : faces) {
+            const Vec3 middle = points[q[0]] + points[q[1]] + points[q[2]] + points[q[3]];
+            for (int k = 0; k < 4; ++k) sum[q[k]] = sum[q[k]] + middle, count[q[k]] += 4.0f;
+        }
+        for (int i = 0; i < kSkinVertices; ++i) {
+            if (soft[i] > kFirm && count[i] > 0) points[i] = points[i] * (1.0f - soft[i]) + sum[i] * (soft[i] / count[i]);
+        }
+    }
+}
+
+// As an arm leaves the side, the skin of the armpit pulls tight between it and the ribs.
+void stretchArmpits(const Skeleton& bones, std::vector<Vec3>& points) {
+    std::vector<float> soft(kSkinVertices, 0.0f);
+    bool any = false;
+    for (const int side : {1, -1}) {
+        const int base = kSideBones + (side > 0 ? 0 : kBonesPerSide);
+        const float away = ramp(0.3f, 1.5f, angleOf(inverse(bones.turns[kChest]) * bones.turns[base + kUpperArm]));
+        if (away < 0.02f) continue;
+        any = true;
+        const Vec3 shoulder = bones.marker(kShoulderAt, side), arm = bones.marker(kElbowAt, side) - shoulder;
+        const float reach = length(arm);
+        const Vec3 pit = shoulder + arm * 0.3f + squared(Vec3{-1.0f * side, 0, 0}, normalize(arm)) * (reach * 0.3f);
+        for (int i = 0; i < kSkinVertices; ++i) {
+            const float far = length(bones.rest->points[i] - pit) / reach;
+            soft[i] = std::max(soft[i], away * (1.0f - ramp(0.15f, 0.55f, far)));
+        }
+    }
+    if (any) relax(points, soft, 24);
+}
+
 // Moves the rest mesh with the bones, blending turns as dual quaternions so joints keep their volume.
 std::vector<Vec3> skin(const Skeleton& bones) {
     std::array<Quat, kBones> moves;
@@ -392,9 +437,10 @@ std::vector<Vec3> skin(const Skeleton& bones) {
             if (part == kShin) shin += share;
             plain = plain + (bones.places[bone] + turn(bones.turns[bone], p - bones.rests[bone])) * share;
         }
-        const float lean = std::max(ramp(0.0f, 0.35f, shoulder) * 0.85f, std::min(thigh, shin) * 1.1f);
+        const float lean = std::max(ramp(0.0f, 0.35f, shoulder) * 0.35f, std::min(thigh, shin) * 1.1f);
         out[i] = out[i] * (1.0f - lean) + plain * lean;
     }
+    stretchArmpits(bones, out);
     return out;
 }
 
@@ -504,8 +550,6 @@ HumanMesh finish(const std::vector<Vec3>& points, const std::vector<Quad>& faces
     for (Vec3& n : mesh.normals) n = normalize(n);
     return mesh;
 }
-
-constexpr int kSkinVertices = 13380;  // Then come the eyes, which a HumanShape draws its own way.
 
 HumanShape::Part partOf(int bone) {
     using H = HumanShape;
@@ -634,10 +678,16 @@ void plant(const Skeleton& bones, float share, Directions& to) {
     }
 }
 
-// Where a part got shorter its bumps crowd together, so the skin there is smoothed over.
-void settle(std::vector<Vec3>& points, const HumanShape& shape) {
+// Where a part got shorter its bumps crowd together, so the skin there is smoothed over. So is the
+// middle when the ribs and the waist grew apart, or the ribs would end in a ledge.
+void settle(Rest& rest, const HumanShape& shape) {
+    std::vector<Vec3>& points = rest.points;
+    const HumanShape::Size ribs = shape.parts[HumanShape::kChestPart], waist = shape.parts[HumanShape::kWaist];
+    const float apart = std::max(std::fabs(std::log(ribs.wide / waist.wide)), std::fabs(std::log(ribs.deep / waist.deep)));
+    const float ledge = ramp(0.08f, 0.45f, apart), edge = rest.markers[kSpineHigh].y;
+    const float tall = rest.markers[kNeckAt].y - edge;
     const uint8_t* weights = restWeights();
-    std::vector<float> soft(kSkinVertices, 0.0f);
+    std::vector<float> soft(kSkinVertices, 0.0f), middle(kSkinVertices, 0.0f);
     bool any = false;
     for (int i = 0; i < kSkinVertices; ++i) {
         const uint8_t* w = weights + i * 8;
@@ -648,25 +698,14 @@ void settle(std::vector<Vec3>& points, const HumanShape& shape) {
             const float much = std::clamp((std::max(size.wide, size.deep) / size.length - 1.12f) * 1.3f, 0.0f, 0.85f);
             soft[i] += much * w[k + 4] / 255.0f;
         }
+        if (ledge > 0.0f && w[0] <= kChest) {
+            const float y = (points[i].y - edge) / (tall * 0.42f);
+            middle[i] = 0.95f * ledge * std::exp(-y * y);
+        }
         any = any || soft[i] > 0.02f;
     }
-    if (!any) return;
-    const uint16_t* faces = restFaces();
-    std::vector<Vec3> sum(kSkinVertices);
-    std::vector<float> count(kSkinVertices);
-    for (int pass = 0; pass < 10; ++pass) {
-        std::fill(sum.begin(), sum.end(), Vec3{});
-        std::fill(count.begin(), count.end(), 0.0f);
-        for (int f = 0; f < kHumanFaces; ++f) {
-            const uint16_t* q = faces + f * 4;
-            if (q[0] >= kSkinVertices) continue;
-            const Vec3 middle = points[q[0]] + points[q[1]] + points[q[2]] + points[q[3]];
-            for (int k = 0; k < 4; ++k) sum[q[k]] = sum[q[k]] + middle, count[q[k]] += 4.0f;
-        }
-        for (int i = 0; i < kSkinVertices; ++i) {
-            if (soft[i] > 0.02f && count[i] > 0) points[i] = points[i] * (1.0f - soft[i]) + sum[i] * (soft[i] / count[i]);
-        }
-    }
+    if (any) relax(points, soft, 10);
+    if (ledge > 0.0f) relax(points, middle, 40);
 }
 
 void makePerson(const HumanShape& shape, const HumanPose& pose, Rest& rest, Person& person) {
@@ -676,7 +715,7 @@ void makePerson(const HumanShape& shape, const HumanPose& pose, Rest& rest, Pers
     for (int i = 0; i < kHumanMarkers; ++i) rest.markers[i] = rest.markers[i] * (1.0f - shape.man) + man.markers[i] * shape.man;
     person.worn = shapeFace(rest.points, restFaces(), kHumanFaces, kSkinVertices, shape, person.tones);
     reshape(rest, shape, person.worn.positions);
-    settle(rest.points, shape);
+    settle(rest, shape);
     const auto turned = [](const HumanPose::Turn& t) {
         return about({0, 1, 0}, t.yaw) * about({0, 0, 1}, t.roll) * about({1, 0, 0}, t.lean);
     };

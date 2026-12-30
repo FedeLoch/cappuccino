@@ -2,7 +2,7 @@
 // Run it from the repository's folder. Text is in Georgia, which macOS has.
 import AppKit
 
-let cream = "#F6EFE3", espresso = "#2A1D16", cocoa = "#6B4226", accent = "#D85A30", gold = "#FAC775"
+let cream = "#F1EFE8", espresso = "#2A1D16", cocoa = "#6B4226", accent = "#D85A30", gold = "#FAC775"
 let dropPath = "M0,-50C0,-50 -34,-8 -34,14C-34,36 -18,46 0,46C18,46 34,36 34,14C34,-8 0,-50 0,-50Z"
 
 /// The coffee drop, as in web/companion.js, 100 units tall around its middle.
@@ -31,7 +31,8 @@ func text(_ words: String, _ x: Double, _ y: Double, _ size: Double, _ color: St
     "<text x='\(x)' y='\(y)' font-family='Georgia' font-size='\(size)' fill='\(color)' text-anchor='\(anchor)'>\(words)</text>"
 }
 
-struct Shot { var file: String; var frame: CGRect }
+/// A picture on a card. A bare one has no frame or shadow, for renders that share the card's background.
+struct Shot { var file: String; var frame: CGRect; var bare = false }
 
 func card(_ file: String, _ width: Int, _ height: Int, background: String = cream, shots: [Shot] = [], _ body: String) {
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -49,6 +50,11 @@ func card(_ file: String, _ width: Int, _ height: Int, background: String = crea
     for shot in shots {
         let image = NSBitmapImageRep(data: try! Data(contentsOf: URL(fileURLWithPath: shot.file)))!.cgImage!
         let place = CGRect(x: shot.frame.minX, y: CGFloat(height) - shot.frame.maxY, width: shot.frame.width, height: shot.frame.height)
+        if shot.bare {
+            context.interpolationQuality = .high
+            context.draw(image, in: place)
+            continue
+        }
         let rounded = CGPath(roundedRect: place, cornerWidth: 22, cornerHeight: 22, transform: nil)
         context.saveGState()
         context.setShadow(offset: CGSize(width: 0, height: -14), blur: 40, color: CGColor(red: 0.16, green: 0.11, blue: 0.09, alpha: 0.35))
@@ -102,10 +108,47 @@ card("marketing/carousel-3-canvas.png", 1080, 1350, shots: [Shot(file: lake, fra
      text("It points right at the canvas", 540, 210, 70) + text("One tap and you can act on it", 540, 295, 44, cocoa) + text("Real screen from Cappuccino", 540, 1130, 34, cocoa))
 let hands = [420.0, 560.0].map { "<ellipse cx='680' cy='\($0 + 20)' rx='30' ry='20' fill='\(cocoa)' stroke='#4A2C1A' stroke-width='5'/>" }.joined()
 card("marketing/carousel-4-hide.png", 1080, 1350,
-     drop(770, 490, 3.9) + "<rect x='110' y='420' width='570' height='190' rx='95' fill='#E9DDCB'/>"
+     drop(770, 490, 3.9) + "<rect x='110' y='420' width='570' height='190' rx='95' fill='#E3E0D6'/>"
         + (0..<4).map { "<circle cx='\(215 + $0 * 115)' cy='515' r='32' fill='none' stroke='\(cocoa)' stroke-width='10'/>" }.joined()
         + hands + text("Need some quiet?", 540, 980, 78) + text("It hides and peeks until you call it back", 540, 1070, 42, cocoa))
 card("marketing/story-new-friend.png", 1080, 1920,
      steam(540, 520, 2.6) + drop(540, 880, 6, happy: true)
         + "<path d='M850,590c-40,-28 -46,-62 -18,-68c12,-2 18,8 18,14c0,-6 6,-16 18,-14c28,6 22,40 -18,68Z' fill='\(accent)'/>"
         + text("Your drawing app", 540, 1370, 80) + text("just got a friend", 540, 1470, 80) + text("Cappuccino · Free · No ads", 540, 1590, 42, cocoa))
+
+// The launch campaign: an ad for an app with no ads, and a roll everyone draws.
+let foam = cream, ink = "#2C2C2A"
+
+/// The ink blot, as BLOT in web/companion.js, dripping from under its outline.
+func blot(_ x: Double, _ y: Double, _ scale: Double, drips: Bool = true) -> String {
+    let dripping = """
+    <path d='M-24,30C-22,44 -21,50 -21,57a5.5,5.5 0 0 0 11,0C-10,50 -9,46 -6,38Z' fill='\(ink)'/>
+    <path d='M4,38C7,42 8,44 8,47a4,4 0 0 0 8,0C16,44 17,41 20,34Z' fill='\(ink)'/>
+    <path d='M12,62C12,62 7.5,69 7.5,72.5a4.5,4.5 0 0 0 9,0C16.500,69 12,62 12,62Z' fill='\(ink)'/>
+    <ellipse cx='0' cy='98' rx='34' ry='5.500' fill='\(ink)'/>
+    """
+    return """
+    <g transform='translate(\(x) \(y)) scale(\(scale))'>
+      \(drips ? dripping : "")
+      <path d='M0,-42C24,-48 36,-28 40,-10C50,8 42,30 22,36C8,48 -18,46 -30,34C-50,30 -54,0 -40,-14C-38,-34 -18,-44 0,-42Z' fill='\(ink)'/>
+      <circle cx='46' cy='-34' r='5' fill='\(ink)'/><circle cx='-48' cy='38' r='4' fill='\(ink)'/><circle cx='39' cy='-47' r='4' fill='\(gold)'/>
+      <circle cx='-13' cy='2' r='4.5' fill='#F1EFE8'/><circle cx='13' cy='2' r='4.5' fill='#F1EFE8'/>
+      <path d='M-6.5,15.750A7.5,7.5 0 0 0 6.5,15.750' fill='none' stroke='#F1EFE8' stroke-width='3.500' stroke-linecap='round'/>
+    </g>
+    """
+}
+let about = "Cappuccino · a free drawing app"
+card("marketing/campaign-no-ads.png", 1080, 1350, background: foam,
+     text("This is an ad", 90, 210, 108, espresso, "start") + text("for an app", 90, 330, 108, espresso, "start") + text("with no ads.", 90, 450, 108, accent, "start")
+        + blot(540, 800, 3.7) + text(about, 540, 1280, 38, cocoa))
+card("marketing/campaign-no-ads-story.png", 1080, 1920, background: foam,
+     text("This is an ad", 90, 400, 108, espresso, "start") + text("for an app", 90, 520, 108, espresso, "start") + text("with no ads.", 90, 640, 108, accent, "start")
+        + blot(540, 1060, 4.2) + text(about, 540, 1600, 38, cocoa))
+card("marketing/campaign-dice.png", 1080, 1350, background: foam, shots: [Shot(file: "docs/assets/rolls/house-leaning.jpg", frame: CGRect(x: 70, y: 340, width: 940, height: 940), bare: true)],
+     text("Blank page?", 540, 200, 108) + text("Roll the dice.", 540, 325, 108, accent) + text(about, 540, 1290, 38, cocoa))
+let rolls = [("house-leaning", "The house that leans"), ("person-leap", "The leap"), ("nature-islands", "The islands in the air"), ("city-crystal", "The crystal city")]
+for (index, roll) in rolls.enumerated() {
+    card("marketing/campaign-roll-\(index + 1).png", 1080, 1350, background: foam, shots: [Shot(file: "docs/assets/rolls/\(roll.0).jpg", frame: CGRect(x: 90, y: 270, width: 900, height: 900), bare: true)],
+         text("Roll \(index + 1)", 90, 130, 38, accent, "start") + text(roll.1, 90, 225, 84, espresso, "start")
+            + text("Same roll. Your drawing.", 90, 1240, 52, espresso, "start") + text("#CappuccinoRoll", 90, 1300, 36, cocoa, "start") + blot(930, 1225, 0.95, drips: false))
+}

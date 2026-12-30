@@ -84,6 +84,8 @@ static const char* kMarkers[] = {
     "l-upper-leg", "l-knee", "l-ankle", "l-foot-1", "l-foot-2",
 };
 
+constexpr double kPit = 0.8;  // How much of the arm's hold on the armpit goes to the ribs.
+
 struct Bone {
     V from, to;
     double radius;
@@ -225,6 +227,24 @@ int main(int argc, char** argv) {
                 for (int n : around[i]) sum += w[n];
                 w[i] = static_cast<float>(sum / (hold[i] + around[i].size()));
             }
+        }
+    }
+    // The hollow of the armpit is as near to the arm as to the ribs, but it stays with the ribs. If it
+    // went up with the arm, it would spread into a wing.
+    for (int b = 0; b + 1 < boneCount; ++b) {
+        if (b == 0 || bones[b - 1].radius != -2 || bones[b].radius > 0.6) continue;
+        const V along = (bones[b].to - bones[b].from) * (1 / len(bones[b].to - bones[b].from));
+        const V in = V{-bones[b].side * 1.0, 0, 0} - along * dot(V{-bones[b].side * 1.0, 0, 0}, along);
+        const auto ease = [](double low, double high, double v) {
+            const double t = std::clamp((v - low) / (high - low), 0.0, 1.0);
+            return t * t * (3 - 2 * t);
+        };
+        for (int i = 0; i < bodyCount; ++i) {
+            const V d = mean[i] - bones[b].from;
+            const double under = dot(d, in) / len(in), down = dot(d, along);
+            const double share = kPit * ease(-0.25, 0.6, under) * (1 - ease(0.55, 1.6, down));
+            weight[2][i] += static_cast<float>(weight[b][i] * share);
+            weight[b][i] *= static_cast<float>(1 - share);
         }
     }
     // The upper arm, forearm, and thigh twist gradually along their length.

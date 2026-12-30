@@ -24,7 +24,7 @@ export const SKETCHBOOK_COLORS = [
   ["#D85A30", "#993C1D"], ["#1D9E75", "#0F6E56"], ["#534AB7", "#3C3489"],
   ["#BA7517", "#854F0B"], ["#D4537E", "#993556"], ["#378ADD", "#185FA5"],
 ];
-const OAT = "#E9DDCB";
+const OAT = "#E3E0D6";
 const COCOA = "#6B4226";
 const ESPRESSO = "#2A1D16";
 import { BOOK_PAPERS, BOOK_TRIMS, pixelHeight, pixelWidth, printSetup, spineWidth } from "./print.js";

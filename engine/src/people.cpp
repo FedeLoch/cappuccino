@@ -79,6 +79,10 @@ HumanShape rollBody(const Dice& dice) {
     put(HumanShape::kHips, torso, hips * (1.0f + 0.45f * full - 0.2f * lean), mix(1.0f, hips, 0.7f) * (1.0f + 0.5f * full - 0.2f * lean));
     put(HumanShape::kWaist, torso, waist * thick, mix(1.0f, waist, 0.8f) * thick);
     put(HumanShape::kChestPart, torso, chest * (1.0f + 0.4f * full - 0.22f * lean), deep * (1.0f + 0.5f * full - 0.24f * lean));
+    // However far they go, the ribs flow into the waist.
+    HumanShape::Size& middle = shape.parts[HumanShape::kWaist];
+    middle.wide = std::max(middle.wide, shape.parts[HumanShape::kChestPart].wide * 0.74f);
+    middle.deep = std::max(middle.deep, shape.parts[HumanShape::kChestPart].deep * 0.74f);
     const float neckWide = factor(&Build::neckWide, 0.06f) * (1.0f + 0.45f * full - 0.2f * lean);
     put(HumanShape::kNeckPart, factor(&Build::neck, 0.12f), neckWide, neckWide);
     put(HumanShape::kHeadPart, head, head, head);

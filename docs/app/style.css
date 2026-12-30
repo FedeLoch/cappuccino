@@ -132,7 +132,7 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
   width: 112px;
   height: 134px;
   border-radius: 16px;
-  background: #F4E9D8;
+  background: #FBFAF6;
   color: #6B4226;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -342,8 +342,8 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
 /* --- Home screen, as GalleryActivity ---------------------------------------------------------- */
 
 :root {
-  --cream: #F6EFE3;
-  --oat: #E9DDCB;
+  --cream: #F1EFE8;
+  --oat: #E3E0D6;
   --espresso: #2A1D16;
   --cocoa: #6B4226;
   --roast: #3A291F;
@@ -420,17 +420,17 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
   inset: auto 0 0;
   padding: 40px 18px 14px;
   background: linear-gradient(to top, rgba(42, 29, 22, 0.9), rgba(42, 29, 22, 0.6) 50%, transparent);
-  color: #D8C4AC;
+  color: #C9C6BB;
   font-size: 12px;
 }
-.continue-label .serif { font-size: 22px; color: #F4E9D8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.continue-label .serif { font-size: 22px; color: #FBFAF6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .continue.first {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  background: #F4E9D8;
+  background: #FBFAF6;
   color: var(--cocoa);
   font-size: 14px;
 }
@@ -448,7 +448,7 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
   gap: 12px;
   padding: 8px 12px 8px 14px;
   border-radius: 14px;
-  background: #F4E9D8;
+  background: #FBFAF6;
   text-align: left;
 }
 .practice-icon { flex: none; width: 44px; height: 44px; border-radius: 22px; background: var(--oat); display: grid; place-items: center; }
@@ -758,7 +758,7 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
 }
 .warmup-title { margin-top: 7px; font-size: 13px; color: var(--espresso); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dots { display: flex; gap: 4px; margin-top: 5px; }
-.dots i { width: 6px; height: 6px; border-radius: 3px; background: #D0BCA6; }
+.dots i { width: 6px; height: 6px; border-radius: 3px; background: #C2BEB2; }
 .dots i.on { background: var(--accent); }
 
 .lesson { padding: 24px 24px 20px; }
@@ -1098,7 +1098,7 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
 /* Focus mode's way back, and the canvas size anchor. */
 .focus-tab { position: fixed; top: 12px; right: 12px; z-index: 6; opacity: 0.6; background: var(--surface); border-radius: 24px; }
 .anchor-grid { display: grid; grid-template-columns: repeat(3, 40px); gap: 4px; }
-.anchor { height: 36px; border-radius: 8px; background: #E9DDCB; color: #6B4226; }
+.anchor { height: 36px; border-radius: 8px; background: #E3E0D6; color: #6B4226; }
 .anchor.on { background: var(--accent); color: #FFFFFF; }
 
 .filter-layer { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

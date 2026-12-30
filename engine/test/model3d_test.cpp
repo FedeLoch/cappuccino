@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "human.h"
 #include "model3d.h"
 
 using namespace cappuccino;
@@ -270,7 +271,30 @@ void testPeopleStandAndKeep() {
     }
 }
 
+// With the arms up, the side of the body rises to them in a slope, not out in a wing.
+static void testRaisedArmsLeaveTheRibs() {
+    for (const float man : {0.0f, 1.0f}) {
+        HumanShape shape;
+        shape.man = man;
+        HumanPose pose;
+        for (int side = 0; side < 2; ++side) {
+            pose.upperArm[side] = pose.forearm[side] = {std::cos(1.05f), std::sin(1.05f), 0};
+            pose.thigh[side] = pose.shin[side] = {0.08f, -1, 0};
+        }
+        const HumanMesh mesh = humanPerson(shape, pose, false);
+        float low = 1e9f, crown = -1e9f, wide = 0.0f;
+        for (const Vec3 p : mesh.positions) low = std::min(low, p.y);
+        for (const Vec3 p : mesh.positions) if (std::fabs(p.x) < 0.3f) crown = std::max(crown, p.y);
+        const float tall = crown - low;
+        for (const Vec3 p : mesh.positions) {
+            if (std::fabs(p.y - low - tall * 0.74f) < tall * 0.01f) wide = std::max(wide, std::fabs(p.x) / tall);
+        }
+        assert(wide > 0.08f && wide < 0.118f);
+    }
+}
+
 int main() {
+    testRaisedArmsLeaveTheRibs();
     testPeopleStandAndKeep();
     testScenesAreWholeAndRepeat();
     testDraggedJointsFollowTheFinger();
