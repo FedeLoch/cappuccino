@@ -71,8 +71,26 @@
   @keyframes bob { 0%, 100% { transform: translateY(0) scale(1, 1); } 50% { transform: translateY(-8px) scale(1.01, 0.99); } }
   @keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
 
-  .blot3d { display: block; width: 100%; aspect-ratio: 1; cursor: grab; touch-action: pan-y; }
-  .blot3d:active { cursor: grabbing; }
+  .friend { position: relative; width: min(400px, 78vw); aspect-ratio: 120 / 142; margin: 0 auto; }
+  .friend canvas { position: absolute; top: 0; left: 0; width: 100%; aspect-ratio: 1; cursor: pointer; }
+  .friend svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: #2c2c2a; }
+  .friend .drip { transform: translate(-10px, 24px); animation: drip 5.6s infinite; }
+  .friend .drip.late { transform: translate(9px, 22px); animation: drip-late 5.6s 2.8s infinite both; }
+  .friend .puddle { transform-origin: 0 72px; animation: ripple 2.8s 2.75s infinite; }
+  /* A drop swells under the blot, lets go, and sinks into the puddle. */
+  @keyframes drip {
+    0% { transform: translate(-10px, 24px); opacity: 1; }
+    58% { transform: translate(-10px, 41px); opacity: 1; animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.6); }
+    70% { transform: translate(-10px, 88px); opacity: 1; animation-timing-function: step-start; }
+    100% { transform: translate(-10px, 88px); opacity: 0; }
+  }
+  @keyframes drip-late {
+    0% { transform: translate(9px, 22px); opacity: 1; }
+    58% { transform: translate(9px, 41px); opacity: 1; animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.6); }
+    70% { transform: translate(9px, 88px); opacity: 1; animation-timing-function: step-start; }
+    100% { transform: translate(9px, 88px); opacity: 0; }
+  }
+  @keyframes ripple { 0%, 36%, 100% { transform: scale(1, 1); } 44% { transform: scale(1.05, 1.12); } 56% { transform: scale(0.99, 0.97); } }
 
   section { padding: 88px 0; }
   .eyebrow { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); font-weight: 500; margin-bottom: 14px; }
@@ -137,7 +155,7 @@
   @media (max-width: 860px) {
     .hero, .meet, .roll, .promise { grid-template-columns: 1fr; }
     .hero { padding-top: 16px; text-align: left; }
-    .hero .blot3d { max-width: 420px; margin: 0 auto; }
+    .friend { width: min(300px, 70vw); }
     .grid { grid-template-columns: 1fr 1fr; }
     .promise { padding: 36px 28px; }
     .coffee { grid-template-columns: 1fr; gap: 20px; }
@@ -149,7 +167,7 @@
     nav .links a.optional { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .bob, .eyes, .steam { animation: none; }
+    .bob, .eyes, .steam, .friend .drip, .friend .puddle { animation: none; }
   }
 </style>
 </head>
@@ -177,7 +195,17 @@
       </div>
       <div class="tags"><span>Free</span><span>No ads</span><span>No accounts</span><span>No tracking</span></div>
     </div>
-    <canvas class="blot3d" id="blot" role="img" aria-label="The ink blot companion in 3D, dripping into a small puddle. Drag to turn it."></canvas>
+    <div class="friend">
+      <svg viewBox="-60 -60 120 142" aria-hidden="true">
+        <path class="puddle" d="M-30,72C-28,67 -12,66.5 2,67C18,67.5 32,69 32,72.5C32,76 16,78 0,77.5C-16,77.5 -31,76 -30,72Z"/>
+        <clipPath id="above"><rect x="-60" y="-60" width="120" height="132"/></clipPath>
+        <g clip-path="url(#above)">
+          <path class="drip" d="M0,-15C1.5,-8 5,-5 5,0a5,5 0 0 1 -10,0C-5,-5 -1.5,-8 0,-15Z"/>
+          <path class="drip late" d="M0,-12C1,-7 3.6,-4 3.6,0a3.6,3.6 0 0 1 -7.2,0C-3.6,-4 -1,-7 0,-12Z"/>
+        </g>
+      </svg>
+      <canvas id="blot" role="img" aria-label="The ink blot companion, dripping into a small puddle"></canvas>
+    </div>
   </div>
 </header>
 
@@ -328,8 +356,16 @@
 </footer>
 
 <script type="module">
-  import { startBlot } from "./assets/blot.js";
-  startBlot(document.getElementById("blot"));
+  // The app's own ink blot, which looks at your pointer and hops when you tap it.
+  import { Companion } from "./app/companion.js";
+  const canvas = document.getElementById("blot");
+  const blot = new Companion(canvas, { look: "INK_BLOT", outline: "#2C2C2A" });
+  new ResizeObserver(() => blot.resize()).observe(canvas);
+  addEventListener("pointermove", (event) => {
+    const box = canvas.getBoundingClientRect();
+    blot.glance(event.clientX - box.x - box.width / 2, event.clientY - box.y - box.height / 2);
+  });
+  canvas.addEventListener("click", () => blot.cheer());
 </script>
 
 <script type="module">
