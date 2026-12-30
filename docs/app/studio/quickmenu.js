@@ -164,6 +164,7 @@ export function layerRow(layer) {
   }, layer.mask ? `◐ ${layer.name}` : layer.name,
   // A quiet second line sums up the layer, so you don't have to open it to know.
   detail ? h("span", { className: "layer-blend" }, detail) : null),
+  layer.sketch && h("span", { className: "layer-cube", ariaLabel: "3D layer", innerHTML: ICONS.cube }),
   // The lock sits with the layer's tools, and shows here only while it's on.
   layer.alphaLock && h("button", {
     className: "icon", ariaLabel: "Lock transparency", innerHTML: ICONS.lock,

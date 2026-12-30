@@ -144,7 +144,7 @@ internal fun MainActivity.showCopyMenu(x: Float, y: Float) {
 
 /** Copies the selection, or the whole layer, into the clipboard, then runs [then] if it held anything. */
 internal fun MainActivity.copyPixels(cut: Boolean, merged: Boolean, then: () -> Unit = {}) {
-    if (!merged && onAdjustment()) return
+    if (!merged && onAdjustment(strokesToo = !cut)) return
     canvas.act { engine ->
         val copied = NativeEngine.copyToClipboard(engine, cut, merged)
         runOnUiThread {

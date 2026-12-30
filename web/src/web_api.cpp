@@ -43,6 +43,7 @@ int canvasHeight = 1;
 // The 3D drawing aid, and the pixels of its last preview.
 cappuccino::ModelScene modelScene;
 std::vector<uint8_t> modelPixels;
+std::vector<uint8_t> sketchBytes;
 
 // A view from cap_points(): yaw, pitch, lens, center x, center y, size, light direction, light
 // height, and style, as ModelView in model3d.h.
@@ -352,6 +353,54 @@ EMSCRIPTEN_KEEPALIVE void cap_set_symmetry(int mode, float x, float y) {
     }
     renderer->setSymmetry(mode, x, y);
 }
+
+// 3D layers, as the sketch functions in jni.cpp.
+EMSCRIPTEN_KEEPALIVE void cap_make_sketch(int id) { renderer->makeSketch(id); }
+EMSCRIPTEN_KEEPALIVE void cap_flatten_sketch(int id) { renderer->flattenSketch(id); }
+// The saved strokes of a 3D layer, sized by cap_sketch_size().
+EMSCRIPTEN_KEEPALIVE uint8_t* cap_read_sketch(int id) {
+    sketchBytes = renderer->readSketch(id);
+    return sketchBytes.data();
+}
+EMSCRIPTEN_KEEPALIVE int cap_sketch_size() { return static_cast<int>(sketchBytes.size()); }
+EMSCRIPTEN_KEEPALIVE int cap_write_sketch(int id, const uint8_t* bytes, int size) {
+    return renderer->writeSketch(id, bytes, static_cast<size_t>(size)) ? 1 : 0;
+}
+EMSCRIPTEN_KEEPALIVE void cap_set_sketch_view(float yaw, float pitch) { renderer->setSketchView(yaw, pitch); }
+EMSCRIPTEN_KEEPALIVE float cap_sketch_yaw() { return renderer->sketchView().yaw; }
+EMSCRIPTEN_KEEPALIVE float cap_sketch_pitch() { return renderer->sketchView().pitch; }
+EMSCRIPTEN_KEEPALIVE void cap_turn_sketch(float yaw, float pitch) { renderer->turnSketch(yaw, pitch); }
+EMSCRIPTEN_KEEPALIVE void cap_settle_sketches() { renderer->settleSketches(); }
+EMSCRIPTEN_KEEPALIVE void cap_set_sketch_surface(int shape) {
+    if (shape < static_cast<int>(cappuccino::SketchShape::kFigure)) return renderer->setSketchSurface(shape);
+    // The same body and pose as the 3D aid, without changing it.
+    cappuccino::ModelScene scene = modelScene;
+    const auto kind = static_cast<cappuccino::SketchShape>(shape);
+    scene.setShape(kind == cappuccino::SketchShape::kHead ? cappuccino::ModelShape::kHead : cappuccino::ModelShape::kFigure);
+    std::vector<cappuccino::Vec3> places, normals;
+    std::vector<uint32_t> triangles;
+    scene.surface(places, normals, triangles);
+    renderer->setSketchModel(kind, places, normals, triangles);
+}
+EMSCRIPTEN_KEEPALIVE int cap_sketch_surface() { return renderer->sketchSurface(); }
+EMSCRIPTEN_KEEPALIVE void cap_set_sketch_guide(float handle) { renderer->setSketchGuide(handle); }
+EMSCRIPTEN_KEEPALIVE void cap_sketch_down(int pencil, float diameter, float red, float green, float blue, int paper,
+                                          float paperDepth, float paperScale, float rough, int erase, int draws, float x,
+                                          float y, float pressure, float reach) {
+    cappuccino::SketchStroke fresh;
+    fresh.pencil = static_cast<cappuccino::SketchPencil>(pencil);
+    fresh.color[0] = red;
+    fresh.color[1] = green;
+    fresh.color[2] = blue;
+    fresh.paper = static_cast<uint32_t>(paper);
+    fresh.paperDepth = paperDepth;
+    fresh.paperScale = paperScale;
+    fresh.rough = rough;
+    renderer->sketchDown(fresh, diameter, erase != 0, draws != 0, x, y, pressure, reach);
+}
+EMSCRIPTEN_KEEPALIVE void cap_sketch_move(float x, float y, float pressure) { renderer->sketchMove(x, y, pressure); }
+EMSCRIPTEN_KEEPALIVE int cap_sketch_up() { return static_cast<int>(renderer->sketchUp()); }
+EMSCRIPTEN_KEEPALIVE void cap_sketch_cancel() { renderer->sketchCancel(); }
 
 // The 3D drawing aid, as the model functions in jni.cpp.
 EMSCRIPTEN_KEEPALIVE void cap_model_shape(int shape) { modelScene.setShape(static_cast<cappuccino::ModelShape>(shape)); }

@@ -1,6 +1,7 @@
 // The two toolbars and the sliders.
 
 import ICONS from "../icons.js";
+import { followLayer, lastPencil, onSketch, rememberPencil } from "./sketch.js";
 import { BRUSH_FAMILIES, ERASERS, TOOLS, isTool } from "../brushes.js";
 import { drawHands } from "../companion.js";
 import { h, toUi, viewHeight } from "../ui.js";
@@ -203,10 +204,20 @@ export function landDrop(cancelled) {
 }
 
 export function selectTool(kind) {
+  // On a 3D layer only its pencils and the erasers work.
+  if (app.doc && onSketch() && kind.sketch === undefined && !kind.eraser) {
+    if (isTool(kind)) {
+      say("That works on paint. Convert this 3D layer to 2D first, from Layers.");
+      return;
+    }
+    app.lastBrush = kind;
+    kind = lastPencil();
+  }
   app.brush = kind;
   if (kind.mode === "clone") showCloneRing();
   else hideCloneRing();
   if (kind.eraser) app.lastEraser = kind;
+  else if (kind.sketch !== undefined) rememberPencil(kind);
   else if (!isTool(kind)) {
     app.lastBrush = kind;
     rememberBrush(kind);
@@ -373,6 +384,7 @@ export function toggleInterface() {
   hideBrushCard();
   closePanel();
   for (const element of chrome) element.hidden = app.interfaceHidden;
+  followLayer();
   focusTab.hidden = !app.interfaceHidden;
   showCompanionState();
   showWarmupBar();
@@ -386,6 +398,7 @@ export function fadeChrome(opacity) {
   app.smallView?.setDrawing(opacity < 1);
   for (const element of chrome) element.style.opacity = String(opacity);
   warmupBar.style.opacity = String(opacity);
+  document.getElementById("sketch-bar").style.opacity = String(opacity);
   animationBar.style.opacity = String(opacity);
   peekCanvas.style.opacity = String(opacity);
   handsCanvas.style.opacity = String(opacity);

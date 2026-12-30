@@ -289,7 +289,12 @@ internal fun MainActivity.chooseAdjustment(kind: FilterKind) {
 }
 
 /** True, with a word about it, when the active layer has no paint of its own to work on. */
-internal fun MainActivity.onAdjustment(): Boolean {
+internal fun MainActivity.onAdjustment(strokesToo: Boolean = false): Boolean {
+    // 3D layers hold strokes, so tools that change paint don't apply.
+    if (activeLayer()?.sketch == true && !editingMask && !strokesToo) {
+        say(tr("That works on paint. Convert this 3D layer to 2D first, from Layers."), long = true)
+        return true
+    }
     if (activeLayer()?.adjust == null) return false
     say(tr("This layer only changes color. Pick a layer with paint first."))
     return true
@@ -355,6 +360,7 @@ internal fun MainActivity.adjustmentPanel(): View = column().apply {
 
 internal fun MainActivity.openFilters() {
     if (activeLayer()?.adjust != null) return openAdjustment()
+    if (onAdjustment()) return
     setEditingMask(false)
     closePanel()
     chooseFilter(filter)

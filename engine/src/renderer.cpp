@@ -901,6 +901,115 @@ void main() {
     fragColor = vec4(vec3(value), 1.0);
 })";
 
+constexpr int kSketchTile = 1024;
+// The first look at a 3D layer, turned a little so its sheet shows it stands in space.
+constexpr float kSketchYaw = -0.42f;
+constexpr float kSketchPitch = 0.26f;
+
+constexpr char kSketchVertex[] = R"(#version 300 es
+layout(location = 0) in vec3 aPlace;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec3 aUv;
+layout(location = 3) in vec4 aColor;
+layout(location = 4) in vec4 aKind;
+layout(location = 5) in vec4 aSurface;
+uniform mat3 uTurn;
+uniform vec4 uPlace;
+uniform vec4 uTile;
+uniform float uRaise;
+out vec3 vNormal;
+out vec3 vEye;
+out vec2 vUv;
+out vec4 vColor;
+out float vAcross;
+flat out float vKind;
+flat out vec4 vSurface;
+void main() {
+    vec3 at = uTurn * aPlace;
+    float w = (uPlace.w - at.z) / uPlace.w;
+    vec2 canvas = uPlace.xy * w + vec2(at.x, -at.y) * uPlace.z;
+    // Depth runs evenly with distance, and lines take it from their middle.
+    float depth = (uTurn * (aPlace - aNormal * aUv.z)).z + uRaise;
+    gl_Position = vec4((canvas - uTile.xy * w) * uTile.zw - w, -depth / 9.0 * w, w);
+    vNormal = uTurn * aNormal;
+    vEye = vec3(-at.xy, uPlace.w - at.z);
+    vUv = aUv.xy;
+    vColor = aColor;
+    vAcross = aKind.y * 2.0 - 1.0;
+    vKind = floor(aKind.x * 255.0 + 0.5);
+    vSurface = aSurface;
+})";
+
+constexpr char kSketchFragment[] = R"(#version 300 es
+precision highp float;
+in vec3 vNormal;
+in vec3 vEye;
+in vec2 vUv;
+in vec4 vColor;
+in float vAcross;
+flat in float vKind;
+flat in vec4 vSurface;
+uniform sampler2D uPaper;
+uniform sampler2D uPaperMore;
+uniform float uGrain;  // Paper tiles in one unit of space.
+out vec4 fragColor;
+float height(float paper, vec2 at) {
+    int kind = int(paper) - 1;
+    vec4 tiles = kind < 4 ? texture(uPaper, at) : texture(uPaperMore, at);
+    return tiles[kind % 4];
+}
+void main() {
+    vec3 eye = normalize(vEye);
+    vec3 normal = normalize(vNormal);
+    float facing = dot(normal, eye);
+    bool band = vKind == 2.0 || vKind == 6.0;
+    // The far side of a round stroke is never seen.
+    if (!band && facing < 0.0) discard;
+    float across = band ? abs(vAcross) : sqrt(max(0.0, 1.0 - facing * facing));
+    float pressure = vColor.a;
+    float paper = floor(vSurface.x * 255.0 + 0.5);
+    float grain = vSurface.y;
+    float scale = max(vSurface.z * 4.0, 0.1);
+    float rough = vSurface.w;
+    float cover = 1.0;
+    vec2 at = vUv * uGrain;
+    if (rough > 0.0) {
+        // The edge breaks in bays of different sizes, as on flat strokes.
+        float bite = texture(uPaper, vUv * uGrain * 0.45).a * 0.75 + texture(uPaper, vUv.yx * uGrain * 1.7).a * 0.25;
+        float edge = 1.0 / (1.0 + rough * (0.3 + 0.9 * rough) * bite * bite * 1.9);
+        cover *= 1.0 - smoothstep(edge - 0.08, edge + 0.02, across);
+    }
+    if (paper > 0.0 && grain > 0.0) {
+        float tall = height(paper, at / scale);
+        // Light pressure and a line's sides only touch the tops of the paper.
+        float filled = mix(1.2, 0.12 + 0.95 * pressure - (band ? 0.0 : 0.3 * across * across), grain);
+        cover *= smoothstep(tall - 0.13, tall + 0.13, filled);
+    }
+    if (cover < 0.04) discard;
+    vec3 color = vColor.rgb;
+    const vec3 kLight = normalize(vec3(-0.5, 0.75, 0.62));
+    if (vKind == 3.0) {
+        float lit = dot(normal, kLight);
+        color *= mix(0.42, 1.0, smoothstep(-0.55, 0.45, lit));
+        float shine = pow(max(dot(normal, normalize(kLight + eye)), 0.0), 26.0);
+        color = mix(color, vec3(1.0, 0.98, 0.94), shine * 0.42);
+    } else if (band) {
+        float lit = abs(dot(normal, kLight));
+        color *= mix(0.74, 1.0, smoothstep(0.0, 0.75, lit)) * (facing < 0.0 ? 0.84 : 1.0);
+    }
+    fragColor = vec4(color, cover);
+})";
+
+// Marks every sample a stroke reached as solid, once coverage has already thinned them out.
+constexpr char kCoverVertex[] = R"(#version 300 es
+void main() {
+    gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.99999, 1.0);
+})";
+constexpr char kCoverFragment[] = R"(#version 300 es
+precision mediump float;
+out vec4 fragColor;
+void main() { fragColor = vec4(1.0); })";
+
 GLuint compile(GLenum type, const char* source) {
     const GLuint shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
@@ -1204,6 +1313,13 @@ Renderer::Renderer(int canvasWidth, int canvasHeight) : width_(canvasWidth), hei
     filterMode_ = glGetUniformLocation(filterProgram_, "uMode");
     filterToCanvas_ = glGetUniformLocation(filterProgram_, "uToCanvas");
 
+    sketchView_.centerX = width_ * 0.5f;
+    sketchView_.centerY = height_ * 0.5f;
+    sketchView_.unit = std::min(width_, height_) * 0.36f;
+    surface_.set(SketchShape::kSheet, sketchView_, std::clamp(static_cast<float>(width_) / height_, 0.7f, 1.6f));
+    sketchView_.yaw = kSketchYaw;
+    sketchView_.pitch = kSketchPitch;
+
     glGenVertexArrays(1, &vao_);
     glGenBuffers(1, &vbo_);
     glBindVertexArray(vao_);
@@ -1250,6 +1366,16 @@ Renderer::~Renderer() {
     glDeleteBuffers(1, &liquifyVertices_);
     glDeleteBuffers(1, &liquifyIndices_);
     glDeleteProgram(liquifyProgram_);
+    dropSketch(liveStroke_);
+    if (sketchProgram_ != 0) {
+        glDeleteProgram(sketchProgram_);
+        glDeleteProgram(coverProgram_);
+        glDeleteFramebuffers(1, &sketchFbo_);
+        glDeleteRenderbuffers(1, &sketchColor_);
+        glDeleteRenderbuffers(1, &sketchDepth_);
+        glDeleteFramebuffers(1, &sketchTileFbo_);
+        glDeleteTextures(1, &sketchTileTexture_);
+    }
     glDeleteProgram(effectProgram_);
     glDeleteProgram(stampProgram_);
     glDeleteProgram(canvasProgram_);
@@ -1273,6 +1399,7 @@ Renderer::~Renderer() {
         glDeleteFramebuffers(1, &layer.fbo);
         glDeleteTextures(1, &layer.texture);
         glDeleteTextures(1, &layer.adjustCurves);
+        dropSketch(layer.buffers);
     }
     glDeleteFramebuffers(1, &shadowFbo_);
     glDeleteTextures(1, &shadowTexture_);
@@ -1377,6 +1504,7 @@ void Renderer::deleteLayer(int id) {
     glDeleteFramebuffers(1, &layer->fbo);
     glDeleteTextures(1, &layer->texture);
     glDeleteTextures(1, &layer->adjustCurves);
+    dropSketch(layer->buffers);
     layers_.erase(layers_.begin() + (layer - layers_.data()));
     clearLayerHistory(id);
     if (activeLayer_ == id) activeLayer_ = 0;
@@ -1408,6 +1536,10 @@ void Renderer::duplicateLayer(int id, int newId) {
     copy->isMask = settings.isMask;
     copy->dirtyArea = {0, 0, width_, height_};
     copyRegion(settings.fbo, copy->fbo, {0, 0, width_, height_});
+    if (settings.sketch) {
+        copy->sketch = settings.sketch;
+        refreshSketch(*copy);
+    }
     moveLayer(newId, index + 1);
     glBindFramebuffer(GL_FRAMEBUFFER, target);
 }
@@ -1420,6 +1552,13 @@ void Renderer::mergeLayerDown(int id, int belowId) {
     resetState();
 
     pushFullHistory(*lower);
+    if (lower->sketch) {
+        // What's merged is paint, so the layer under it becomes paint too, until undone.
+        undo_.back().hasSketch = true;
+        undo_.back().sketch = lower->sketch;
+        lower->sketch.reset();
+        dropSketch(lower->buffers);
+    }
     if (lower->maskEnabled && findLayer(lower->maskId)) bakeMask(*lower);
 
     if (upper->adjustKind > 0) {
@@ -1529,6 +1668,7 @@ void Renderer::dropHistory(HistoryEntry& entry) {
 }
 
 bool Renderer::fillAt(int x, int y, const float* color) {
+    if (isSketch(activeLayer_)) return false;
     Layer* layer = findLayer(activeLayer_);
     if (!layer || x < 0 || y < 0 || x >= width_ || y >= height_) return false;
     const GLint target = currentFramebuffer();
@@ -2212,6 +2352,7 @@ void Renderer::cancelLiquify() {
 
 bool Renderer::fillPolygon(const float* points, int count, const float* color, float opacity,
                            bool erase, bool alphaLock) {
+    if (isSketch(activeLayer_)) return false;
     Layer* layer = findLayer(activeLayer_);
     if (!layer || count < 3) return false;
     const GLint target = currentFramebuffer();
@@ -2456,6 +2597,7 @@ void Renderer::drawScene(const float* matrix, int bufferWidth, int bufferHeight,
         if (stamps) drawStamps(*stamps, matrix);
         drawGuides(matrix);
         drawPerspective(matrix);
+        drawSketchGuide(matrix, bufferWidth);
         return;
     }
     const GLint target = currentFramebuffer();
@@ -2503,6 +2645,7 @@ void Renderer::drawScene(const float* matrix, int bufferWidth, int bufferHeight,
 #endif
     drawGuides(matrix);
     drawPerspective(matrix);
+    drawSketchGuide(matrix, bufferWidth);
 }
 
 void Renderer::setActiveLayer(int id) {
@@ -2957,7 +3100,8 @@ void Renderer::setClone(bool on, float offsetX, float offsetY) {
 }
 
 void Renderer::beginStroke(const BrushParams& brush) {
-    if (!findLayer(activeLayer_)) return;
+    // A 3D layer takes strokes in space, never paint.
+    if (!findLayer(activeLayer_) || isSketch(activeLayer_)) return;
     brush_ = brush;
     std::fill(std::begin(carryReady_), std::end(carryReady_), false);
     if (!brush.tip.empty()) {
@@ -3113,6 +3257,16 @@ bool Renderer::swapHistory(std::vector<HistoryEntry>& from, std::vector<HistoryE
     from.pop_back();
 
     Layer* layer = findLayer(entry.layer);
+    if (entry.hasSketch) {
+        std::swap(entry.sketch, layer->sketch);
+        refreshSketch(*layer);
+        if (entry.rect.empty()) {
+            renderSketch(*layer, {0, 0, width_, height_}, false);
+            to.push_back(std::move(entry));
+            glBindFramebuffer(GL_FRAMEBUFFER, target);
+            return true;
+        }
+    }
     if (entry.fbo != 0) {
         GLuint texture = 0;
         GLuint fbo = 0;
@@ -3149,6 +3303,456 @@ bool Renderer::swapHistory(std::vector<HistoryEntry>& from, std::vector<HistoryE
     to.push_back(std::move(entry));
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     return true;
+}
+
+void Renderer::dropSketch(SketchBuffers& buffers) {
+    if (buffers.vao == 0) return;
+    glDeleteVertexArrays(1, &buffers.vao);
+    glDeleteBuffers(1, &buffers.vertices);
+    glDeleteBuffers(1, &buffers.indices);
+    buffers = {};
+}
+
+void Renderer::uploadSketch(SketchBuffers& buffers, const SketchMesh& mesh, bool live) {
+    const bool fresh = buffers.vao == 0;
+    if (fresh) {
+        glGenVertexArrays(1, &buffers.vao);
+        glGenBuffers(1, &buffers.vertices);
+        glGenBuffers(1, &buffers.indices);
+    }
+    const GLenum usage = live ? GL_STREAM_DRAW : GL_STATIC_DRAW;
+    glBindVertexArray(buffers.vao);
+    glBindBuffer(GL_ARRAY_BUFFER, buffers.vertices);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers.indices);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh.vertices.size() * sizeof(SketchVertex)), mesh.vertices.data(), usage);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(mesh.indices.size() * sizeof(uint32_t)), mesh.indices.data(), usage);
+    if (fresh) {
+        const auto attribute = [](GLuint place, GLint size, GLenum type, size_t offset) {
+            glEnableVertexAttribArray(place);
+            glVertexAttribPointer(place, size, type, type == GL_UNSIGNED_BYTE, sizeof(SketchVertex), reinterpret_cast<const void*>(offset));
+        };
+        attribute(0, 3, GL_FLOAT, offsetof(SketchVertex, x));
+        attribute(1, 3, GL_FLOAT, offsetof(SketchVertex, nx));
+        attribute(2, 3, GL_FLOAT, offsetof(SketchVertex, u));
+        attribute(3, 4, GL_UNSIGNED_BYTE, offsetof(SketchVertex, color));
+        attribute(4, 4, GL_UNSIGNED_BYTE, offsetof(SketchVertex, kind));
+        attribute(5, 4, GL_UNSIGNED_BYTE, offsetof(SketchVertex, surface));
+    }
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void Renderer::refreshSketch(Layer& layer) {
+    if (!layer.sketch) {
+        dropSketch(layer.buffers);
+        return;
+    }
+    SketchMesh mesh;
+    layer.buffers.strokes.clear();
+    for (const auto& stroke : layer.sketch->strokes) {
+        stroke->build(mesh);
+        layer.buffers.strokes.push_back({static_cast<int>(mesh.indices.size()), stroke->raise});
+    }
+    uploadSketch(layer.buffers, mesh, false);
+}
+
+void Renderer::drawSketchStrokes(const SketchBuffers& buffers) {
+    if (buffers.vao == 0) return;
+    glBindVertexArray(buffers.vao);
+    // Strokes at the same height go in one call: equal depths let the later one win.
+    for (size_t i = 0, from = 0; i < buffers.strokes.size();) {
+        size_t next = i;
+        while (next + 1 < buffers.strokes.size() && buffers.strokes[next + 1].second == buffers.strokes[i].second) ++next;
+        const int end = buffers.strokes[next].first;
+        glUniform1f(sketchRaise_, buffers.strokes[i].second);
+        glDrawElements(GL_TRIANGLES, end - static_cast<int>(from), GL_UNSIGNED_INT, reinterpret_cast<const void*>(from * sizeof(uint32_t)));
+        from = static_cast<size_t>(end);
+        i = next + 1;
+    }
+    glBindVertexArray(0);
+}
+
+void Renderer::renderSketch(Layer& layer, Rect area, bool draft) {
+    area = {std::max(area.left, 0), std::max(area.top, 0), std::min(area.right, width_), std::min(area.bottom, height_)};
+    if (!layer.sketch || area.empty()) return;
+    const GLint target = currentFramebuffer();
+    resetState();
+    if (sketchProgram_ == 0) {
+        sketchProgram_ = link(kSketchVertex, kSketchFragment);
+        coverProgram_ = link(kCoverVertex, kCoverFragment);
+        sketchTurn_ = glGetUniformLocation(sketchProgram_, "uTurn");
+        sketchPlace_ = glGetUniformLocation(sketchProgram_, "uPlace");
+        sketchTile_ = glGetUniformLocation(sketchProgram_, "uTile");
+        sketchRaise_ = glGetUniformLocation(sketchProgram_, "uRaise");
+        sketchGrain_ = glGetUniformLocation(sketchProgram_, "uGrain");
+        glUseProgram(sketchProgram_);
+        glUniform1i(glGetUniformLocation(sketchProgram_, "uPaper"), kPaperUnit);
+        glUniform1i(glGetUniformLocation(sketchProgram_, "uPaperMore"), kPaperMoreUnit);
+        GLint samples = 0;
+        glGetIntegerv(GL_MAX_SAMPLES, &samples);
+        samples = std::min(samples, 4);
+        glGenRenderbuffers(1, &sketchColor_);
+        glBindRenderbuffer(GL_RENDERBUFFER, sketchColor_);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, kSketchTile, kSketchTile);
+        glGenRenderbuffers(1, &sketchDepth_);
+        glBindRenderbuffer(GL_RENDERBUFFER, sketchDepth_);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, kSketchTile, kSketchTile);
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        glGenFramebuffers(1, &sketchFbo_);
+        glBindFramebuffer(GL_FRAMEBUFFER, sketchFbo_);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, sketchColor_);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sketchDepth_);
+        createTarget(kSketchTile, kSketchTile, sketchTileTexture_, sketchTileFbo_);
+    }
+    glActiveTexture(GL_TEXTURE0 + kPaperUnit);
+    glBindTexture(GL_TEXTURE_2D, paperTexture_);
+    glActiveTexture(GL_TEXTURE0 + kPaperMoreUnit);
+    glBindTexture(GL_TEXTURE_2D, paperMoreTexture_);
+    glActiveTexture(GL_TEXTURE0);
+
+    const Vec3 across = sketchView_.turn({1, 0, 0}), up = sketchView_.turn({0, 1, 0}), out = sketchView_.turn({0, 0, 1});
+    const float turn[9] = {across.x, across.y, across.z, up.x, up.y, up.z, out.x, out.y, out.z};
+    const int step = draft ? kSketchTile * 2 : kSketchTile;
+    for (int top = area.top; top < area.bottom; top += step) {
+        for (int left = area.left; left < area.right; left += step) {
+            const Rect tile{left, top, std::min(left + step, area.right), std::min(top + step, area.bottom)};
+            const int wide = draft ? (tile.width() + 1) / 2 : tile.width(), tall = draft ? (tile.height() + 1) / 2 : tile.height();
+            glBindFramebuffer(GL_FRAMEBUFFER, sketchFbo_);
+            glViewport(0, 0, wide, tall);
+            glDepthMask(GL_TRUE);
+            glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+            glClearDepthf(1.0f);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(GL_LEQUAL);
+            glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
+            glUseProgram(sketchProgram_);
+            glUniformMatrix3fv(sketchTurn_, 1, GL_FALSE, turn);
+            glUniform4f(sketchPlace_, sketchView_.centerX, sketchView_.centerY, sketchView_.unit, SketchView::kDistance);
+            glUniform4f(sketchTile_, static_cast<float>(tile.left), static_cast<float>(tile.top), 2.0f / tile.width(), 2.0f / tile.height());
+            glUniform1f(sketchGrain_, 1.35f);
+            drawSketchStrokes(layer.buffers);
+            if (layer.id == activeLayer_ && sketchPen_) drawSketchStrokes(liveStroke_);
+            glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+            glDepthMask(GL_FALSE);
+            glDepthFunc(GL_GREATER);
+            glUseProgram(coverProgram_);
+            glBindVertexArray(canvasVao_);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glBindVertexArray(0);
+            glDepthMask(GL_TRUE);
+            glDepthFunc(GL_LESS);
+            glDisable(GL_DEPTH_TEST);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, sketchFbo_);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, sketchTileFbo_);
+            glBlitFramebuffer(0, 0, wide, tall, 0, 0, wide, tall, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, sketchTileFbo_);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, layer.fbo);
+            glBlitFramebuffer(0, 0, wide, tall, tile.left, tile.top, tile.right, tile.bottom, GL_COLOR_BUFFER_BIT, draft ? GL_LINEAR : GL_NEAREST);
+        }
+    }
+    layer.dirtyArea = unite(layer.dirtyArea, area);
+    if (layer.id == activeLayer_ && !draft) copyRegion(layer.fbo, shadowFbo_, area);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+}
+
+void Renderer::renderSketches(bool draft) {
+    for (Layer& layer : layers_) {
+        // Hidden ones turn too, so they show the same angle when they come back.
+        if (layer.sketch && (layer.visible || !draft)) renderSketch(layer, {0, 0, width_, height_}, draft);
+    }
+}
+
+void Renderer::makeSketch(int id) {
+    Layer* layer = findLayer(id);
+    if (!layer || layer->sketch) return;
+    layer->sketch = std::make_shared<Sketch>();
+}
+
+void Renderer::flattenSketch(int id) {
+    Layer* layer = findLayer(id);
+    if (!layer || !layer->sketch) return;
+    layer->sketch.reset();
+    dropSketch(layer->buffers);
+}
+
+bool Renderer::isSketch(int id) {
+    const Layer* layer = findLayer(id);
+    return layer && layer->sketch;
+}
+
+std::vector<uint8_t> Renderer::readSketch(int id) {
+    const Layer* layer = findLayer(id);
+    return layer && layer->sketch ? layer->sketch->save() : std::vector<uint8_t>{};
+}
+
+bool Renderer::writeSketch(int id, const uint8_t* bytes, size_t size) {
+    Layer* layer = findLayer(id);
+    std::shared_ptr<const Sketch> sketch = Sketch::load(bytes, size);
+    if (!layer || !sketch) return false;
+    layer->sketch = std::move(sketch);
+    refreshSketch(*layer);
+    renderSketch(*layer, {0, 0, width_, height_}, false);
+    return true;
+}
+
+void Renderer::setSketchView(float yaw, float pitch) {
+    sketchView_.yaw = yaw;
+    sketchView_.pitch = std::clamp(pitch, -SketchView::kMaxPitch, SketchView::kMaxPitch);
+}
+
+void Renderer::turnSketch(float yaw, float pitch) {
+    setSketchView(sketchView_.yaw + yaw, sketchView_.pitch + pitch);
+    renderSketches(true);
+}
+
+void Renderer::settleSketches() { renderSketches(false); }
+
+void Renderer::setSketchSurface(int shape) {
+    awaitsCurve_ = shape == static_cast<int>(SketchShape::kCurve);
+    if (!awaitsCurve_) {
+        surface_.set(static_cast<SketchShape>(shape), sketchView_, std::clamp(static_cast<float>(width_) / height_, 0.7f, 1.6f));
+    }
+}
+
+void Renderer::setSketchModel(SketchShape shape, const std::vector<Vec3>& points, const std::vector<Vec3>& normals,
+                              const std::vector<uint32_t>& triangles) {
+    awaitsCurve_ = false;
+    surface_.setMesh(shape, points, normals, triangles);
+}
+
+Rect Renderer::sketchBounds(const std::vector<SketchPoint>& points, size_t from) const {
+    float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f;
+    for (size_t i = from; i < points.size(); ++i) {
+        const SketchView::Spot spot = sketchView_.see(points[i].place);
+        const float reach = points[i].size * spot.unit * 1.25f + 3.0f;
+        left = std::min(left, spot.x - reach);
+        top = std::min(top, spot.y - reach);
+        right = std::max(right, spot.x + reach);
+        bottom = std::max(bottom, spot.y + reach);
+    }
+    if (left > right) return {};
+    const auto inside = [](float value, int limit) { return static_cast<int>(std::clamp(value, 0.0f, static_cast<float>(limit))); };
+    return {inside(left, width_), inside(top, height_), inside(right + 1.0f, width_), inside(bottom + 1.0f, height_)};
+}
+
+void Renderer::sketchDown(const SketchStroke& fresh, float diameter, bool erase, bool draws, float x, float y, float pressure, float reach) {
+    Layer* layer = findLayer(activeLayer_);
+    if (!layer || !layer->sketch) return;
+    if (sketchMode_ != SketchMode::kNone) sketchCancel();
+    layer = findLayer(activeLayer_);
+    sketchX_ = x;
+    sketchY_ = y;
+    sketchTurned_ = false;
+    sketchBefore_ = layer->sketch;
+    if (awaitsCurve_ && draws) {
+        sketchMode_ = SketchMode::kCurve;
+        curveLine_ = {x, y};
+        return;
+    }
+    if (sketchHandle_ > 0.0f && !awaitsCurve_) {
+        float spots[4];
+        surface_.handles(sketchView_, handleSize_, static_cast<float>(width_), spots);
+        for (int i = 0; i < 2; ++i) {
+            if (std::hypot(x - spots[i * 2], y - spots[i * 2 + 1]) > reach) continue;
+            sketchMode_ = i == 0 ? SketchMode::kMove : SketchMode::kScale;
+            return;
+        }
+    }
+    Vec3 place, normal;
+    if (draws && erase) {
+        sketchMode_ = SketchMode::kErase;
+        sketchRadius_ = std::max(diameter * 0.5f, 2.0f);
+        sketchMove(x, y, pressure);
+        return;
+    }
+    if (draws && surface_.hit(sketchView_, x, y, place, normal)) {
+        sketchMode_ = SketchMode::kDraw;
+        SketchStroke first = fresh;
+        first.seed = ++sketchSeed_ * 7919u + static_cast<uint32_t>(layer->sketch->strokes.size());
+        sketchPen_ = std::make_unique<SketchPen>(first, diameter * 0.5f / sketchView_.unit);
+        sketchMove(x, y, pressure);
+        return;
+    }
+    sketchMode_ = SketchMode::kTurn;
+}
+
+void Renderer::sketchMove(float x, float y, float pressure) {
+    Layer* layer = findLayer(activeLayer_);
+    if (!layer || !layer->sketch || sketchMode_ == SketchMode::kNone) return;
+    const float dx = x - sketchX_, dy = y - sketchY_;
+    switch (sketchMode_) {
+        case SketchMode::kDraw: {
+            const auto& strokes = sketchPen_->strokes();
+            const size_t pieces = strokes.size(), points = pieces ? strokes.back().points.size() : 0;
+            sketchPen_->add(sketchView_, surface_, *sketchBefore_, x, y, pressure);
+            if (strokes.empty() || (strokes.size() == pieces && strokes.back().points.size() == points)) break;
+            float highest = 0.0f;
+            for (const auto& stroke : sketchBefore_->strokes) highest = std::max(highest, stroke->raise);
+            SketchMesh mesh;
+            liveStroke_.strokes.clear();
+            for (const SketchStroke& stroke : strokes) stroke.build(mesh);
+            liveStroke_.strokes.push_back({static_cast<int>(mesh.indices.size()), highest + 0.012f});
+            uploadSketch(liveStroke_, mesh, true);
+            // Only what's new, with a little of what came before, since a new point can turn the last ones.
+            renderSketch(*layer, sketchBounds(strokes.back().points, strokes.size() == pieces ? points - std::min<size_t>(points, 4) : 0), false);
+            break;
+        }
+        case SketchMode::kErase: {
+            const auto rubbed = layer->sketch->without(sketchView_, sketchX_, sketchY_, x, y, sketchRadius_);
+            if (!rubbed) break;
+            layer->sketch = rubbed;
+            refreshSketch(*layer);
+            const int reach = static_cast<int>(sketchRadius_ + sketchView_.unit * 0.4f);
+            renderSketch(*layer, {static_cast<int>(std::min(x, sketchX_)) - reach, static_cast<int>(std::min(y, sketchY_)) - reach,
+                                  static_cast<int>(std::max(x, sketchX_)) + reach, static_cast<int>(std::max(y, sketchY_)) + reach}, false);
+            break;
+        }
+        case SketchMode::kTurn: {
+            // Half a turn across the canvas's shorter side.
+            const float speed = 3.4f / static_cast<float>(std::min(width_, height_));
+            sketchTurned_ = true;
+            turnSketch(dx * speed, dy * speed);
+            break;
+        }
+        case SketchMode::kMove: {
+            const float unit = sketchView_.see(surface_.center()).unit;
+            surface_.move(sketchView_.unturn({dx / unit, -dy / unit, 0.0f}));
+            break;
+        }
+        case SketchMode::kScale: surface_.resize(std::exp((dx - dy) / (sketchView_.unit * 1.4f))); break;
+        case SketchMode::kCurve: curveLine_.insert(curveLine_.end(), {x, y}); break;
+        case SketchMode::kNone: break;
+    }
+    sketchX_ = x;
+    sketchY_ = y;
+}
+
+SketchTouch Renderer::sketchUp() {
+    const SketchMode mode = sketchMode_;
+    sketchMode_ = SketchMode::kNone;
+    Layer* layer = findLayer(activeLayer_);
+    if (!layer || !layer->sketch) return SketchTouch::kNothing;
+    if (mode == SketchMode::kTurn) {
+        if (!sketchTurned_) return SketchTouch::kNothing;
+        settleSketches();
+        return SketchTouch::kTurned;
+    }
+    if (mode == SketchMode::kMove || mode == SketchMode::kScale) return SketchTouch::kMovedSurface;
+    if (mode == SketchMode::kCurve) {
+        if (!surface_.bend(curveLine_, sketchView_)) return SketchTouch::kNothing;
+        awaitsCurve_ = false;
+        return SketchTouch::kMadeSurface;
+    }
+    if (mode == SketchMode::kDraw) {
+        std::vector<SketchStroke> done = sketchPen_->finish();
+        sketchPen_.reset();
+        liveStroke_.strokes.clear();
+        if (done.empty()) return SketchTouch::kNothing;
+        Rect area;
+        for (const SketchStroke& stroke : done) area = unite(area, sketchBounds(stroke.points, 0));
+        layer->sketch = layer->sketch->with(std::move(done));
+        refreshSketch(*layer);
+        renderSketch(*layer, area, false);
+    }
+    if (layer->sketch == sketchBefore_) return SketchTouch::kNothing;
+    HistoryEntry entry;
+    entry.layer = layer->id;
+    entry.hasSketch = true;
+    entry.sketch = std::move(sketchBefore_);
+    pushHistory(std::move(entry));
+    return SketchTouch::kDrew;
+}
+
+void Renderer::sketchCancel() {
+    const SketchMode mode = sketchMode_;
+    sketchMode_ = SketchMode::kNone;
+    sketchPen_.reset();
+    liveStroke_.strokes.clear();
+    Layer* layer = findLayer(activeLayer_);
+    if (!layer || !layer->sketch) return;
+    if (mode == SketchMode::kTurn && sketchTurned_) settleSketches();
+    if (mode != SketchMode::kDraw && mode != SketchMode::kErase) return;
+    layer->sketch = sketchBefore_;
+    refreshSketch(*layer);
+    renderSketch(*layer, {0, 0, width_, height_}, false);
+}
+
+void Renderer::drawSketchGuide(const float* matrix, int bufferWidth) {
+    const Layer* layer = findLayer(activeLayer_);
+    if (!layer || !layer->sketch || !layer->visible || sketchHandle_ <= 0.0f) return;
+    // Along the screen's width, how many pixels a canvas pixel takes, however the canvas is turned.
+    const float zoom = std::hypot(matrix[0], matrix[4]) * 0.5f * bufferWidth;
+    const float pixel = 1.0f / std::max(zoom, 1e-4f);  // One screen pixel, in canvas pixels.
+    handleSize_ = sketchHandle_ * pixel;
+    vertices_.clear();
+    const auto line = [&](float x1, float y1, float x2, float y2, float half, float alpha) {
+        const float length = std::max(std::hypot(x2 - x1, y2 - y1), 1e-3f);
+        const float nx = -(y2 - y1) / length * half, ny = (x2 - x1) / length * half;
+        const float corners[6][2] = {{x1 - nx, y1 - ny}, {x2 - nx, y2 - ny}, {x2 + nx, y2 + ny},
+                                     {x1 - nx, y1 - ny}, {x2 + nx, y2 + ny}, {x1 + nx, y1 + ny}};
+        for (const auto& corner : corners) vertices_.insert(vertices_.end(), {corner[0], corner[1], 0.0f, 0.0f, alpha, 1.0f, 0.0f, 1.0f});
+    };
+    const float thin = sketchHandle_ * 0.055f * pixel;
+    if (sketchMode_ == SketchMode::kCurve || awaitsCurve_) {
+        for (size_t i = 2; i + 1 < curveLine_.size() && sketchMode_ == SketchMode::kCurve; i += 2) {
+            line(curveLine_[i - 2], curveLine_[i - 1], curveLine_[i], curveLine_[i + 1], thin * 2.5f, 1.0f);
+        }
+    } else {
+        const std::vector<float> lines = surface_.lines(sketchView_);
+        for (size_t i = 0; i + 4 < lines.size(); i += 5) line(lines[i], lines[i + 1], lines[i + 2], lines[i + 3], thin, lines[i + 4]);
+        if (sketchMode_ != SketchMode::kDraw && sketchMode_ != SketchMode::kErase) {
+            // Two handles: a cross moves the surface, a slanted line with two ends resizes it.
+            float spots[4];
+            surface_.handles(sketchView_, handleSize_, static_cast<float>(width_), spots);
+            const float size = handleSize_;
+            for (int i = 0; i < 2; ++i) {
+                const float x = spots[i * 2], y = spots[i * 2 + 1];
+                constexpr int kSides = 28;
+                for (int k = 0; k < kSides; ++k) {
+                    const float a = k * 6.2831853f / kSides, b = (k + 1) * 6.2831853f / kSides;
+                    line(x + std::cos(a) * size, y + std::sin(a) * size, x + std::cos(b) * size, y + std::sin(b) * size, thin * 1.4f, 0.9f);
+                }
+                const float arm = size * 0.45f;
+                if (i == 0) {
+                    line(x - arm, y, x + arm, y, thin * 1.4f, 0.9f);
+                    line(x, y - arm, x, y + arm, thin * 1.4f, 0.9f);
+                } else {
+                    line(x - arm * 0.75f, y + arm * 0.75f, x + arm * 0.75f, y - arm * 0.75f, thin * 1.4f, 0.9f);
+                    for (const float end : {-1.0f, 1.0f}) {
+                        const float cx = x + end * arm * 0.8f, cy = y - end * arm * 0.8f;
+                        line(cx, cy, cx - end * arm * 0.7f, cy, thin * 1.4f, 0.9f);
+                        line(cx, cy, cx, cy + end * arm * 0.7f, thin * 1.4f, 0.9f);
+                    }
+                }
+            }
+        }
+    }
+    if (vertices_.empty()) return;
+    constexpr float kGuide[3] = {0.52f, 0.36f, 0.27f};
+    glUseProgram(stampProgram_);
+    glUniformMatrix4fv(stampMatrix_, 1, GL_FALSE, matrix);
+    glUniform1f(stampHardness_, 1.0f);
+    glUniform1f(stampGrain_, 0.0f);
+    glUniform1f(stampUseMask_, 0.0f);
+    glUniform1f(stampUseTip_, 0.0f);
+    glUniform1f(stampUseClone_, 0.0f);
+    glUniform1f(stampPaperDepth_, 0.0f);
+    glUniform1f(stampRough_, 0.0f);
+    glUniform1f(stampWet_, 0.0f);
+    glUniform3fv(stampColor_, 1, kGuide);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glBindVertexArray(vao_);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertices_.size() * sizeof(float)), vertices_.data(), GL_STREAM_DRAW);
+    glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(vertices_.size() / kStampFloats));
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(0);
+    glDisable(GL_BLEND);
 }
 
 bool Renderer::undo() {

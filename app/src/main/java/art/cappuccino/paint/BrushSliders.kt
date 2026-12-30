@@ -286,6 +286,9 @@ internal fun MainActivity.syncBrushSliders() {
     sizeBar?.marks = readMarks(preferences.getString(marksKey(true, kind), null))
     opacityBar?.value = (canvas.brushOpacity * SLIDER_MAX).roundToInt()
     opacityBar?.marks = readMarks(preferences.getString(marksKey(false, kind), null))
+    // Opacity belongs to the layer on a 3D one: strokes in space are solid.
+    opacityBar?.alpha = if (onSketch) 0.3f else 1f
+    opacityBar?.isEnabled = !onSketch
 }
 
 internal fun MainActivity.toggleBrushMark() {

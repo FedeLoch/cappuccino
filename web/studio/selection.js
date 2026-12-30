@@ -339,7 +339,7 @@ function featherSelection(radius) {
 }
 
 function selectionToLayer(cut, transform) {
-  if (onAdjustment()) return;
+  if (onAdjustment(!cut)) return;
   if (layerSlots() >= app.maxLayers) return sayFull();
   setEditingMask(false);
   const id = app.doc.manifest.nextLayerId++;

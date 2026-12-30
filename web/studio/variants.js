@@ -1,5 +1,6 @@
 // Color variants, variations, and thumbnail frames.
 
+import { onAdjustment } from "./adjust.js";
 import { tr } from "../i18n.js";
 import { h } from "../ui.js";
 import { THUMBNAIL_WIDTH, thumbnailHeight } from "../storage.js";
@@ -100,7 +101,12 @@ export function variantsPanel() {
 function applyColorVariant(turn) {
   closePanel();
   const target = paintTarget();
-  layers().filter((layer) => !layer.adjust).forEach((layer, index) => {
+  const painted = layers().filter((layer) => !layer.adjust && !layer.sketch);
+  if (!painted.length) {
+    onAdjustment();
+    return;
+  }
+  painted.forEach((layer, index) => {
     engine._cap_set_active_layer(layer.id);
     engine.HEAPF32.set([turn, 1, 0, 0, 0, 0], pointsOffset);
     engine._cap_set_adjustment(1);

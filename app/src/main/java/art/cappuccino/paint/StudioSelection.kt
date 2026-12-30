@@ -113,6 +113,7 @@ internal fun MainActivity.armSelection(mode: Int) {
 internal fun MainActivity.showSelectionBar() {
     selectionBar?.dismiss()
     selectionBar = null
+    followLayer()
     if (!hasSelection || isDestroyed) return
     val armed = canvas.selectionTool != SelectionTool.NONE
     fun button(icon: Int, name: String, on: Boolean = false, action: () -> Unit) =
@@ -236,7 +237,7 @@ internal fun MainActivity.showLassoOverlay() {
 }
 
 internal fun MainActivity.selectionToLayer(cut: Boolean, transform: Boolean) {
-    if (onAdjustment()) return
+    if (onAdjustment(strokesToo = !cut)) return
     if (layerSlots >= maxLayers) {
         say(tr("This canvas can hold %1 layers", maxLayers), long = true)
         return

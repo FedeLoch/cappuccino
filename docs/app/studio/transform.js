@@ -51,7 +51,7 @@ export function showCopyMenu(x, y) {
 
 // Copies the selection, or the whole layer, into the engine's clipboard; false when it was empty.
 function copyPixels(cut, merged) {
-  if (!merged && onAdjustment()) return false;
+  if (!merged && onAdjustment(!cut)) return false;
   if (!engine._cap_copy_to_clipboard(cut ? 1 : 0, merged ? 1 : 0)) {
     say("There's nothing here to copy");
     return false;

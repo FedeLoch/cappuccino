@@ -54,6 +54,9 @@ class ArtworkDocument(
     var face: List<Float> = emptyList(),
     /** What you marked to fix, in the order you marked it. */
     var corrections: List<Correction> = emptyList(),
+    /** What each 3D layer holds, as text, by the layer's id, and how they're all turned: yaw and pitch. */
+    val sketches: Map<Int, String> = emptyMap(),
+    @Volatile var sketchView: List<Float> = emptyList(),
 ) {
     val thumbnailHeight get() = ArtworkStore.thumbnailHeight(width, height)
 }
@@ -76,6 +79,8 @@ class ArtworkSnapshot(
     val nextGroupId: Int = 1,
     val preview: ByteBuffer? = null,
     val journalSequence: Int = 0,
+    /** The saved strokes of each 3D layer, by the layer's id. */
+    val sketches: Map<Int, ByteArray> = emptyMap(),
 )
 
 /**
@@ -500,6 +505,7 @@ class ArtworkStore(context: Context) {
                 item.optBoolean("reference"),
                 item.optInt("hold", 1),
                 Adjustment.fromJson(item.optJSONObject("adjust")),
+                item.optBoolean("sketch"),
             )
         }.toMutableList()
         return ArtworkDocument(
@@ -551,6 +557,8 @@ class ArtworkStore(context: Context) {
             floats(manifest.optJSONArray("body")),
             floats(manifest.optJSONArray("face")),
             correctionsFromJson(manifest.optJSONArray("corrections")),
+            manifest.optJSONObject("sketches")?.let { held -> held.keys().asSequence().associate { it.toInt() to held.getString(it) } }.orEmpty(),
+            floats(manifest.optJSONArray("sketchView")),
         )
     }
 
@@ -675,6 +683,7 @@ class ArtworkStore(context: Context) {
                     .put("reference", layer.reference)
                     .put("hold", layer.hold)
                     .put("adjust", layer.adjust?.toJson())
+                    .put("sketch", layer.sketch)
                     .put("maskTiles", tiles[layer.maskId]?.let { tileJson(it, packs) } ?: JSONObject.NULL),
             )
         }
@@ -707,6 +716,13 @@ class ArtworkStore(context: Context) {
             .put("body", JSONArray(document.body.map { it.toDouble() }))
             .put("face", JSONArray(document.face.map { it.toDouble() }))
             .put("corrections", correctionsToJson(document.corrections))
+            .put(
+                "sketches",
+                JSONObject().apply {
+                    snapshot.sketches.forEach { (id, bytes) -> put("$id", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)) }
+                },
+            )
+            .put("sketchView", if (document.sketchView.size == 2) JSONArray(document.sketchView.map { it.toDouble() }) else null)
             .put("variationOf", document.variationOf)
             .put("journalSequence", snapshot.journalSequence)
             .put("symmetry", document.symmetry)
@@ -912,7 +928,7 @@ class ArtworkStore(context: Context) {
     ): String {
         val family = variations(document.id)
         val root = family.firstOrNull { it.variationOf.isEmpty() }?.id ?: document.id
-        val layers = document.layers.map { it.copy(file = null, maskFile = null) }.toMutableList()
+        val layers = document.layers.map { it.copy(file = null, maskFile = null, sketch = false) }.toMutableList()
         val copy = ArtworkDocument(
             UUID.randomUUID().toString(), name, document.projectId, document.activeLayer, document.nextLayerId, layers,
             width = width, height = height,

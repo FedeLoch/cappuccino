@@ -115,7 +115,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 ### Draw
 
-- Brushes for sketching, ink, and paint, from clean classic strokes to rough ones, plus a Painterly set for blocking in with opaque, broken color
+- Brushes for sketching, ink, and paint, from clean classic strokes to rough ones, plus a Painterly set for blocking in with opaque, broken color, and uneven ones like Charcoal block, Dry sumi, Torn edge, and Cracked paint
 - Any brush can take another shape, an edge from clean to rough, and a surface: sketch, watercolor, or laid paper, canvas, dry streaks, plaster, or grunge, with its own grain size
 - Scatter brushes for leaves, grass, rocks, and particles
 - Smudge, fill, gradient, and lasso fill tools, plus a lasso eraser for blocking in silhouettes
@@ -139,6 +139,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 ### Build your image
 
+- 3D layers: draw on a sheet, a curved sheet, a ball, a cylinder, a box, a figure, or a head, then drag outside it to turn everything. Seven 3D pencils, with the same textures as the brushes. Opacity, blend modes, masks, and order work as on any layer, and **Convert to 2D** makes a painted copy
 - Layers with nine blend modes, multi-select, editable text, opacity, layer masks, clipping masks, transparency lock, and groups
 - Tap the name of the layer you're on to rename it in place. The list scrolls on its own, so the layer's tools stay in reach
 - Liquify: push, grow, shrink, and restore parts of a layer
@@ -247,7 +248,7 @@ language, add a table to `Translations.kt` and an entry to `Language`.
 
 ## Current limits
 
-- After a crash, recovery brings back finished strokes, fills, and lasso fills. Layer changes and filters made in the last few seconds can be lost.
+- After a crash, recovery brings back finished strokes, fills, and lasso fills. Layer changes, filters, and 3D strokes made in the last few seconds can be lost.
 - Layers use their full size in memory, so very large canvases hold fewer layers.
 - PSD files keep layer groups, but layer masks are baked into their layers. Nested groups from other apps become one group.
 - Testing has mostly used one device, the XPPen Magic Drawing Pad. Small tablets work, but phone screens are too narrow for the studio's toolbars.

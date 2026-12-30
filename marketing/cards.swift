@@ -85,10 +85,10 @@ card("docs/icon.png", 192, 192, background: accent, icon(192))
 
 let lake = "docs/screenshots/companion-note.jpg"
 card("marketing/banner-1024x500.png", 1024, 500, shots: [Shot(file: lake, frame: CGRect(x: 520, y: 70, width: 600, height: 400))],
-     drop(120, 150, 1.25) + text("Cappuccino", 60, 300, 72, espresso, "start") + text("Draw with a little companion", 62, 350, 27, cocoa, "start")
+     drop(120, 150, 1.25) + text("Cappuccino", 60, 300, 72, espresso, "start") + text("Draw. Turn. Keep drawing.", 62, 350, 27, cocoa, "start")
         + text("Free · No ads", 62, 392, 21, cocoa, "start"))
 card("docs/assets/share.png", 1200, 630, shots: [Shot(file: lake, frame: CGRect(x: 600, y: 95, width: 690, height: 460))],
-     drop(140, 190, 1.55) + text("Cappuccino", 66, 380, 86, espresso, "start") + text("Draw with a little companion", 70, 440, 33, cocoa, "start")
+     drop(140, 190, 1.55) + text("Cappuccino", 66, 380, 86, espresso, "start") + text("Draw. Turn. Keep drawing.", 70, 440, 33, cocoa, "start")
         + text("Free · No ads", 70, 490, 25, cocoa, "start"))
 card("marketing/carousel-1-meet.png", 1080, 1350,
      steam(540, 270, 2.6) + drop(540, 640, 6.4) + text("Meet your art companion", 540, 1080, 72) + text("A little friend who lives in your drawing app", 540, 1165, 39, cocoa))

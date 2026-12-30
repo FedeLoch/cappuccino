@@ -62,12 +62,13 @@ internal fun MainActivity.setEditingMask(editing: Boolean) {
     canvas.act { NativeEngine.setActiveLayer(it, target) }
     syncAlphaLock()
     markMaskEditing()
+    followLayer()
 }
 
 /** Adds a mask to the active layer. Any selection stays visible and the rest is hidden. */
 internal fun MainActivity.addMask() {
     val layer = activeLayer() ?: return
-    if (onAdjustment()) return
+    if (onAdjustment(strokesToo = true)) return
     if (layerSlots >= maxLayers) {
         say(tr("This canvas can hold %1 layers", maxLayers), long = true)
         return
@@ -119,6 +120,7 @@ internal fun MainActivity.syncLayers(structural: Boolean) {
         NativeEngine.setReferenceLayer(engine, reference)
     }
     syncAlphaLock()
+    followLayer()
 }
 
 internal fun MainActivity.editLayers(
@@ -173,6 +175,7 @@ internal fun MainActivity.undoEdit() {
             writeJournal(JournalEntry.Undo)
             warmupStrokes.removeLastOrNull()?.let(undoneWarmupStrokes::add)
         }
+        Edit.Sketch -> canvas.undo()
         is Edit.Layers -> {
             if (edit.pixels) canvas.undo()
             restoreLayers(edit.before)
@@ -190,6 +193,7 @@ internal fun MainActivity.redoEdit() {
             writeJournal(JournalEntry.Redo)
             undoneWarmupStrokes.removeLastOrNull()?.let(warmupStrokes::add)
         }
+        Edit.Sketch -> canvas.redo()
         is Edit.Layers -> {
             if (edit.pixels) canvas.redo()
             restoreLayers(edit.after)
@@ -206,6 +210,7 @@ internal fun MainActivity.selectLayer(layer: LayerInfo) {
     document.activeLayer = layer.id
     syncAlphaLock()
     canvas.act { NativeEngine.setActiveLayer(it, layer.id) }
+    followLayer()
     if (document.animation) syncLayers(structural = false)
     markUnsaved()
 }
@@ -226,6 +231,7 @@ internal fun MainActivity.layersPanel(): View = column().apply {
         addView(iconButton(R.drawable.ic_check_layers, tr("Select layers")) { pickLayer(null) })
         // In an animation every layer is a frame, so there's nothing below for it to change.
         if (!document.animation) addView(iconButton(R.drawable.ic_adjust, tr("Add adjustment layer")) { addAdjustment() })
+        if (!document.animation) addView(iconButton(R.drawable.ic_cube_add, tr("Add 3D layer")) { addSketchLayer() })
         addView(iconButton(R.drawable.ic_add, tr("Add layer")) { addLayer() })
     }
     addView(header)
@@ -362,16 +368,16 @@ internal fun MainActivity.layerTools(active: LayerInfo): View = column().apply {
     }
     gapped(
         tileGrid(
-            listOf(
-                iconTile(R.drawable.ic_transform, tr("Transform")) { startTransform() },
+            listOfNotNull(
+                iconTile(R.drawable.ic_transform, tr("Transform")) { startTransform() }.takeUnless { active.sketch },
                 iconTile(R.drawable.ic_select, tr("Select")) { selectWholeLayer(active) },
-                iconTile(R.drawable.ic_liquify, tr("Liquify")) { startLiquify() },
-                iconTile(R.drawable.ic_filter, tr("Filters")) { openFilters() },
+                iconTile(R.drawable.ic_liquify, tr("Liquify")) { startLiquify() }.takeUnless { active.sketch },
+                iconTile(R.drawable.ic_filter, tr("Filters")) { openFilters() }.takeUnless { active.sketch },
                 iconTile(R.drawable.ic_adjust, tr("Adjust")) {
                     setEditingMask(false)
                     closePanel()
                     showPanel("adjust", adjustPanel())
-                },
+                }.takeUnless { active.sketch },
                 iconTile(R.drawable.ic_mask, tr("Mask"), editingMask) {
                     if (active.maskId == 0) addMask() else setEditingMask(!editingMask)
                     refreshLayers()
@@ -380,7 +386,7 @@ internal fun MainActivity.layerTools(active: LayerInfo): View = column().apply {
                     setClip(active, !active.clip)
                     refreshLayers()
                 },
-                iconTile(R.drawable.ic_lock, tr("Lock"), active.alphaLock) { toggleAlphaLock(active) },
+                iconTile(R.drawable.ic_lock, tr("Lock"), active.alphaLock) { toggleAlphaLock(active) }.takeUnless { active.sketch },
                 iconTile(R.drawable.ic_duplicate, tr("Duplicate")) { duplicateLayer(active) },
                 iconTile(R.drawable.ic_merge, tr("Merge")) { mergeDown(active) },
                 iconTile(R.drawable.ic_group, if (active.groupId != 0) tr("Ungroup") else tr("Group")) { toggleGroup(active) },
@@ -395,7 +401,7 @@ internal fun MainActivity.layerTools(active: LayerInfo): View = column().apply {
             setMaskEnabled(active, !active.maskEnabled)
             refreshLayers()
         }
-        extras += smallChip(tr("Apply mask")) {
+        if (!active.sketch) extras += smallChip(tr("Apply mask")) {
             applyMask(active)
             refreshLayers()
         }
@@ -404,6 +410,7 @@ internal fun MainActivity.layerTools(active: LayerInfo): View = column().apply {
             refreshLayers()
         }
     }
+    if (active.sketch) extras += smallChip(tr("Convert to 2D")) { convertToPaint(active) }
     if (active.text != null) extras += smallChip(tr("Edit text")) { askForText(active) }
     if (document.layers.count { it.visible } >= 2) extras += smallChip(tr("Merge visible")) { mergeVisible() }
     extras += smallChip(tr("Reference"), active.reference) { toggleReference(active) }.explained(tr("Reference"))
@@ -723,6 +730,16 @@ internal fun MainActivity.layerRow(layer: LayerInfo, rows: List<View>, list: Lin
             if (renamingLayer == layer.id) renameField(layer) else layerName(layer, selected),
             LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) },
         )
+        if (layer.sketch) {
+            addView(
+                ImageView(context).apply {
+                    setImageResource(R.drawable.ic_cube)
+                    alpha = 0.7f
+                    contentDescription = tr("3D layer")
+                },
+                LinearLayout.LayoutParams(dp(16), dp(16)).apply { setMargins(dp(4), 0, dp(4), 0) },
+            )
+        }
         // The lock sits with the layer's tools, and shows here only while it's on.
         if (layer.alphaLock) addView(iconButton(R.drawable.ic_lock, tr("Lock transparency")) { toggleAlphaLock(layer) })
         addView(
@@ -965,23 +982,27 @@ internal fun MainActivity.requestLayerThumbnails() {
     }
 }
 
-internal fun MainActivity.addLayer(name: String? = null) {
+internal fun MainActivity.addLayer(name: String? = null, sketch: Boolean = false) {
     if (layerSlots >= maxLayers) {
         say(tr("This canvas can hold %1 layers", maxLayers), long = true)
         return
     }
     val id = document.nextLayerId++
     engineLayers.add(id)
-    canvas.act { NativeEngine.createLayer(it, id) }
+    canvas.act {
+        NativeEngine.createLayer(it, id)
+        if (sketch) NativeEngine.makeSketch(it, id)
+    }
     editLayers {
         val index = document.layers.indexOfFirst { it.id == document.activeLayer } + 1
-        document.layers.add(index, LayerInfo(id, name ?: tr("Layer %1", id)))
+        document.layers.add(index, LayerInfo(id, name ?: tr("Layer %1", id), sketch = sketch))
         document.activeLayer = id
     }
     refreshLayers()
 }
 
-internal fun MainActivity.duplicateLayer(layer: LayerInfo) {
+/** [change] adjusts the copy before it goes in, as one step. */
+internal fun MainActivity.duplicateLayer(layer: LayerInfo, change: (LayerInfo) -> Unit = {}) {
     if (layerSlots >= maxLayers) {
         say(tr("This canvas can hold %1 layers", maxLayers), long = true)
         return
@@ -998,6 +1019,7 @@ internal fun MainActivity.duplicateLayer(layer: LayerInfo) {
     }
     editLayers {
         val copy = layer.copy(id = id, name = tr("%1 copy", layer.name), file = null, maskId = mask, maskFile = null)
+        change(copy)
         document.layers.add(document.layers.indexOf(layer) + 1, copy)
         document.activeLayer = id
     }
@@ -1020,6 +1042,7 @@ internal fun MainActivity.mergeDown(layer: LayerInfo) {
     editLayers(pixels = true) {
         document.layers.remove(layer)
         if (below.maskEnabled) below.maskId = 0
+        below.sketch = false  // What's merged is paint.
         document.activeLayer = below.id
     }
     refreshLayers()

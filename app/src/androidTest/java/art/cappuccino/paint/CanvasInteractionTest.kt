@@ -994,14 +994,14 @@ class CanvasInteractionTest {
         }
         var ready = false
         repeat(40) {
-            onStudio { ready = it.stickerReady }
+            scenario.onActivity { ready = it.stickerReady }
             if (!ready) SystemClock.sleep(200)
         }
         assertTrue("the sticker panel should read the drawing", ready)
         onStudio { it.makeSticker(export = false) }
         var made = false
         repeat(60) {
-            onStudio { made = it.activeLayer()?.sticker == true }
+            scenario.onActivity { made = it.activeLayer()?.sticker == true }
             if (!made) SystemClock.sleep(250)
         }
         assertTrue("the sticker should be the active layer", made)
@@ -1897,6 +1897,87 @@ class CanvasInteractionTest {
         pinch()
         settle()
         assertTrue("pinch did not enlarge the paper", isPaper(edgeX, probeY))
+    }
+
+    private fun drag(fromX: Float, fromY: Float, toX: Float, toY: Float) {
+        val down = SystemClock.uptimeMillis()
+        inject(MotionEvent.ACTION_DOWN, down, 0, listOf(Pointer(0, fromX, fromY)), stylus = false)
+        for (step in 1..20) {
+            val t = step / 20f
+            inject(MotionEvent.ACTION_MOVE, down, step * 10L, listOf(Pointer(0, fromX + (toX - fromX) * t, fromY + (toY - fromY) * t)), stylus = false)
+        }
+        inject(MotionEvent.ACTION_UP, down, 220L, listOf(Pointer(0, toX, toY)), stylus = false)
+    }
+
+    @Test
+    fun a3dLayerDrawsTurnsUndoesAndComesBack() {
+        val y = height * 0.5f
+        onStudio {
+            it.setColor(Color.BLACK)
+            it.addSketchLayer()
+            it.selectTool(BrushKind.SKETCH_PENCILS[1])
+        }
+        settle()
+        stroke(width * 0.4f, y, width * 0.6f, y)
+        assertTrue("the pencil didn't draw on the sheet", soon { hasInk(width / 2f, y) })
+        tap(2)
+        assertTrue("undo left the 3D stroke", soon { !hasInk(width / 2f, y) })
+        tap(3)
+        assertTrue("redo didn't bring the 3D stroke back", soon { hasInk(width / 2f, y) })
+
+        var before = emptyList<Float>()
+        onStudio { before = it.documentForTest.sketchView }
+        drag(width * 0.5f, height * 0.6f, width * 0.6f, height * 0.6f)
+        assertTrue("a finger didn't turn the view", soon {
+            var turned = false
+            onStudio { turned = it.documentForTest.sketchView.size == 2 && it.documentForTest.sketchView != before }
+            turned
+        })
+
+        var id = ""
+        val saved = java.util.concurrent.CountDownLatch(1)
+        onStudio {
+            id = it.documentForTest.id
+            it.markUnsaved()
+            it.save { saved.countDown() }
+        }
+        assertTrue("saving took too long", saved.await(20, java.util.concurrent.TimeUnit.SECONDS))
+        val loaded = ArtworkStore(InstrumentationRegistry.getInstrumentation().targetContext).load(id)!!
+        assertTrue(loaded.layers.last().sketch)
+        assertTrue("the strokes weren't saved", loaded.sketches.getValue(loaded.layers.last().id).length > 100)
+        assertEquals(2, loaded.sketchView.size)
+        scenario.close()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        scenario = ActivityScenario.launch(android.content.Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_ARTWORK, id))
+        SystemClock.sleep(2000)
+        assertTrue("the 3D layer came back empty", soon { hasInk(width / 2f, y) })
+
+        onStudio { it.convertToPaint(it.activeLayer()!!) }
+        settle()
+        onStudio {
+            assertFalse("the copy is still 3D", it.activeLayer()!!.sketch)
+            assertTrue("a flat brush comes back", it.canvasForTest.brushKind.sketch < 0)
+            val kept = it.documentForTest.layers.single { layer -> layer.sketch }
+            assertFalse("the 3D layer hides under it", kept.visible)
+        }
+        assertTrue("the painted copy is empty", hasInk(width / 2f, y))
+    }
+
+    @Test
+    fun aPencilDrawsOnTheFigure() {
+        onStudio {
+            it.setColor(Color.BLACK)
+            it.addSketchLayer()
+            it.selectTool(BrushKind.SKETCH_PENCILS[1])
+            it.canvasForTest.act { engine ->
+                NativeEngine.setSketchView(engine, 0f, 0f)
+                NativeEngine.setSketchSurface(engine, 6)
+            }
+        }
+        settle()
+        // Across the belly, which is wider than the stroke.
+        stroke(width * 0.5f - 12f, height * 0.47f, width * 0.5f + 12f, height * 0.47f)
+        assertTrue("the pencil missed the figure", soon { hasInk(width / 2f, height * 0.47f) })
     }
 
     private fun waitForPaper() {

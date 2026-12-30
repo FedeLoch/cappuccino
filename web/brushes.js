@@ -388,13 +388,27 @@ const PAINTERLY_BRUSHES = [
   }),
 ];
 
+// Uneven on purpose, with broken edges and a surface of their own, as in Model.kt.
+const [CHARCOAL_BLOCK, DRY_SUMI, TORN_EDGE, CRACKED] = [
+  kind("charcoal-block", "Charcoal block", 0.75, 0.03, 0.8, 0.45, 0.85, 0, 120, {
+    tip: shapeTip("Flat", 0.1), paper: 8, paperDepth: 0.95, rough: 0.8,
+  }),
+  kind("dry-sumi", "Dry sumi", 0.35, 0.025, 1, 0.2, 0.95, 0, 90, {
+    tip: shapeTip("Bristles", 0.05), followStroke: true, taper: 0.2, paper: 6, paperDepth: 0.95, paperScale: 1.3, rough: 0.75,
+  }),
+  kind("torn-edge", "Torn edge", 0.85, 0.03, 1, 0.05, 1, 0, 100, { tip: shapeTip("Round", 0.02), paper: 7, paperDepth: 0.35, paperScale: 1.5, rough: 1 }),
+  kind("cracked", "Cracked paint", 0.8, 0.03, 1, 0.3, 0.9, 0, 140, {
+    tip: shapeTip("Square", 0.1), strokeJitter: 0.1, followStroke: true, paper: 7, paperDepth: 1, paperScale: 2, rough: 0.6,
+  }),
+];
+
 const PAINT_BRUSHES = [INK, LINER, FINE_PENCIL, PENCIL, SOFT_PENCIL, CHARCOAL, CHALK, MARKER, SOFT, WASH];
 export const BRUSH_FAMILIES = [
   ["Sketch", [...PAINT_BRUSHES.slice(0, 7), GRAPHITE, VINE_CHARCOAL]],
-  ["Ink", [CALLIGRAPHY, DRY_INK, STIPPLE]],
+  ["Ink", [CALLIGRAPHY, DRY_INK, DRY_SUMI, STIPPLE]],
   ["Paint", [WATERCOLOR, WET_OIL, SOFT_BLEND, DRY_CANVAS, ...PAINT_BRUSHES.slice(7), SPONGE, DRY_BRUSH, ACRYLIC, DRY_ACRYLIC, GOUACHE, OIL]],
-  ["Painterly", PAINTERLY_BRUSHES],
-  ["Rough", [CRAYON, PASTEL, SPATTER, NOISE, ROUGH_INK, ROUGH_ROUND, GRUNGE]],
+  ["Painterly", [...PAINTERLY_BRUSHES, CRACKED, TORN_EDGE]],
+  ["Rough", [CRAYON, PASTEL, CHARCOAL_BLOCK, SPATTER, NOISE, ROUGH_INK, ROUGH_ROUND, GRUNGE]],
   ["Elements", [CLOUDS, STARS, SNOW, LEAVES, GRASS, ROCKS, PARTICLES]],
 ];
 

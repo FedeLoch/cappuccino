@@ -56,6 +56,13 @@ public:
     // Reads the vertices and faces of a Wavefront OBJ file. False when there's nothing to draw.
     bool loadObj(const std::string& text);
     ModelShape shape() const { return shape_; }
+    // Its surface, with the middle at zero and height 1, to draw on in 3D.
+    void surface(std::vector<Vec3>& points, std::vector<Vec3>& normals, std::vector<uint32_t>& triangles) {
+        if (stale_) rebuild();
+        points = positions_;
+        normals = normals_;
+        triangles = indices_;
+    }
     size_t triangleCount() {
         if (stale_) rebuild();
         return indices_.size() / 3;

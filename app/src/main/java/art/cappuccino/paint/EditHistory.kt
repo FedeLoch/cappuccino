@@ -14,6 +14,9 @@ class LayerState(
 sealed interface Edit {
     data object Stroke : Edit
 
+    /** A stroke on a 3D layer. The crash journal only knows paint, so it never hears of these. */
+    data object Sketch : Edit
+
     /**
      * A change to the layer list or its settings. [pixels] means the change also has a pixel
      * entry in the engine's history, and [mergeKey] joins a run of edits, such as a slider drag.

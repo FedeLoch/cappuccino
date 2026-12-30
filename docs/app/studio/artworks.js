@@ -27,6 +27,7 @@ import { hideShapeHandles } from "./strokes.js";
 import { endPoses, showWarmupBar, warmupBar } from "./study.js";
 import { segmentedLight, serifTitle } from "./text.js";
 import { finishLiquify, finishTransform } from "./transform.js";
+import { followLayer, readSketches, writeSketches } from "./sketch.js";
 import { fitView, queueCompose } from "./view.js";
 
 // Puts the small view up again if it was left on. Warm-ups keep the page clear.
@@ -94,6 +95,7 @@ export function save(withPreview) {
       engine._free(pointer);
     }
   }
+  target.manifest.sketches = readSketches();
   const thumbnail = encodeComposite(THUMBNAIL_WIDTH, thumbnailHeight(target.width, target.height), "image/png");
   const preview = withPreview ? encodeComposite(PREVIEW_WIDTH, previewHeight(target.width, target.height), "image/jpeg") : null;
   app.unsaved = false;
@@ -188,6 +190,7 @@ export async function openDocument(next) {
   } finally {
     engine._free(pointer);
   }
+  writeSketches(manifest);
   engine._cap_set_active_layer(manifest.activeLayer || ids[0]);
   app.symmetry = manifest.symmetry || 0;
   perspectiveLog.reset();
@@ -202,6 +205,7 @@ export async function openDocument(next) {
   stopPlaying();
   refreshAnimationBar();
   app.ready = true;
+  followLayer();
   showSmallView();
   app.referenceFilter = "";
   app.pickingReferences = false;

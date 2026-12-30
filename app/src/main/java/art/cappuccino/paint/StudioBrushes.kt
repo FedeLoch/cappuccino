@@ -53,7 +53,7 @@ internal fun MainActivity.toolGrid(
                     selectTool(kind)
                     closePanel()
                 }
-                if (!kind.isEraser) {
+                if (!kind.isEraser && kind.sketch < 0) {
                     setOnLongClickListener {
                         toggleFavorite(kind)
                         true
@@ -90,18 +90,24 @@ internal fun MainActivity.brushFamilies(): List<Pair<String, List<BrushKind>>> {
 }
 
 internal fun MainActivity.brushPanel(): View = column().apply {
+    val inSpace = onSketch
+    if (inSpace && brushPage != 2) brushPage = 0
     addView(
         LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(label(tr("Brushes"), 16f), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(iconButton(R.drawable.ic_add, tr("New brush")) { openBrushEditor(null) })
+            addView(label(if (inSpace) tr("3D pencils") else tr("Brushes"), 16f), LinearLayout.LayoutParams(0, -2, 1f))
+            minimumHeight = dp(40)
+            if (!inSpace) addView(iconButton(R.drawable.ic_add, tr("New brush")) { openBrushEditor(null) })
         },
     )
     val active = canvas.brushKind
     // Picking a brush and tuning it are side by side, so neither waits at the bottom of a scroll.
     addView(
-        segmented(listOf(tr("Library"), tr("Shape"), tr("Texture"), tr("Feel")), brushPage) {
-            brushPage = it
+        segmented(
+            if (inSpace) listOf(tr("Library"), tr("Texture")) else listOf(tr("Library"), tr("Shape"), tr("Texture"), tr("Feel")),
+            if (inSpace) brushPage / 2 else brushPage,
+        ) {
+            brushPage = if (inSpace) it * 2 else it
             rerender("brushes", ::brushPanel)
         },
     )
@@ -111,6 +117,11 @@ internal fun MainActivity.brushPanel(): View = column().apply {
             2 -> brushTexture(active)
             else -> brushFeel(active)
         }
+        return@apply
+    }
+    val color = if (Color.luminance(canvas.brushColor) < 0.08f) TEXT_COLOR else canvas.brushColor
+    if (inSpace) {
+        gapped(toolGrid(BrushKind.SKETCH_PENCILS, color))
         return@apply
     }
     val recent = recentBrushes()
@@ -136,7 +147,6 @@ internal fun MainActivity.brushPanel(): View = column().apply {
             rerender("brushes", ::brushPanel)
         },
     )
-    val color = if (Color.luminance(canvas.brushColor) < 0.08f) TEXT_COLOR else canvas.brushColor
     gapped(toolGrid(family.second, color, favoriteIds()))
     gapped(label(tr("Hold a brush to add it to ★."), 12f, MUTED_TEXT))
 }

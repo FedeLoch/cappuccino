@@ -677,8 +677,9 @@ export class ArtworkStore {
     const keep = structuredClone(source.manifest);
     doc.manifest = {
       ...keep, name, width, height, variationOf: root?.id || source.id, updated: Date.now(), packs: [], journalSequence: 0,
-      layers: keep.layers.map((layer) => ({ ...layer, file: "", tiles: null, maskFile: "", maskTiles: null })),
+      layers: keep.layers.map((layer) => ({ ...layer, file: "", tiles: null, maskFile: "", maskTiles: null, sketch: false })),
     };
+    delete doc.manifest.sketches;
     delete doc.manifest.print;
     delete doc.manifest.corrections;
     await this.save(doc, regions, thumbnail, null);

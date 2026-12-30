@@ -58,6 +58,7 @@ import {
 import {
   dpr, fitView, queueCompose, resize, setStats, statsOn, toCanvasX, toCanvasY, writeView, zoomAt,
 } from "./studio/view.js";
+import { onSketch, sketchDown, sketchMove, sketchUp } from "./studio/sketch.js";
 
 for (const button of document.querySelectorAll("[data-icon]")) button.innerHTML = ICONS[button.dataset.icon];
 translatePage();
@@ -111,6 +112,7 @@ canvas.addEventListener("pointerdown", (event) => {
       app.tapFingers = 0;
       app.tapSpent = false;
     }
+    sketchUp(null, false);  // A second finger moves the canvas instead.
     touches.set(event.pointerId, { x: event.clientX * dpr, y: event.clientY * dpr });
     app.tapFingers += 1;
     if (touches.size === 2) {
@@ -175,6 +177,12 @@ canvas.addEventListener("pointerdown", (event) => {
   const eraserEnd = event.pointerType === "pen" && ((event.buttons & 32) !== 0 || (barrel && app.penButtonAction === 1));
   const kind = eraserEnd ? app.lastEraser : app.brush;
   capture(event);
+  if (onSketch()) {
+    fadeChrome(0.15);
+    app.strokePointer = event.pointerId;
+    sketchDown(event, kind, true);
+    return;
+  }
   if (kind.mode === "fill") {
     const rgb = hexToRgb(app.color);
     if (engine._cap_fill_at(Math.floor(toCanvasX(event.clientX * dpr, event.clientY * dpr)), Math.floor(toCanvasY(event.clientX * dpr, event.clientY * dpr)),
@@ -218,6 +226,7 @@ canvas.addEventListener("pointermove", (event) => {
     pickAt(event.clientX, event.clientY);
     return;
   }
+  if (sketchMove(event)) return;
   if (event.pointerId === app.strokePointer) {
     if (app.toolGesture) {
       moveToolGesture(event);
@@ -255,6 +264,12 @@ canvas.addEventListener("pointermove", (event) => {
       clearTimeout(app.holdTimer);
       showCopyMenu(middle.x, middle.y);
     }
+    return;
+  }
+  // On a 3D layer, one finger turns the view or carries the surface.
+  if (touches.size === 1 && onSketch() && app.tapTravel >= TAP_TRAVEL && app.tapFingers === 1) {
+    clearTimeout(app.pickTimer);
+    sketchDown(event, app.brush, false);
     return;
   }
   moveGesture();

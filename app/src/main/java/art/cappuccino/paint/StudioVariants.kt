@@ -63,7 +63,11 @@ internal fun MainActivity.variantsPanel(): View = column().apply {
 /** Turns the hue of every layer. One undo restores them all. */
 internal fun MainActivity.applyColorVariant(turn: Float) {
     closePanel()
-    val ids = document.layers.filter { it.adjust == null }.map { it.id }
+    val ids = document.layers.filter { it.adjust == null && !it.sketch }.map { it.id }
+    if (ids.isEmpty()) {
+        onAdjustment()
+        return
+    }
     val target = paintTarget()
     val values = floatArrayOf(turn, 1f, 0f, 0f, 0f, 0f)
     canvas.act { engine ->

@@ -15,6 +15,7 @@ import {
   closePanel, gap, rerender, say, segmented, showPanel, smallChip, toolSlider,
 } from "./panels.js";
 import { PAPERS, TEXT_COLOR, app, loadPreference, savePreference } from "./state.js";
+import { SKETCH_PENCILS, onSketch } from "./sketch.js";
 import { brushTaper, hexToRgb, varietyRow } from "./strokes.js";
 
 const toolSettings = new Map();  // Brush id -> size, opacity, and stabilizer.
@@ -135,25 +136,31 @@ function brushFamilies() {
 }
 
 export function brushPanel() {
+  if (onSketch() && brushPage !== 2) brushPage = 0;
   const families = brushFamilies();
   const family = families.find(([name]) => name === brushTab)
     || families.find(([, kinds]) => kinds.includes(app.brush))
     || families[0];
   const previewColor = luminance(app.color) < 0.08 ? TEXT_COLOR : app.color;
   // Picking a brush and tuning it are side by side, so neither waits at the bottom of a scroll.
+  const inSpace = onSketch();
   const body = h("div", { className: "column" },
     h("div", { className: "row header" },
-      h("div", { className: "title grow" }, "Brushes"),
-      h("button", {
+      h("div", { className: "title grow" }, inSpace ? "3D pencils" : "Brushes"),
+      !inSpace && h("button", {
         className: "icon", ariaLabel: "New brush", innerHTML: ICONS.add,
         onClick: () => openBrushEditor(null),
       })),
-    segmented(["Library", "Shape", "Texture", "Feel"], brushPage, (index) => {
-      brushPage = index;
+    segmented(inSpace ? ["Library", "Texture"] : ["Library", "Shape", "Texture", "Feel"], inSpace ? (brushPage === 2 ? 1 : 0) : brushPage, (index) => {
+      brushPage = inSpace ? index * 2 : index;
       rerender();
     }));
   if (brushPage > 0) {
     body.append(...[brushShape, brushTexture, brushFeel][brushPage - 1](app.brush));
+    return body;
+  }
+  if (inSpace) {
+    body.append(gap(toolGrid(SKETCH_PENCILS, previewColor, false)));
     return body;
   }
   body.append(
@@ -206,10 +213,11 @@ function brushTexture(kind) {
     surface.paper > 0 ? toolSlider("Grain size", Math.round((surface.scale - SMALLEST_GRAIN) / (BIGGEST_GRAIN - SMALLEST_GRAIN) * 100), (value) => {
       changeSurface(kind, { scale: SMALLEST_GRAIN + (BIGGEST_GRAIN - SMALLEST_GRAIN) * value / 100 });
     }) : "",
-    kind.mode === "paint" && !kind.eraser ? toolSlider("Wet: mixes with the paint under it", Math.round(surface.wet * 100), (value) => {
+    kind.sketch !== undefined ? toolSlider("Edge: from clean to rough", Math.round(surface.rough * 100), (value) => changeSurface(kind, { rough: value / 100 })) : "",
+    kind.mode === "paint" && !kind.eraser && kind.sketch === undefined ? toolSlider("Wet: mixes with the paint under it", Math.round(surface.wet * 100), (value) => {
       changeSurface(kind, { wet: value / 100 });
     }) : "",
-    gap(varietyRow(kind)),
+    kind.sketch === undefined ? gap(varietyRow(kind)) : "",
   ];
 }
 
@@ -319,11 +327,51 @@ function toggleFavorite(kind) {
 
 const tintedTips = new WeakMap();  // Tip bytes -> tint -> a canvas of that tip in that color.
 
+// The 3D pencils that aren't a trail of stamps: ink, ribbon, tube, and hatching, as in Ui.kt.
+function drawSketchPreview(c, sketch, width, height, tint) {
+  if (sketch < 1 || sketch > 4) return false;
+  const at = (t) => [width * (0.1 + 0.8 * t), height * (0.5 + 0.26 * Math.sin(t * 2 * Math.PI))];
+  const wave = (half, dy, color, cap) => {
+    c.beginPath();
+    for (let step = 0; step <= 48; step++) {
+      const [x, y] = at(step / 48);
+      if (step) c.lineTo(x, y + dy); else c.moveTo(x, y + dy);
+    }
+    c.lineWidth = half * 2;
+    c.lineCap = cap;
+    c.lineJoin = "round";
+    c.strokeStyle = color;
+    c.stroke();
+  };
+  if (sketch === 1) wave(height * 0.05, 0, tint, "round");
+  if (sketch === 2) wave(height * 0.16, 0, tint, "butt");
+  if (sketch === 3) {
+    wave(height * 0.18, 0, tint, "round");
+    wave(height * 0.05, height * 0.11, "rgba(0,0,0,0.28)", "round");
+    wave(height * 0.035, -height * 0.08, "rgba(255,255,255,0.55)", "round");
+  }
+  if (sketch === 4) {
+    c.lineWidth = height * 0.035;
+    c.lineCap = "round";
+    c.strokeStyle = tint;
+    for (let step = 0; step <= 26; step++) {
+      const [x, y] = at(step / 26);
+      const reach = height * (0.13 + 0.07 * Math.sin(step * 2.4));
+      c.beginPath();
+      c.moveTo(x + reach * 0.35, y - reach);
+      c.lineTo(x - reach * 0.35, y + reach);
+      c.stroke();
+    }
+  }
+  return true;
+}
+
 // Paints a sample stroke with a rough match of the brush, as BrushPreview in Ui.kt does.
 function drawBrushPreview(element, kind, tint) {
   const c = element.getContext("2d");
   const width = element.width;
   const height = element.height;
+  if (kind.sketch !== undefined && drawSketchPreview(c, kind.sketch, width, height, tint)) return;
   const random = new JavaRandom(javaHash(kind.id));
   const scattered = kind.scatter > 0;
   const maxRadius = height * (scattered ? 0.1 : 0.22);

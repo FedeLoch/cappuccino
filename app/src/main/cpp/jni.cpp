@@ -516,6 +516,106 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_redo(JNIEnv*, jobj
     renderer(handle)->redo();
 }
 
+// 3D layers, as the cap_*_sketch functions on the web.
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_makeSketch(JNIEnv*, jobject, jlong handle, jint id) {
+    renderer(handle)->makeSketch(id);
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_flattenSketch(JNIEnv*, jobject, jlong handle, jint id) {
+    renderer(handle)->flattenSketch(id);
+}
+
+JNIEXPORT jbyteArray JNICALL Java_art_cappuccino_paint_NativeEngine_readSketch(JNIEnv* env, jobject, jlong handle, jint id) {
+    const std::vector<uint8_t> bytes = renderer(handle)->readSketch(id);
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(bytes.size()));
+    env->SetByteArrayRegion(out, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<const jbyte*>(bytes.data()));
+    return out;
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_writeSketch(JNIEnv* env, jobject, jlong handle, jint id,
+                                                                          jbyteArray saved) {
+    std::vector<uint8_t> bytes(env->GetArrayLength(saved));
+    env->GetByteArrayRegion(saved, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
+    renderer(handle)->writeSketch(id, bytes.data(), bytes.size());
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setSketchView(JNIEnv*, jobject, jlong handle, jfloat yaw,
+                                                                            jfloat pitch) {
+    renderer(handle)->setSketchView(yaw, pitch);
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_turnSketch(JNIEnv*, jobject, jlong handle, jfloat yaw,
+                                                                         jfloat pitch) {
+    renderer(handle)->turnSketch(yaw, pitch);
+}
+
+JNIEXPORT jfloatArray JNICALL Java_art_cappuccino_paint_NativeEngine_sketchView(JNIEnv* env, jobject, jlong handle) {
+    const float values[2] = {renderer(handle)->sketchView().yaw, renderer(handle)->sketchView().pitch};
+    jfloatArray out = env->NewFloatArray(2);
+    env->SetFloatArrayRegion(out, 0, 2, values);
+    return out;
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_settleSketches(JNIEnv*, jobject, jlong handle) {
+    renderer(handle)->settleSketches();
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setSketchSurface(JNIEnv*, jobject, jlong handle, jint shape) {
+    if (shape < static_cast<int>(cappuccino::SketchShape::kFigure)) {
+        renderer(handle)->setSketchSurface(shape);
+        return;
+    }
+    // The same body and pose as the 3D aid, without changing it.
+    cappuccino::ModelScene scene;
+    {
+        const std::lock_guard<std::mutex> guard(modelLock());
+        scene = modelScene();
+    }
+    const auto kind = static_cast<cappuccino::SketchShape>(shape);
+    scene.setShape(kind == cappuccino::SketchShape::kHead ? cappuccino::ModelShape::kHead : cappuccino::ModelShape::kFigure);
+    std::vector<cappuccino::Vec3> places, normals;
+    std::vector<uint32_t> triangles;
+    scene.surface(places, normals, triangles);
+    renderer(handle)->setSketchModel(kind, places, normals, triangles);
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setSketchGuide(JNIEnv*, jobject, jlong handle, jfloat size) {
+    renderer(handle)->setSketchGuide(size);
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_sketchDown(
+    JNIEnv*, jobject, jlong handle, jint pencil, jfloat diameter, jfloat red, jfloat green, jfloat blue, jint paper,
+    jfloat paperDepth, jfloat paperScale, jfloat rough, jboolean erase, jboolean draws, jfloat x, jfloat y,
+    jfloat pressure, jfloat reach) {
+    cappuccino::SketchStroke fresh;
+    fresh.pencil = static_cast<cappuccino::SketchPencil>(std::clamp<int>(pencil, 0, cappuccino::kSketchPencils - 1));
+    fresh.color[0] = red;
+    fresh.color[1] = green;
+    fresh.color[2] = blue;
+    fresh.paper = static_cast<uint32_t>(paper);
+    fresh.paperDepth = paperDepth;
+    fresh.paperScale = paperScale;
+    fresh.rough = rough;
+    renderer(handle)->sketchDown(fresh, diameter, erase, draws, x, y, pressure, reach);
+}
+
+// Several places at once: x, y and pressure of each.
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_sketchMove(JNIEnv* env, jobject, jlong handle,
+                                                                         jfloatArray places) {
+    const FloatArray values(env, places);
+    for (int i = 0; i + 2 < values.size(); i += 3) {
+        renderer(handle)->sketchMove(values.get()[i], values.get()[i + 1], values.get()[i + 2]);
+    }
+}
+
+JNIEXPORT jint JNICALL Java_art_cappuccino_paint_NativeEngine_sketchUp(JNIEnv*, jobject, jlong handle) {
+    return static_cast<jint>(renderer(handle)->sketchUp());
+}
+
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_sketchCancel(JNIEnv*, jobject, jlong handle) {
+    renderer(handle)->sketchCancel();
+}
+
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelShape(JNIEnv*, jobject, jint shape) {
     const std::lock_guard<std::mutex> guard(modelLock());
     modelScene().setShape(static_cast<cappuccino::ModelShape>(shape));

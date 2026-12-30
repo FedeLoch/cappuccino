@@ -15,6 +15,7 @@ import { markSelection, selectWholeLayer } from "./selection.js";
 import { app } from "./state.js";
 import { poseSession, undoneWarmupStrokes, warmupStrokes } from "./study.js";
 import { askForText } from "./text.js";
+import { addSketchLayer, convertToPaint, followLayer } from "./sketch.js";
 import { liquifying, startLiquify, startTransform } from "./transform.js";
 import { queueCompose } from "./view.js";
 
@@ -121,7 +122,7 @@ export function newLayer(id, name) {
   return {
     id, name, opacity: 1, visible: true, blend: 0, alphaLock: false, clip: false, group: 0,
     file: "", tiles: null, mask: 0, maskEnabled: true, maskFile: "", text: "", textSize: 0, textColor: 0,
-    sticker: false, maskTiles: null,
+    sticker: false, maskTiles: null, sketch: false,
   };
 }
 
@@ -152,6 +153,7 @@ export function setEditingMask(editing) {
   app.editingMask = editing;
   engine._cap_set_active_layer(paintTarget());
   markMaskEditing();
+  followLayer();
 }
 
 export function applyLayerProperties(layer, share = animationShare(layer)) {
@@ -176,6 +178,7 @@ export function syncLayers(structural) {
   if (structural) applyLayerOrder();
   layers().forEach((layer) => applyLayerProperties(layer));
   if (structural) engine._cap_set_active_layer(paintTarget());
+  followLayer();
   engine._cap_set_reference_layer(layers().find((it) => it.reference)?.id || 0);
   queueCompose();
 }
@@ -241,6 +244,7 @@ export function selectLayer(layer) {
   markMaskEditing();
   app.doc.manifest.activeLayer = layer.id;
   engine._cap_set_active_layer(layer.id);
+  followLayer();
   if (app.doc.manifest.animation) {
     syncLayers(false);
     refreshAnimationBar();
@@ -253,21 +257,23 @@ export function sayFull() {
 }
 
 // Adds a layer above the active one, as MainActivity.addLayer() does.
-export function addLayer({ blend = 0, name = null } = {}) {
+export function addLayer({ blend = 0, name = null, sketch = false } = {}) {
   if (!app.doc) return;
   if (layerSlots() >= app.maxLayers) return sayFull();
   const id = app.doc.manifest.nextLayerId++;
   engineLayers.add(id);
   engine._cap_create_layer(id);
+  if (sketch) engine._cap_make_sketch(id);
   editLayers(() => {
     const index = layers().findIndex((layer) => layer.id === app.doc.manifest.activeLayer) + 1;
-    layers().splice(index, 0, { ...newLayer(id, name || `Layer ${id}`), blend });
+    layers().splice(index, 0, { ...newLayer(id, name || `Layer ${id}`), blend, sketch });
     app.doc.manifest.activeLayer = id;
   });
   refreshLayers();
 }
 
-export function duplicateLayer(layer) {
+// change adjusts the copy before it goes in, as one step.
+export function duplicateLayer(layer, change = null) {
   if (layerSlots() >= app.maxLayers) return sayFull();
   setEditingMask(false);
   const id = app.doc.manifest.nextLayerId++;
@@ -278,6 +284,7 @@ export function duplicateLayer(layer) {
   if (mask) engine._cap_duplicate_layer(layer.mask, mask);
   editLayers(() => {
     const copy = { ...structuredClone(layer), id, name: `${layer.name} copy`, file: "", tiles: null, mask, maskFile: "", maskTiles: null };
+    change?.(copy);
     layers().splice(layers().indexOf(layerById(layer.id)) + 1, 0, copy);
     app.doc.manifest.activeLayer = id;
   });
@@ -300,6 +307,7 @@ export function mergeDown(layer) {
   editLayers(() => {
     layers().splice(index, 1);
     if (below.maskEnabled) below.mask = 0;
+    below.sketch = false;  // What's merged is paint.
     app.doc.manifest.activeLayer = below.id;
   }, { pixels: true });
   refreshLayers();
@@ -417,7 +425,7 @@ function setClip(layer, clip) {
 
 // Adds a mask to the active layer. Any selection stays visible and the rest is hidden.
 function addMask() {
-  if (onAdjustment()) return;
+  if (onAdjustment(true)) return;
   const layer = activeLayer();
   if (!layer) return;
   if (layerSlots() >= app.maxLayers) return sayFull();
@@ -613,6 +621,7 @@ export function layersPanel() {
       h("button", { className: "icon", ariaLabel: "Select layers", innerHTML: ICONS.check_layers, onClick: () => pickLayer(null) }),
       // In an animation every layer is a frame, so there's nothing below for it to change.
       !app.doc.manifest.animation && h("button", { className: "icon", ariaLabel: "Add adjustment layer", innerHTML: ICONS.adjust, onClick: () => addAdjustment() }),
+      !app.doc.manifest.animation && h("button", { className: "icon", ariaLabel: "Add 3D layer", title: "Add 3D layer", innerHTML: ICONS.cube_add, onClick: () => addSketchLayer() }),
       h("button", { className: "icon", ariaLabel: "Add layer", innerHTML: ICONS.add, onClick: () => addLayer() })));
   const list = h("div", { className: "column gap layer-list", onScroll: (event) => { layerListScroll = event.target.scrollTop; } });
   let shownGroup = 0;
@@ -663,15 +672,17 @@ export function layersPanel() {
     return body;
   }
   body.append(gap(h("div", { className: "tile-grid six" },
-    tile("transform", "Transform", () => startTransform()),
-    tile("select", "Select", () => selectWholeLayer(active)),
-    tile("liquify", "Liquify", () => startLiquify()),
-    tile("filter", "Filters", () => openFilters()),
-    tile("adjust", "Adjust", () => {
-      setEditingMask(false);
-      closePanel();
-      showPanel("adjust", adjustPanel);
-    }),
+    ...(active.sketch ? [tile("select", "Select", () => selectWholeLayer(active))] : [
+      tile("transform", "Transform", () => startTransform()),
+      tile("select", "Select", () => selectWholeLayer(active)),
+      tile("liquify", "Liquify", () => startLiquify()),
+      tile("filter", "Filters", () => openFilters()),
+      tile("adjust", "Adjust", () => {
+        setEditingMask(false);
+        closePanel();
+        showPanel("adjust", adjustPanel);
+      }),
+    ]),
     tile("mask", "Mask", () => {
       if (!active.mask) addMask(); else setEditingMask(!app.editingMask);
       refreshLayers();
@@ -680,7 +691,7 @@ export function layersPanel() {
       setClip(active, !active.clip);
       refreshLayers();
     }, active.clip),
-    tile("lock", "Lock", () => toggleAlphaLock(active), active.alphaLock),
+    !active.sketch && tile("lock", "Lock", () => toggleAlphaLock(active), active.alphaLock),
     tile("duplicate", "Duplicate", () => duplicateLayer(active)),
     tile("merge", "Merge", () => mergeDown(active)),
     tile("group", active.group ? "Ungroup" : "Group", () => toggleGroup(active)),
@@ -691,7 +702,7 @@ export function layersPanel() {
         setMaskEnabled(active, !active.maskEnabled);
         refreshLayers();
       }),
-      smallChip("Apply mask", false, () => {
+      !active.sketch && smallChip("Apply mask", false, () => {
         applyMask(active);
         refreshLayers();
       }),
@@ -700,6 +711,10 @@ export function layersPanel() {
         refreshLayers();
       }))));
   }
+  if (active.sketch) body.append(gap(h("div", { className: "chips" }, smallChip("Convert to 2D", false, () => {
+    convertToPaint(active);
+    refreshLayers();
+  }))));
   if (active.text) body.append(gap(h("div", { className: "chips" }, smallChip("Edit text", false, () => askForText(active)))));
   body.append(gap(h("div", { className: "chips" },
     layers().filter((layer) => layer.visible).length >= 2 && smallChip("Merge visible", false, () => mergeVisible()),

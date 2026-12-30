@@ -271,6 +271,7 @@ class BrushPreview(
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (drawSketch(canvas)) return
         random.setSeed(kind.id.hashCode().toLong())
         val scattered = kind.scatter > 0f
         val maxRadius = height * if (scattered) 0.1f else 0.22f
@@ -299,6 +300,49 @@ class BrushPreview(
             }
         }
         grainBitmap?.let { canvas.drawBitmap(it, null, RectF(0f, 0f, width.toFloat(), width.toFloat()), grainPaint) }
+    }
+
+    /** The 3D pencils that aren't a trail of stamps: ink, ribbon, tube, and hatching, as in web/studio/brush.js. */
+    private fun drawSketch(canvas: Canvas): Boolean {
+        if (kind.sketch !in 1..4) return false
+        val tall = height.toFloat()
+        fun x(t: Float) = width * (0.1f + 0.8f * t)
+        fun y(t: Float) = tall * (0.5f + 0.26f * sin(t * 2f * PI.toFloat()))
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+        }
+        fun wave(half: Float, down: Float, tint: Int, cap: Paint.Cap = Paint.Cap.ROUND) {
+            val path = android.graphics.Path()
+            for (step in 0..48) {
+                val t = step / 48f
+                if (step == 0) path.moveTo(x(t), y(t) + down) else path.lineTo(x(t), y(t) + down)
+            }
+            line.color = tint
+            line.strokeWidth = half * 2f
+            line.strokeCap = cap
+            canvas.drawPath(path, line)
+        }
+        when (kind.sketch) {
+            1 -> wave(tall * 0.05f, 0f, color)
+            2 -> wave(tall * 0.16f, 0f, color, Paint.Cap.BUTT)
+            3 -> {
+                wave(tall * 0.18f, 0f, color)
+                wave(tall * 0.05f, tall * 0.11f, 0x47000000)
+                wave(tall * 0.035f, -tall * 0.08f, 0x8CFFFFFF.toInt())
+            }
+            else -> {
+                line.color = color
+                line.strokeWidth = tall * 0.035f
+                line.strokeCap = Paint.Cap.ROUND
+                for (step in 0..26) {
+                    val t = step / 26f
+                    val reach = tall * (0.13f + 0.07f * sin(step * 2.4f))
+                    canvas.drawLine(x(t) + reach * 0.35f, y(t) - reach, x(t) - reach * 0.35f, y(t) + reach, line)
+                }
+            }
+        }
+        return true
     }
 }
 

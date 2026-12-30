@@ -77,6 +77,8 @@ class BrushKind(
     /** How far strokes thin at their ends unless you change it, from 0 to 1. */
     val taper: Float = 0f,
     val surface: BrushSurface = BrushSurface(),
+    /** For the pencils of 3D layers, which one it is in the engine. -1 paints. */
+    val sketch: Int = -1,
 ) {
     val isTool get() = !isEraser && mode != BrushMode.PAINT
 
@@ -481,14 +483,45 @@ class BrushKind(
             "scumble", "Scumble", 0.7f, 0.05f, 0.7f, 0.6f, 0.7f, 0f, 170f, tip = shapeTip("Oval", 0.3f),
             strokeJitter = 0.2f, surface = BrushSurface(paper = 8, depth = 1f, scale = 1.2f, rough = 0.8f),
         )
-        val PAINTERLY_BRUSHES = listOf(BLOCK_IN, FLAT_GOUACHE, BRISTLE_DRAG, FACET, PALETTE_KNIFE, SCUMBLE)
         private val VINE_CHARCOAL = BrushKind(
             "vine-charcoal", "Vine charcoal", 0.6f, 0.05f, 0.55f, 0.7f, 0.6f, 0f, 55f, surface = BrushSurface(paper = 5, depth = 0.9f, rough = 0.5f),
         )
-        val INK_BRUSHES = listOf(CALLIGRAPHY, DRY_INK, STIPPLE)
-        val GRAIN_BRUSHES = listOf(CRAYON, PASTEL, SPATTER, NOISE, ROUGH_INK, ROUGH_ROUND, GRUNGE)
+
+        // Uneven on purpose, with broken edges and a surface of their own, in 2D as in the 3D pencils.
+        private val CHARCOAL_BLOCK = BrushKind(
+            "charcoal-block", "Charcoal block", 0.75f, 0.03f, 0.8f, 0.45f, 0.85f, 0f, 120f, tip = shapeTip("Flat", 0.1f),
+            surface = BrushSurface(paper = 8, depth = 0.95f, rough = 0.8f),
+        )
+        private val DRY_SUMI = BrushKind(
+            "dry-sumi", "Dry sumi", 0.35f, 0.025f, 1f, 0.2f, 0.95f, 0f, 90f, tip = shapeTip("Bristles", 0.05f),
+            followStroke = true, taper = 0.2f, surface = BrushSurface(paper = 6, depth = 0.95f, scale = 1.3f, rough = 0.75f),
+        )
+        private val TORN_EDGE = BrushKind(
+            "torn-edge", "Torn edge", 0.85f, 0.03f, 1f, 0.05f, 1f, 0f, 100f, tip = shapeTip("Round", 0.02f),
+            surface = BrushSurface(paper = 7, depth = 0.35f, scale = 1.5f, rough = 1f),
+        )
+        private val CRACKED = BrushKind(
+            "cracked", "Cracked paint", 0.8f, 0.03f, 1f, 0.3f, 0.9f, 0f, 140f, tip = shapeTip("Square", 0.1f),
+            strokeJitter = 0.1f, followStroke = true, surface = BrushSurface(paper = 7, depth = 1f, scale = 2f, rough = 0.6f),
+        )
+        val INK_BRUSHES = listOf(CALLIGRAPHY, DRY_INK, DRY_SUMI, STIPPLE)
+        val PAINTERLY_BRUSHES = listOf(BLOCK_IN, FLAT_GOUACHE, BRISTLE_DRAG, FACET, PALETTE_KNIFE, SCUMBLE, CRACKED, TORN_EDGE)
+        val GRAIN_BRUSHES = listOf(CRAYON, PASTEL, CHARCOAL_BLOCK, SPATTER, NOISE, ROUGH_INK, ROUGH_ROUND, GRUNGE)
         val ELEMENT_BRUSHES = listOf(CLOUDS, STARS, SNOW)
 
+        private fun sketchPencil(id: String, label: String, sketch: Int, size: Float, surface: BrushSurface = BrushSurface()) =
+            BrushKind("sketch-$id", label, 0.35f, 0.04f, 1f, 0f, 1f, 0f, size, surface = surface, sketch = sketch)
+
+        /** The pencils of 3D layers, in the engine's order, with the same numbers as web/studio/sketch.js. */
+        val SKETCH_PENCILS = listOf(
+            sketchPencil("pencil", "3D pencil", 0, 20f, BrushSurface(paper = 1, depth = 0.85f, rough = 0.25f)),
+            sketchPencil("ink", "3D ink", 1, 16f),
+            sketchPencil("ribbon", "Ribbon", 2, 70f),
+            sketchPencil("tube", "Tube", 3, 60f),
+            sketchPencil("hatch", "Hatching", 4, 90f),
+            sketchPencil("charcoal", "3D charcoal", 5, 60f, BrushSurface(paper = 8, depth = 0.9f, rough = 0.7f)),
+            sketchPencil("dry", "3D dry brush", 6, 110f, BrushSurface(paper = 6, depth = 0.85f, scale = 1.2f, rough = 0.7f)),
+        )
 
         private fun blobTip(paint: (Float, Float) -> Boolean) = ByteArray(TIP_SIZE * TIP_SIZE) { index ->
             val x = (index % TIP_SIZE) / (TIP_SIZE - 1f) * 2f - 1f
@@ -612,6 +645,8 @@ data class LayerInfo(
     var hold: Int = 1,
     /** Set on a layer that recolors what's under it. Its paint then hides the effect. */
     var adjust: Adjustment? = null,
+    /** A 3D layer: it holds strokes in space instead of paint. */
+    var sketch: Boolean = false,
 )
 
 /**

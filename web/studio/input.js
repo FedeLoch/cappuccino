@@ -7,6 +7,7 @@ import { endPick } from "./color.js";
 import { placeCompanion, scheduleNap } from "./companion.js";
 import { endStroke } from "./guides.js";
 import { redo, undo } from "./layers.js";
+import { sketchUp } from "./sketch.js";
 import { endToolGesture } from "./selection.js";
 import { TAP_TIMEOUT_MS, TAP_TRAVEL, app, canvas } from "./state.js";
 import { snapTimer } from "./strokes.js";
@@ -42,10 +43,13 @@ export function finishPointer(event, cancelled) {
     endPick();
     return;
   }
+  const sketched = sketchUp(event, cancelled);
   if (event.pointerId === app.strokePointer) {
     app.strokePointer = -1;
     clearTimeout(snapTimer);
-    if (app.toolGesture) {
+    if (sketched) {
+      // sketchUp() kept it.
+    } else if (app.toolGesture) {
       endToolGesture(cancelled);
     } else if (cancelled) {
       engine._cap_cancel_stroke();

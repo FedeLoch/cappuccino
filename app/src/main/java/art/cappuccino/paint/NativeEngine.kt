@@ -157,6 +157,33 @@ object NativeEngine {
         bufferWidth: Int,
         bufferHeight: Int,
     )
+    /** Turns a layer into a 3D one, which holds strokes in space instead of paint. */
+    external fun makeSketch(handle: Long, id: Int)
+    /** Leaves a 3D layer as plain paint, as it looks now. */
+    external fun flattenSketch(handle: Long, id: Int)
+    external fun readSketch(handle: Long, id: Int): ByteArray
+    external fun writeSketch(handle: Long, id: Int, saved: ByteArray)
+    /** Places the view before the strokes are loaded. [turnSketch] moves it on screen. */
+    external fun setSketchView(handle: Long, yaw: Float, pitch: Float)
+    external fun turnSketch(handle: Long, yaw: Float, pitch: Float)
+    /** The view's yaw and pitch. */
+    external fun sketchView(handle: Long): FloatArray
+    /** Draws the 3D layers sharp again after a turn. */
+    external fun settleSketches(handle: Long)
+    /** One of [SKETCH_SURFACES] by its number. */
+    external fun setSketchSurface(handle: Long, shape: Int)
+    /** The handles' size in screen pixels. 0 hides the surface. */
+    external fun setSketchGuide(handle: Long, size: Float)
+    external fun sketchDown(
+        handle: Long, pencil: Int, diameter: Float, red: Float, green: Float, blue: Float,
+        paper: Int, paperDepth: Float, paperScale: Float, rough: Float,
+        erase: Boolean, draws: Boolean, x: Float, y: Float, pressure: Float, reach: Float,
+    )
+    /** x, y, and pressure of each place. */
+    external fun sketchMove(handle: Long, places: FloatArray)
+    /** What the gesture did, as a SKETCH_ number in StudioSketch.kt. */
+    external fun sketchUp(handle: Long): Int
+    external fun sketchCancel(handle: Long)
     external fun undo(handle: Long)
     external fun redo(handle: Long)
 

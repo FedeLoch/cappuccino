@@ -57,6 +57,9 @@ that scatter leaves and rocks, smudge, fill, gradients, layers with masks and bl
 symmetry, perspective guides, selections with soft edges, and warps. Animate with frames and
 onion skin.
 
+Sketch in 3D on the same canvas: make a 3D layer, draw on a sheet, a ball, a figure, or a head,
+turn everything, and keep drawing. Convert it to paint whenever you like.
+
 Study with realistic 3D figures: turn them, light them, and drag their joints into the pose you
 need. Run timed pose sessions, take short lessons with a score, and check your values in gray.
 

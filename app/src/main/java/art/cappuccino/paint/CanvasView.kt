@@ -24,6 +24,7 @@ private const val MIN_ZOOM = 0.1f
 private const val MAX_ZOOM = 16f
 private const val TAP_TIMEOUT_MS = 300L
 private const val TAP_TRAVEL_DP = 16f
+private const val SKETCH_REACH_DP = 24f
 private const val FIRST_FRAME_RETRY_MS = 100L
 private const val LONG_PRESS_MS = 500L
 private const val HOLD_REPEAT_MS = 500L
@@ -224,6 +225,12 @@ class CanvasView(
     var onStrokePath: (FloatArray) -> Unit = {}
     var onStrokeRecord: (BrushState, FloatArray) -> Unit = { _, _ -> }
     var onPenNear: () -> Unit = {}
+    /** Set while the layer you're on is a 3D one. */
+    var sketching = false
+    /** A gesture on a 3D layer ended: what it did, and the view's yaw and pitch. */
+    var onSketchDone: (Int, FloatArray) -> Unit = { _, _ -> }
+    private var sketchPointer = MotionEvent.INVALID_POINTER_ID
+    private var sketchByPen = false
     /** The pen's button, set to open the QuickMenu, was pressed at this spot on the view. */
     var onQuickMenu: (Float, Float) -> Unit = { _, _ -> }
     /** Drawing Assist: the guide directions a stroke may follow from a canvas point, or null when off. */
@@ -622,6 +629,7 @@ class CanvasView(
         if (transformMode) return onTransformEvent(event)
         if (toolGesture) return onToolGesture(event)
         if (penPicking) return onPenPick(event)
+        if (sketchHeld && sketchByPen) return onSketchEvent(event)
         val index = event.actionIndex
         val startsStroke = acceptsInput &&
             event.actionMasked == MotionEvent.ACTION_DOWN && isPen(event, index)
@@ -637,6 +645,68 @@ class CanvasView(
         MotionEvent.TOOL_TYPE_ERASER,
         MotionEvent.TOOL_TYPE_MOUSE -> true
         else -> false
+    }
+
+    /** Hands a touch on a 3D layer to the engine, which decides if it draws, turns, or moves the surface. */
+    private fun beginSketch(event: MotionEvent, kind: BrushKind, draws: Boolean, x: Float, y: Float) {
+        sketchPointer = event.getPointerId(0)
+        sketchByPen = draws
+        viewMatrix.invert(inverseMatrix)
+        val spot = floatArrayOf(x, y).also(inverseMatrix::mapPoints)
+        val surface = surfaces[kind.id] ?: kind.surface
+        val red = Color.red(brushColor) / 255f
+        val green = Color.green(brushColor) / 255f
+        val blue = Color.blue(brushColor) / 255f
+        val diameter = brushDiameter
+        val pressure = sketchPressure(event.pressure)
+        val reach = SKETCH_REACH_DP * resources.displayMetrics.density / viewZoom
+        act {
+            NativeEngine.sketchDown(
+                it, max(kind.sketch, 0), diameter, red, green, blue, surface.paper, surface.depth, surface.scale, surface.rough,
+                kind.isEraser, draws, spot[0], spot[1], pressure, reach,
+            )
+        }
+    }
+
+    private fun sketchPressure(raw: Float) = max(0.01f, feltPressure(raw, pressureCurve, 0f, 0f))
+
+    private fun moveSketch(event: MotionEvent) {
+        val index = event.findPointerIndex(sketchPointer)
+        if (index < 0) return
+        val places = FloatArray((event.historySize + 1) * 3)
+        val spot = FloatArray(2)
+        for (step in 0..event.historySize) {
+            val now = step == event.historySize
+            spot[0] = if (now) event.getX(index) else event.getHistoricalX(index, step)
+            spot[1] = if (now) event.getY(index) else event.getHistoricalY(index, step)
+            inverseMatrix.mapPoints(spot)
+            places[step * 3] = spot[0]
+            places[step * 3 + 1] = spot[1]
+            places[step * 3 + 2] = sketchPressure(if (now) event.getPressure(index) else event.getHistoricalPressure(index, step))
+        }
+        act { NativeEngine.sketchMove(it, places) }
+    }
+
+    private fun endSketch(cancelled: Boolean) {
+        sketchPointer = MotionEvent.INVALID_POINTER_ID
+        act { engine ->
+            val did = if (cancelled) 0.also { NativeEngine.sketchCancel(engine) } else NativeEngine.sketchUp(engine)
+            val view = NativeEngine.sketchView(engine)
+            post { onSketchDone(did, view) }
+        }
+        if (sketchByPen) onStrokeEnd()
+    }
+
+    private val sketchHeld get() = sketchPointer != MotionEvent.INVALID_POINTER_ID
+
+    private fun onSketchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> moveSketch(event)
+            MotionEvent.ACTION_UP -> endSketch(cancelled = false)
+            MotionEvent.ACTION_POINTER_UP -> if (event.getPointerId(event.actionIndex) == sketchPointer) endSketch(cancelled = false)
+            MotionEvent.ACTION_CANCEL -> endSketch(cancelled = true)
+        }
+        return true
     }
 
     private fun onPenEvent(event: MotionEvent): Boolean {
@@ -704,6 +774,12 @@ class CanvasView(
                     return true
                 }
                 val erasing = tool == MotionEvent.TOOL_TYPE_ERASER || (buttonPressed && penButtonAction == 1)
+                if (sketching && !(buttonPressed && penButtonAction == 0)) {
+                    penPointerId = MotionEvent.INVALID_POINTER_ID
+                    onStrokeStart()
+                    beginSketch(event, if (erasing) eraserKind else brushKind, draws = true, event.x, event.y)
+                    return true
+                }
                 stabilizer.reset(if (erasing) 0f else stabilizerStrength)
                 assistOrigin = null
                 assistLine = Float.NaN
@@ -1095,6 +1171,7 @@ class CanvasView(
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 removeCallbacks(pickAtPress)
+                if (sketchHeld) endSketch(cancelled = false)  // A second finger moves the canvas instead.
                 removeCallbacks(holdRepeat)
                 if (event.pointerCount == 2) {
                     viewGestureStart = event.eventTime
@@ -1119,6 +1196,8 @@ class CanvasView(
             MotionEvent.ACTION_MOVE -> {
                 if (picking) {
                     pickAt(event.x, event.y)
+                } else if (sketchHeld) {
+                    moveSketch(event)
                 } else if (event.pointerCount == 3) {
                     // Three fingers don't move the canvas: swiped down, they open cut, copy, and paste.
                     val down = averageY(event) - threeStartY
@@ -1135,11 +1214,14 @@ class CanvasView(
                     if (travel >= tapTravel) removeCallbacks(holdRepeat)
                 } else if (hypot(event.x - pressX, event.y - pressY) > tapTravel) {
                     removeCallbacks(pickAtPress)
+                    // On a 3D layer, one finger turns the view or carries the surface.
+                    if (sketching && acceptsInput && maxFingers == 1) beginSketch(event, brushKind, draws = false, pressX, pressY)
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(pickAtPress)
                 removeCallbacks(holdRepeat)
+                if (sketchHeld) endSketch(cancelled = true)
                 endPick()
             }
             MotionEvent.ACTION_POINTER_UP -> {
@@ -1151,6 +1233,7 @@ class CanvasView(
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(pickAtPress)
                 endPick()
+                if (sketchHeld) endSketch(cancelled = false)
                 val isTap = !tapSpent && travel < tapTravel && event.eventTime - gestureStart < TAP_TIMEOUT_MS
                 if (isTap && maxFingers == 1 && acceptsInput && brushKind.mode == BrushMode.FILL &&
                     selectionTool == SelectionTool.NONE

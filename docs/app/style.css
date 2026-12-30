@@ -1229,3 +1229,17 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
 .correction .icon { flex: none; width: 36px; height: 36px; padding: 8px; }
 .correction.done .tick { background: var(--surface-raised); }
 .correction.done .words { color: var(--muted); text-decoration: line-through; }
+
+/* --- 3D layers, as StudioSketch.kt ----------------------------------------------------------- */
+
+#sketch-bar { position: fixed; width: max-content; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 3; transition: opacity 0.2s; }
+#sketch-bar .bar-gap { width: 1px; height: 20px; margin: 0 6px; background: var(--surface-raised); }
+/* Opacity belongs to the layer there: strokes in space are solid. */
+.on-sketch #opacity-slider { opacity: 0.3; pointer-events: none; }
+@media (max-width: 520px) {
+  #sketch-bar { left: auto; right: 12px; transform: none; }
+  #sketch-bar .pill-bar { gap: 0; }
+  #sketch-bar .bar-gap { margin: 0 3px; }
+}
+.layer-cube { flex: none; display: flex; margin: 0 4px; opacity: 0.7; }
+.layer-cube svg { width: 16px; height: 16px; }

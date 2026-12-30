@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cappuccino, draw with a little companion</title>
-<meta name="description" content="A free, ad-free illustration app for Android tablets, with a cute companion that gives you art feedback. No accounts, no tracking.">
+<title>Cappuccino, draw in 2D and 3D with a little companion</title>
+<meta name="description" content="A free, ad-free illustration app for Android tablets. Paint in 2D, sketch in 3D, and get art feedback from a little companion. No accounts, no tracking.">
 <meta property="og:title" content="Cappuccino">
-<meta property="og:description" content="Draw with a little companion. Free, no ads, no tracking.">
+<meta property="og:description" content="Draw. Turn. Keep drawing. Free, no ads, no tracking.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://fedeloch.github.io/cappuccino/">
 <meta property="og:image" content="https://fedeloch.github.io/cappuccino/assets/share.png">
@@ -68,10 +68,11 @@
   .drop svg { width: 100%; height: auto; overflow: visible; }
   .bob { animation: bob 4.5s ease-in-out infinite; transform-origin: 100px 170px; }
   .eyes { animation: blink 4.2s infinite; transform-box: fill-box; transform-origin: center; }
-  .tip { animation: tip 4.2s ease-in-out infinite; transform-origin: 166px 40px; }
   @keyframes bob { 0%, 100% { transform: translateY(0) scale(1, 1); } 50% { transform: translateY(-8px) scale(1.01, 0.99); } }
   @keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
-  @keyframes tip { 0%, 40%, 100% { transform: scale(0); opacity: 0; } 50%, 85% { transform: scale(1); opacity: 1; } }
+
+  .cup3d { display: block; width: 100%; aspect-ratio: 1; cursor: grab; touch-action: pan-y; }
+  .cup3d:active { cursor: grabbing; }
 
   section { padding: 88px 0; }
   .eyebrow { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); font-weight: 500; margin-bottom: 14px; }
@@ -125,7 +126,7 @@
   @media (max-width: 860px) {
     .hero, .meet, .promise { grid-template-columns: 1fr; }
     .hero { padding-top: 16px; text-align: left; }
-    .hero .drop { order: -1; width: 220px; margin: 0; }
+    .hero .cup3d { max-width: 420px; margin: 0 auto; }
     .grid { grid-template-columns: 1fr 1fr; }
     .promise { padding: 36px 28px; }
     .coffee { grid-template-columns: 1fr; gap: 20px; }
@@ -137,8 +138,7 @@
     nav .links a.optional { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .bob, .eyes, .tip, .steam { animation: none; }
-    .tip { opacity: 0; }
+    .bob, .eyes, .steam { animation: none; }
   }
 </style>
 </head>
@@ -157,8 +157,8 @@
 
   <div class="hero">
     <div>
-      <h1>Draw with a little companion.</h1>
-      <p class="lede">Cappuccino is a free illustration app for Android tablets. A tiny friend keeps you company while you paint, and leaves a note when it has an idea.</p>
+      <h1>Draw. Turn.<br>Keep drawing.</h1>
+      <p class="lede">Cappuccino is a free illustration app for Android tablets. Paint in 2D, sketch in 3D on the same canvas, and let a tiny friend leave you a note when it has an idea.</p>
       <div class="buttons">
         <a class="button primary" href="#download">Join the beta</a>
         <a class="button" href="app/">Use it online</a>
@@ -166,20 +166,7 @@
       </div>
       <div class="tags"><span>Free</span><span>No ads</span><span>No accounts</span><span>No tracking</span></div>
     </div>
-    <div class="drop" aria-hidden="true">
-      <svg viewBox="0 0 200 200">
-        <g class="steam" fill="none" stroke="#c69a6b" stroke-width="4" stroke-linecap="round"><path d="M93 12c-5-5 5-8 0-14M107 12c-5-5 5-8 0-14"/></g>
-        <g class="bob"><g transform="translate(100 106) scale(1.75)">
-          <path fill="#6b4226" d="M0,-50C0,-50 -34,-8 -34,14C-34,36 -18,46 0,46C18,46 34,36 34,14C34,-8 0,-50 0,-50Z"/>
-          <path fill="#f6efe3" d="M0,-50C0,-50 -17,-29 -26.6,-9.5L-24,-15Q-15,-3 -7,-11Q2,3 9,-12Q17,-2 24,-15L26.6,-9.5C17,-29 0,-50 0,-50Z"/>
-          <path fill="none" stroke="#4a2c1a" stroke-width="3" stroke-linejoin="round" d="M0,-50C0,-50 -34,-8 -34,14C-34,36 -18,46 0,46C18,46 34,36 34,14C34,-8 0,-50 0,-50Z"/>
-          <circle cx="-22" cy="24" r="4.5" fill="#d85a30" opacity="0.35"/><circle cx="22" cy="24" r="4.5" fill="#d85a30" opacity="0.35"/>
-          <g class="eyes"><circle cx="-13" cy="14" r="4.7" fill="#f6efe3"/><circle cx="13" cy="14" r="4.7" fill="#f6efe3"/></g>
-          <path d="M-7 24Q0 32 7 24" fill="none" stroke="#f6efe3" stroke-width="3.5" stroke-linecap="round"/>
-        </g></g>
-        <circle class="tip" cx="166" cy="40" r="8" fill="#fac775"/>
-      </svg>
-    </div>
+    <canvas class="cup3d" id="cup" role="img" aria-label="A cup drawn in 3D with loose pencil strokes. Drag to turn it."></canvas>
   </div>
 </header>
 
@@ -305,6 +292,11 @@
     <span><a href="privacy.html">Privacy</a> · <a href="https://github.com/FedeLoch/cappuccino">GitHub</a> · <a href="https://buymeacoffee.com/fedelochbaum">Buy me a coffee</a></span>
   </div>
 </footer>
+
+<script type="module">
+  import { startCup } from "./assets/cup.js";
+  startCup(document.getElementById("cup"));
+</script>
 
 <script type="module">
   // The app's own companion, looking at your pointer.

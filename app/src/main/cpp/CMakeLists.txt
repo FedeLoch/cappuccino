@@ -12,6 +12,7 @@ add_library(cappuccino SHARED
     ${ENGINE_DIR}/model3d.cpp
     ${ENGINE_DIR}/papers.cpp
     ${ENGINE_DIR}/renderer.cpp
+    ${ENGINE_DIR}/sketch3d.cpp
     ${ENGINE_DIR}/stroke.cpp)
 
 target_include_directories(cappuccino PRIVATE ${ENGINE_DIR})

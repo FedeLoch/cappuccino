@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "liquify.h"
+#include "sketch3d.h"
 #include "stroke.h"
 
 namespace cappuccino {
@@ -70,6 +71,9 @@ struct BrushParams {
 };
 
 constexpr int kTipSize = 128;
+
+// What a pen or finger did on a 3D layer.
+enum class SketchTouch { kNothing = 0, kDrew = 1, kTurned = 2, kMovedSurface = 3, kMadeSurface = 4 };
 
 // Owns the artwork on the GPU. All methods must run on the thread that holds the GL
 // context, and each one restores the framebuffer that was bound when it was called.
@@ -173,6 +177,38 @@ public:
     // Clears a layer without an undo step, for content that's redrawn live, such as a 3D model.
     void clearLayerPixels(int id);
 
+    // 3D layers hold strokes in space instead of paint, and draw them again whenever the view turns.
+    // Their pixels are always there too, so everything that reads a layer works on them.
+    void makeSketch(int id);
+    // Leaves a copy of a 3D layer as plain paint, as it looks now.
+    void flattenSketch(int id);
+    bool isSketch(int id);
+    std::vector<uint8_t> readSketch(int id);
+    // Brings back a saved sketch and draws it. False when the bytes aren't one.
+    bool writeSketch(int id, const uint8_t* bytes, size_t size);
+    // The angle every 3D layer is seen from: turn and tip, in radians.
+    void setSketchView(float yaw, float pitch);
+    void turnSketch(float yaw, float pitch);
+    const SketchView& sketchView() const { return sketchView_; }
+    // Draws every 3D layer at full quality, after turning them.
+    void settleSketches();
+    // What to draw on, as SketchShape. A curve waits for the line that makes it.
+    void setSketchSurface(int shape);
+    // A body or a head to draw on, from the 3D models.
+    void setSketchModel(SketchShape shape, const std::vector<Vec3>& points, const std::vector<Vec3>& normals,
+                        const std::vector<uint32_t>& triangles);
+    int sketchSurface() const { return awaitsCurve_ ? static_cast<int>(SketchShape::kCurve) : static_cast<int>(surface_.shape()); }
+    // Shows the surface over the active 3D layer. handle is the size of its handles in screen pixels, or 0 to hide it.
+    void setSketchGuide(float handle) { sketchHandle_ = handle; }
+    // A touch on the active 3D layer, in canvas pixels. It draws on the surface, moves it by its
+    // handles, or turns everything. reach is how close to a handle counts. draws is false for a hand
+    // that only turns.
+    void sketchDown(const SketchStroke& fresh, float diameter, bool erase, bool draws, float x, float y, float pressure, float reach);
+    void sketchMove(float x, float y, float pressure);
+    // kDrew means there's a new undo step.
+    SketchTouch sketchUp();
+    void sketchCancel();
+
     // Clone strokes paint the layer as it was before the stroke, from this far away, in pixels.
     void setClone(bool on, float offsetX, float offsetY);
     void beginStroke(const BrushParams& brush);
@@ -191,6 +227,14 @@ public:
     uint32_t pickLayerColor(int x, int y);
 
 private:
+    // A sketch's triangles on the GPU.
+    struct SketchBuffers {
+        GLuint vao = 0;
+        GLuint vertices = 0;
+        GLuint indices = 0;
+        std::vector<std::pair<int, float>> strokes;  // Where each one ends, and how far it's raised.
+    };
+
     struct Layer {
         int id = 0;
         GLuint texture = 0;
@@ -207,6 +251,8 @@ private:
         float adjustValues[8] = {};
         float adjustColor[3] = {};
         GLuint adjustCurves = 0;  // Its own Curves table, made when it needs one.
+        std::shared_ptr<const Sketch> sketch;  // Set on 3D layers.
+        SketchBuffers buffers;
     };
 
     // Where an adjustment reads from and what it writes, as uStage in the effect shader.
@@ -220,6 +266,8 @@ private:
         GLuint texture = 0;
         GLuint fbo = 0;
         bool chained = false;  // Undoes together with the entry below it.
+        bool hasSketch = false;  // Brings a layer's sketch back too, or only that when rect is empty.
+        std::shared_ptr<const Sketch> sketch;
 
         size_t bytes() const {
             return fbo != 0 ? static_cast<size_t>(rect.width()) * rect.height() * 4 : pixels.size();
@@ -257,6 +305,15 @@ private:
     void drawWet(const Stamp* stamps, size_t count, const float* matrix, GLuint layerFbo, int copy);
     void pickUpPaint(const Stamp& stamp, float reach, GLuint layerFbo, int copy);
     void drawPerspective(const float* matrix);
+    void uploadSketch(SketchBuffers& buffers, const SketchMesh& mesh, bool live);
+    void refreshSketch(Layer& layer);
+    void dropSketch(SketchBuffers& buffers);
+    void drawSketchStrokes(const SketchBuffers& buffers);
+    // Draws a 3D layer's strokes into its pixels, inside a rectangle. A draft is half as sharp.
+    void renderSketch(Layer& layer, Rect area, bool draft);
+    void renderSketches(bool draft);
+    void drawSketchGuide(const float* matrix, int bufferWidth);
+    Rect sketchBounds(const std::vector<SketchPoint>& points, size_t from) const;
     void appendLine(float x1, float y1, float x2, float y2);
     void fillCanvasRect(const float* matrix, float x, float y, float width, float height);
     void clearLayerHistory(int id);
@@ -407,6 +464,35 @@ private:
     std::unique_ptr<LiquifyMesh> liquify_;
     int liquifyLayer_ = 0;
     bool liquifyDirty_ = false;
+
+    enum class SketchMode { kNone, kDraw, kErase, kTurn, kMove, kScale, kCurve };
+    GLuint sketchProgram_ = 0;
+    GLint sketchTurn_ = -1;
+    GLint sketchPlace_ = -1;
+    GLint sketchTile_ = -1;
+    GLint sketchRaise_ = -1;
+    GLint sketchGrain_ = -1;
+    GLuint coverProgram_ = 0;
+    GLuint sketchFbo_ = 0;  // Where strokes are drawn with smooth edges, a tile at a time.
+    GLuint sketchColor_ = 0;
+    GLuint sketchDepth_ = 0;
+    GLuint sketchTileTexture_ = 0;
+    GLuint sketchTileFbo_ = 0;
+    SketchView sketchView_;
+    SketchSurface surface_;
+    bool awaitsCurve_ = false;
+    float sketchHandle_ = 0.0f;
+    float handleSize_ = 0.0f;  // The same in canvas pixels, as last shown.
+    SketchMode sketchMode_ = SketchMode::kNone;
+    std::unique_ptr<SketchPen> sketchPen_;
+    std::shared_ptr<const Sketch> sketchBefore_;
+    SketchBuffers liveStroke_;
+    std::vector<float> curveLine_;
+    float sketchRadius_ = 0.0f;
+    float sketchX_ = 0.0f;
+    float sketchY_ = 0.0f;
+    bool sketchTurned_ = false;
+    uint32_t sketchSeed_ = 1;
 
     std::unique_ptr<StrokeBuilder> stroke_;
     BrushParams brush_;

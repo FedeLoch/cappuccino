@@ -179,6 +179,9 @@ class MainActivity : Activity(), ReferenceHost {
     internal var selectionMode = 0
     internal var selectionFeather = 0
     internal var selectionBar: PopupWindow? = null
+    internal var sketchBar: PopupWindow? = null
+    internal var sketchShape = 1
+    internal var sketchTurn: android.animation.ValueAnimator? = null
     internal var lastSelectionTool = SelectionTool.LASSO
     internal val featherRadius = AtomicInteger()
     internal val transformHandles = ArrayList<PopupWindow>()
@@ -390,6 +393,7 @@ class MainActivity : Activity(), ReferenceHost {
             poseSession?.mark()
         }
         canvas.onStrokeRecord = { brush, samples -> journalStroke(brush, samples) }
+        canvas.onSketchDone = ::sketchDone
         canvas.onPenNear = { holdSaveForPen() }
         canvas.onUndoGesture = { undoEdit() }
         canvas.onRedoGesture = { redoEdit() }
@@ -483,6 +487,7 @@ class MainActivity : Activity(), ReferenceHost {
                 canvas.act { engine ->
                     NativeEngine.createLayer(engine, layer.id)
                     pixels?.let { NativeEngine.writeLayer(engine, layer.id, it) }
+                    if (layer.sketch) loadSketch(engine, loaded, layer.id)
                     if (layer.maskId != 0) {
                         NativeEngine.createLayer(engine, layer.maskId)
                         NativeEngine.setLayerMask(engine, layer.id, layer.maskId, layer.maskEnabled)
@@ -504,6 +509,7 @@ class MainActivity : Activity(), ReferenceHost {
             runOnUiThread {
                 syncAlphaLock()
                 canvas.acceptsInput = true
+                followLayer()
                 canvas.post { restoreReferences() }
             }
         }
@@ -710,6 +716,7 @@ class MainActivity : Activity(), ReferenceHost {
                 NativeEngine.readLayerRegion(engine, id, area[0], area[1], area[2], area[3], buffer)
                 pixels[id] = LayerRegion(area[0], area[1], area[2] - area[0], area[3] - area[1], buffer)
             }
+            val sketches = layers.filter { it.sketch }.associate { it.id to NativeEngine.readSketch(engine, it.id) }
             val thumbnail = ArtworkStore.pixelBuffer(ArtworkStore.THUMBNAIL_WIDTH, target.thumbnailHeight)
             NativeEngine.readComposite(engine, ArtworkStore.THUMBNAIL_WIDTH, target.thumbnailHeight, thumbnail)
             val preview = if (withPreview) {
@@ -726,7 +733,7 @@ class MainActivity : Activity(), ReferenceHost {
                     it.maskFile = savedFiles[it.maskId]
                 }
                 runCatching {
-                    store.save(target, ArtworkSnapshot(layers, active, nextId, pixels, thumbnail, groups, nextGroup, preview, included))
+                    store.save(target, ArtworkSnapshot(layers, active, nextId, pixels, thumbnail, groups, nextGroup, preview, included, sketches))
                     everSaved = true
                     val journal = store.journal(target.id)
                     journalWriter.execute { journal.clear(included) }
@@ -823,7 +830,7 @@ class MainActivity : Activity(), ReferenceHost {
         if (alpha < 1f) hideBrushCard.run()
         companion.still = alpha == 0f
         peek?.still = alpha == 0f
-        (chrome + listOfNotNull(companionWindow)).forEach {
+        (chrome + listOfNotNull(companionWindow, sketchBar)).forEach {
             it.contentView.animate().alpha(alpha).setDuration(120).start()
         }
     }
@@ -987,6 +994,12 @@ class MainActivity : Activity(), ReferenceHost {
             addView(toolSlider(tr("Grain size"), ((surface.scale - SMALLEST_GRAIN) / (BIGGEST_GRAIN - SMALLEST_GRAIN) * 100).roundToInt()) { value ->
                 changeSurface(active) { it.copy(scale = SMALLEST_GRAIN + (BIGGEST_GRAIN - SMALLEST_GRAIN) * value / 100f) }
             })
+        }
+        if (active.sketch >= 0) {
+            addView(toolSlider(tr("Edge: from clean to rough"), (surface.rough * 100).roundToInt()) { value ->
+                changeSurface(active) { it.copy(rough = value / 100f) }
+            })
+            return
         }
         if (active.mode == BrushMode.PAINT && !active.isEraser) {
             addView(toolSlider(tr("Wet: mixes with the paint under it"), (surface.wet * 100).roundToInt()) { value ->
@@ -1570,6 +1583,7 @@ class MainActivity : Activity(), ReferenceHost {
         hideHandles()
         transformControls?.dismiss()
         selectionBar?.dismiss()
+        sketchBar?.dismiss()
         sizeRingWindow?.dismiss()
         hideBrushCard.run()
         focusTab?.dismiss()

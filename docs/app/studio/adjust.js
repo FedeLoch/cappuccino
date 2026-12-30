@@ -303,6 +303,7 @@ function chooseFilter(kind) {
 
 export function openFilters() {
   if (activeLayer()?.adjust) return openAdjustment();
+  if (onAdjustment()) return;
   setEditingMask(false);
   closePanel();
   chooseFilter(app.filter);
@@ -488,7 +489,12 @@ function chooseAdjustment(kind) {
 }
 
 // True, with a word about it, when the active layer has no paint of its own to work on.
-export function onAdjustment() {
+// Says why a tool that changes paint can't work here. 3D layers hold strokes, so most don't apply.
+export function onAdjustment(strokesToo = false) {
+  if (activeLayer()?.sketch && !app.editingMask && !strokesToo) {
+    say("That works on paint. Convert this 3D layer to 2D first, from Layers.");
+    return true;
+  }
   if (!activeLayer()?.adjust) return false;
   say("This layer only changes color. Pick a layer with paint first.");
   return true;

@@ -98,7 +98,17 @@ internal fun MainActivity.taperFor(kind: BrushKind): Float {
 
 internal fun MainActivity.toolFor(kind: BrushKind) = tools.getOrPut(kind.id) { ToolSettings(kind.defaultSize) }
 
-internal fun MainActivity.selectTool(kind: BrushKind) {
+internal fun MainActivity.selectTool(wanted: BrushKind) {
+    var kind = wanted
+    // On a 3D layer only its pencils and the erasers work.
+    if (onSketch && kind.sketch < 0 && !kind.isEraser) {
+        if (kind.isTool) {
+            say(tr("That works on paint. Convert this 3D layer to 2D first, from Layers."), long = true)
+            return
+        }
+        lastBrush = kind
+        kind = lastPencil()
+    }
     val settings = toolFor(kind)
     canvas.brushKind = kind
     canvas.brushDiameter = settings.diameter
@@ -116,6 +126,8 @@ internal fun MainActivity.selectTool(kind: BrushKind) {
     if (kind.isEraser) {
         lastEraser = kind
         canvas.eraserKind = kind
+    } else if (kind.sketch >= 0) {
+        rememberPencil(kind)
     } else if (!kind.isTool) {
         lastBrush = kind
         rememberBrush(kind)
