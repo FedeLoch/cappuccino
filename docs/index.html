@@ -71,8 +71,8 @@
   @keyframes bob { 0%, 100% { transform: translateY(0) scale(1, 1); } 50% { transform: translateY(-8px) scale(1.01, 0.99); } }
   @keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
 
-  .cup3d { display: block; width: 100%; aspect-ratio: 1; cursor: grab; touch-action: pan-y; }
-  .cup3d:active { cursor: grabbing; }
+  .blot3d { display: block; width: 100%; aspect-ratio: 1; cursor: grab; touch-action: pan-y; }
+  .blot3d:active { cursor: grabbing; }
 
   section { padding: 88px 0; }
   .eyebrow { font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); font-weight: 500; margin-bottom: 14px; }
@@ -106,6 +106,17 @@
   .card h3 { font-size: 21px; margin-bottom: 6px; }
   .card p { margin: 0; color: var(--cocoa); font-size: 15px; }
 
+  .roll { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 56px; align-items: center; }
+  .rolled { margin: 0; background: var(--foam); border-radius: 28px; overflow: hidden; }
+  .rolled img { display: block; width: 100%; height: auto; aspect-ratio: 1; transition: opacity 0.18s, transform 0.18s; }
+  .rolled img.away { opacity: 0; transform: scale(0.97) rotate(-1.5deg); }
+  .roll .buttons { align-items: center; margin-top: 32px; }
+  .roll .button { border: 0; font: inherit; font-weight: 500; font-size: 16px; cursor: pointer; }
+  .roll .what { color: var(--muted); font-size: 15px; margin-left: 6px; }
+
+  .also { list-style: none; padding: 0; margin: 36px auto 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; max-width: 880px; }
+  .also li { background: var(--oat); border-radius: 999px; padding: 8px 18px; font-size: 15px; color: var(--cocoa); }
+
   .promise { background: var(--oat); border-radius: 28px; padding: 56px; display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: center; }
   .promise ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; font-size: 18px; }
   .promise li::before { content: "✓"; color: var(--accent); margin-right: 12px; font-weight: 500; }
@@ -124,9 +135,9 @@
   footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
 
   @media (max-width: 860px) {
-    .hero, .meet, .promise { grid-template-columns: 1fr; }
+    .hero, .meet, .roll, .promise { grid-template-columns: 1fr; }
     .hero { padding-top: 16px; text-align: left; }
-    .hero .cup3d { max-width: 420px; margin: 0 auto; }
+    .hero .blot3d { max-width: 420px; margin: 0 auto; }
     .grid { grid-template-columns: 1fr 1fr; }
     .promise { padding: 36px 28px; }
     .coffee { grid-template-columns: 1fr; gap: 20px; }
@@ -166,7 +177,7 @@
       </div>
       <div class="tags"><span>Free</span><span>No ads</span><span>No accounts</span><span>No tracking</span></div>
     </div>
-    <canvas class="cup3d" id="cup" role="img" aria-label="A cup drawn in 3D with loose pencil strokes. Drag to turn it."></canvas>
+    <canvas class="blot3d" id="blot" role="img" aria-label="The ink blot companion, drawn in 3D with one long line of ink. Drag to turn it."></canvas>
   </div>
 </header>
 
@@ -202,19 +213,42 @@
     </div>
   </section>
 
+  <section id="references">
+    <div class="wrap roll">
+      <figure class="rolled"><img id="rolled" src="assets/rolls/house-leaning.jpg" width="900" height="900" alt="A leaning house with a tower, rolled by the dice"></figure>
+      <div>
+        <p class="eyebrow">Build a reference</p>
+        <h2>Blank page? Roll the dice.</h2>
+        <p class="intro">Houses, streets, cities, landscapes, people, and faces, made up on the spot as 3D models you can turn and light. Roll until one makes you want to draw.</p>
+        <ul class="points">
+          <li><b>From real to fantastic</b><span>One slider takes the same house from an architect's plan to a storybook.</span></li>
+          <li><b>From still to dynamic</b><span>Poses, gestures, and buildings that lean into the movement.</span></li>
+          <li><b>Keep what you like</b><span>Hold on to the pose or the roof, and roll the rest. Then draw right on top of it, in 3D.</span></li>
+        </ul>
+        <div class="buttons"><button class="button primary" id="roll">Roll another</button><span class="what" id="what" aria-live="polite">A house, fantastic</span></div>
+      </div>
+    </div>
+  </section>
+
   <section id="features">
     <div class="wrap">
       <p class="eyebrow">The studio</p>
       <h2>Everything you need to paint, nothing in your way.</h2>
       <p class="intro">Low-latency pen drawing with pressure and tilt, in an interface that fades while you work.</p>
       <div class="grid">
+        <article class="card"><img src="screenshots/sketch-3d.jpg" alt="A house drawn with 3D pencils over a rolled reference" loading="lazy"><div><h3>Drawings you can turn</h3><p>Add a 3D layer, draw on a sheet, a ball, or a whole house, then turn it and keep going.</p></div></article>
         <article class="card"><img src="screenshots/brushes.jpg" alt="The brush picker" loading="lazy"><div><h3>Brushes with character</h3><p>Pencils, inks, paints, and textures in many shapes, brushes that scatter leaves and rocks, and your own tips.</p></div></article>
         <article class="card"><img src="screenshots/layers.jpg" alt="The layers panel" loading="lazy"><div><h3>Layers that keep up</h3><p>Masks, clipping, blend modes, groups, and one undo history for everything.</p></div></article>
         <article class="card"><img src="screenshots/references.jpg" alt="A floating reference over the canvas" loading="lazy"><div><h3>References beside you</h3><p>Float, zoom, gray out, or pin a reference for tracing, and pick colors straight from it.</p></div></article>
         <article class="card"><img src="screenshots/art-direction.jpg" alt="Composition and perspective guides" loading="lazy"><div><h3>Art direction</h3><p>Perspective guides, value views, composition thirds, light direction, and live symmetry.</p></div></article>
         <article class="card"><img src="screenshots/poses.png" alt="A 3D figure running, with a dot on each joint" loading="lazy"><div><h3>Figures you can pose</h3><p>Turn a realistic figure, light it, and drag its joints into the pose you need to draw.</p></div></article>
         <article class="card"><img src="screenshots/comic.jpg" alt="A comic page with a speech balloon" loading="lazy"><div><h3>Comic pages</h3><p>Panels that keep your drawing inside them, and speech balloons you can edit at any time.</p></div></article>
+        <article class="card"><img src="screenshots/animation.jpg" alt="An ink blot hopping across five frames, with onion skin" loading="lazy"><div><h3>Frame by frame</h3><p>Turn layers into frames, see the ones around with onion skin, and export a video or GIF.</p></div></article>
+        <article class="card"><img src="screenshots/time-of-day.jpg" alt="A painted sunset relit as dusk with an adjustment layer" loading="lazy"><div><h3>Light you can change later</h3><p>Relight a finished scene from sunrise to night, on a layer you can edit, paint on, or remove.</p></div></article>
       </div>
+      <ul class="also" aria-label="Also in Cappuccino">
+        <li>Print-ready book covers</li><li>Nineteen warm-ups</li><li>Timed pose sessions</li><li>Color variants</li><li>Liquify</li><li>Stickers</li><li>Your own brushes and fonts</li><li>PSD import and export</li><li>Time-lapse</li>
+      </ul>
     </div>
   </section>
 
@@ -294,8 +328,40 @@
 </footer>
 
 <script type="module">
-  import { startCup } from "./assets/cup.js";
-  startCup(document.getElementById("cup"));
+  import { startBlot } from "./assets/blot.js";
+  startBlot(document.getElementById("blot"));
+</script>
+
+<script type="module">
+  // Rolls made by the app's own dice, one after another in a new order each time.
+  const ROLLS = [
+    ["house-leaning", "A house, fantastic"], ["person-leap", "A person, dynamic"], ["city-crystal", "A city, fantastic"], ["face-shout", "A face, expressive"],
+    ["house", "A house, real"], ["nature-islands", "A landscape, fantastic"], ["building-bent", "A building, dynamic"], ["person-lunge", "A person, dynamic"],
+    ["face-ears", "A face, fantastic"], ["nature", "A landscape, fantastic"], ["city", "A city, real"], ["face-doubt", "A face, real"],
+  ];
+  const image = document.getElementById("rolled");
+  const what = document.getElementById("what");
+  const order = [0, ...ROLLS.slice(1).map((_, i) => i + 1).sort(() => Math.random() - 0.5)];
+  const load = (index) => Object.assign(new Image(), { src: `assets/rolls/${ROLLS[order[index % order.length]][0]}.jpg` });
+  let at = 0;
+  let next = null;
+  const button = document.getElementById("roll");
+  // The next one loads ahead, once you look like you'll roll.
+  for (const hint of ["pointerenter", "focus"]) button.addEventListener(hint, () => (next ??= load(at + 1)));
+  button.addEventListener("click", async () => {
+    at += 1;
+    const turn = at;
+    const coming = next ?? load(at);
+    next = load(at + 1);
+    image.classList.add("away");
+    await Promise.all([coming.decode().catch(() => {}), new Promise((done) => setTimeout(done, 180))]);
+    if (turn !== at) return;
+    const title = ROLLS[order[at % order.length]][1];
+    image.src = coming.src;
+    image.alt = `${title}, rolled by the dice`;
+    what.textContent = title;
+    image.classList.remove("away");
+  });
 </script>
 
 <script type="module">
