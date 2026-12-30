@@ -8,12 +8,13 @@ import { markUnsaved } from "./artworks.js";
 import { canvasToScreen, drawOverlay } from "./companion.js";
 import { bodyPlaced, facePlaced } from "./guides.js";
 import {
-  activeLayer, addLayer, deleteLayer, layerById, refreshLayers, setEditingMask,
+  activeLayer, addLayer, deleteLayer, editLayers, layerById, refreshLayers, setEditingMask,
 } from "./layers.js";
 import {
   closePanel, gap, rerender, say, segmented, showPanel, smallChip, toolSlider,
 } from "./panels.js";
-import { app } from "./state.js";
+import { drawOnReference } from "./sketch.js";
+import { app, loadPreference, savePreference } from "./state.js";
 import { endPoses } from "./study.js";
 import { dpr, queueCompose, toCanvasX, toCanvasY, viewLinear, zoom } from "./view.js";
 
@@ -36,6 +37,7 @@ const modelShare = (shape) => (shape === 0 ? 0.85 : shape === 1 || shape === 6 ?
 let modelBody = 0;  // Whose body the figure, head, and hand are, 0 a woman's or 1 a man's.
 let modelHand = 0;
 let modelShape = 0;
+let lastShape = 0;  // What the 3D model showed before a scene.
 let modelPose = 0;
 let modelMoving = false;
 let modelPosing = false;  // Dots on the figure's joints, to pose it by hand.
@@ -53,7 +55,113 @@ let modelScale = 1;
 export let modelShown = false;
 let modelQueued = false;
 
+// A reference is a model of its own: what it shows, a seed for each thing the dice decides, and how
+// far it strays from real measures. As ScenePlan in scene.h.
+const SCENE = 8;
+const SCENE_KINDS = [
+  ["house", "House"], ["building", "Building"], ["street", "Street"], ["town", "City"],
+  ["landscape", "Nature"], ["figure", "Person"], ["people", "Lineup"], ["head", "Face"],
+];
+const BUILT = ["Shape", "Roof", "Windows", "Details"];
+const PEOPLE = ["Body", "Pose", "Face", "Hands"];
+const SCENE_PARTS = [BUILT, BUILT, BUILT, BUILT, ["Land", "Rocks", "Trees", "Details"], PEOPLE, PEOPLE, ["Head", "Features", "Expression", "Tilt"]];
+const FACE = 7;
+// Turn, tip, perspective, and size as a share of the canvas, to start each kind from.
+const SCENE_VIEWS = [
+  [0.55, 0.16, 0.45, 0.62], [0.55, 0.12, 0.6, 0.66], [0.08, 0.07, 0.95, 0.95], [0.55, 0.42, 0.5, 0.66],
+  [0.5, 0.32, 0.5, 0.7], [0.3, 0.08, 0.35, 0.68], [0.12, 0.06, 0.3, 0.66], [0.35, 0.05, 0.35, 0.6],
+];
+const MOST_ROLLS_KEPT = 40;
+const scene = {
+  kind: 0, seeds: [11, 4, 7, 5], fantasy: 0, motion: 0, height: 0.35, ...loadPreference("reference", {}),
+};
+const sceneKeeps = [false, false, false, false];
+const sceneRolls = [];  // Seeds you rolled away from, to go back to.
+const layerOf = { scene: 0, model: 0 };
+let modelDoc = null;
+
+export function applyScene() {
+  engine._cap_model_scene(scene.kind, ...scene.seeds, scene.fantasy, scene.motion, scene.height);
+  savePreference("reference", scene);
+}
+
+function resetSceneView() {
+  const [yaw, pitch, lens, share] = SCENE_VIEWS[scene.kind];
+  const size = Math.min(app.canvasWidth, app.canvasHeight * 1.2) * share;
+  modelView.splice(0, 9, yaw, pitch, lens, app.canvasWidth * 0.34, app.canvasHeight / 2, size, 0.95, 0.55, modelView[8]);
+}
+
+function rollScene() {
+  sceneRolls.push([...scene.seeds]);
+  if (sceneRolls.length > MOST_ROLLS_KEPT) sceneRolls.shift();
+  scene.seeds = scene.seeds.map((seed, index) => (sceneKeeps[index] ? seed : 1 + Math.floor(Math.random() * 1e6)));
+  applyScene();
+  changeModel(true);
+  rerender();
+}
+
+export function openReference() {
+  applyScene();
+  openModel(SCENE);
+}
+
+// Leaves the reference hidden and opens a 3D layer with it as the surface, seen from the same side.
+function drawOnScene() {
+  const layer = layerById(modelLayer);
+  const [yaw, pitch] = modelView;
+  closePanel();
+  if (drawOnReference(yaw, pitch) && layer) editLayers(() => { layerById(layer.id).visible = false; }, { structural: false });
+}
+
+function scenePanel() {
+  const change = (name, field) => toolSlider(name, Math.round(scene[field] * 100), (value) => {
+    scene[field] = value / 100;
+    applyScene();
+    changeModel();
+  });
+  return h("div", { className: "column" },
+    h("div", { className: "title" }, "Build a reference"),
+    gap(h("div", { className: "tile-grid" }, SCENE_KINDS.map(([icon, title], index) => h("button", {
+      className: index === scene.kind ? "icon-tile on" : "icon-tile", ariaLabel: title,
+      onClick: () => {
+        const layer = layerById(modelLayer);
+        if (layer?.name === tr(SCENE_KINDS[scene.kind][1])) layer.name = tr(title);
+        // What's kept is about other things in another kind.
+        if (SCENE_PARTS[index] !== SCENE_PARTS[scene.kind]) sceneKeeps.fill(false);
+        scene.kind = index;
+        applyScene();
+        resetSceneView();
+        changeModel(true);
+        rerender();
+      },
+    }, svg(icon), h("span", {}, title))))),
+    gap(h("div", { className: "scene-roll" },
+      h("button", { className: "chip on", onClick: rollScene }, svg("dice"), h("span", {}, "Roll another")),
+      h("button", {
+        className: "icon", ariaLabel: tr("Previous roll"), title: tr("Previous roll"), disabled: !sceneRolls.length,
+        onClick: () => {
+          scene.seeds = sceneRolls.pop();
+          applyScene();
+          changeModel(true);
+          rerender();
+        },
+      }, svg("undo")))),
+    gap(h("div", { className: "small" }, "Keep what you like. The dice changes the rest.")),
+    gap(h("div", { className: "chips" }, SCENE_PARTS[scene.kind].map((name, index) => smallChip(name, sceneKeeps[index], () => {
+      sceneKeeps[index] = !sceneKeeps[index];
+      rerender();
+    })))),
+    change("Proportions: from real to fantastic", "fantasy"),
+    h("div", { className: "slider-pair" }, change(scene.kind === FACE ? "Calm to expressive" : "Still to dynamic", "motion"),
+      change(scene.kind === FACE ? "Round to long" : scene.kind > 4 ? "Slim to sturdy" : "Height", "height")),
+    ...placing());
+}
+
 function resetModelView() {
+  if (modelShape === SCENE) {
+    resetSceneView();
+    return;
+  }
   modelView.splice(0, 9, 0.4, 0.12, 0.35, app.canvasWidth / 2, app.canvasHeight / 2, app.canvasHeight * modelShare(modelShape), 2.36, 0.6, 0);
 }
 
@@ -136,11 +244,22 @@ function matchGuide() {
   }
 }
 
-export function openModel(shape = modelShape, match = false) {
+export function openModel(shape = modelShape === SCENE ? lastShape : modelShape, match = false) {
   endPoses(true);  // Both draw with the one 3D model.
   setEditingMask(false);
+  if (modelView[5] === 0 || (modelShape === SCENE) !== (shape === SCENE)) {
+    if (shape === SCENE) lastShape = modelShape;
+    modelShape = shape;
+    resetModelView();
+  }
   modelShape = shape;
-  if (modelView[5] === 0) resetModelView();
+  // A reference and a figure each keep a layer, in the artwork they were made in.
+  if (modelDoc !== app.doc.id) {
+    modelDoc = app.doc.id;
+    layerOf.scene = layerOf.model = 0;
+  }
+  modelLayer = layerOf[shape === SCENE ? "scene" : "model"];
+  if (shape === SCENE) modelPosing = false;
   engine._cap_model_shape(shape);
   engine._cap_model_body(modelBody, modelHand);
   if (match) matchGuide();
@@ -156,10 +275,11 @@ export function openModel(shape = modelShape, match = false) {
 function ensureModelLayer() {
   if (modelLayer && activeLayer()?.id === modelLayer) return true;
   const before = activeLayer()?.id;
-  addLayer({ name: tr("3D model") });
+  addLayer({ name: tr(modelShape === SCENE ? SCENE_KINDS[scene.kind][1] : "3D model") });
   const layer = activeLayer();
   if (!layer || layer.id === before) return false;
   modelLayer = layer.id;
+  layerOf[modelShape === SCENE ? "scene" : "model"] = layer.id;
   refreshLayers();
   return true;
 }
@@ -194,6 +314,7 @@ function drawModelLayer() {
 }
 
 function modelPanel() {
+  if (modelShape === SCENE) return scenePanel();
   const tile = ([shape, icon, title]) => h("button", {
     className: shape === modelShape ? "icon-tile on" : "icon-tile", ariaLabel: title,
     onClick: () => {
@@ -222,10 +343,6 @@ function modelPanel() {
       backgroundImage: `url(${sheet})`, backgroundSize: `${names.length * 100}% 200%`,
       backgroundPosition: `${index / (names.length - 1) * 100}% ${modelBody * 100}%`,
     } })))));
-  const slider = (name, index, low, high) => toolSlider(name, Math.min(100, Math.max(0, Math.round((modelView[index] - low) / (high - low) * 100))), (value) => {
-    modelView[index] = low + (high - low) * value / 100;
-    changeModel();
-  });
   const body = h("div", { className: "column" },
     h("div", { className: "title" }, "3D model"),
     gap(h("div", { className: "tile-grid" }, MODEL_SHAPES.map(tile))),
@@ -260,8 +377,18 @@ function modelPanel() {
       changeModel(true);
     }))));
   }
-  body.append(
-    gap(h("div", { className: "small" }, posing() ? "Drag a dot to pose the figure, or anywhere else to turn it."
+  body.append(...placing());
+  return body;
+}
+
+// How a model sits on the canvas: its place, size, light, and look.
+function placing() {
+  const slider = (name, index, low, high) => toolSlider(name, Math.min(100, Math.max(0, Math.round((modelView[index] - low) / (high - low) * 100))), (value) => {
+    modelView[index] = low + (high - low) * value / 100;
+    changeModel();
+  });
+  return [
+    modelShape !== SCENE && gap(h("div", { className: "small" }, posing() ? "Drag a dot to pose the figure, or anywhere else to turn it."
       : modelMoving ? "Drag on the canvas to move it." : "Drag on the canvas to turn it.")),
     gap(segmented(modelShape === 0 ? ["Turn", "Move", "Pose"] : ["Turn", "Move"], posing() ? 2 : modelMoving ? 1 : 0, (index) => {
       modelMoving = index === 1;
@@ -283,9 +410,10 @@ function modelPanel() {
         closePanel();
         if (layer) deleteLayer(layer);
       }),
+      modelShape === SCENE && smallChip("Draw on it in 3D", false, drawOnScene),
       h("span", { className: "grow" }),
-      smallChip("Done", true, () => placeModel()))));
-  return body;
+      smallChip("Done", true, () => placeModel()))),
+  ];
 }
 
 // Turns or moves the model with one finger while its panel is open.

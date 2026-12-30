@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "human.h"
+#include "scene.h"
 #include "vec3.h"
 
 namespace cappuccino {
@@ -12,7 +13,7 @@ namespace cappuccino {
 // The 3D drawing aid: realistic bodies, heads, and hands, simple forms, and imported models, drawn on the CPU
 // so it works the same on Android and the web. Output is premultiplied RGBA, rows from the top.
 
-enum class ModelShape { kFigure = 0, kHead = 1, kBox = 2, kSphere = 3, kCylinder = 4, kImported = 5, kHand = 6, kCone = 7 };
+enum class ModelShape { kFigure = 0, kHead = 1, kBox = 2, kSphere = 3, kCylinder = 4, kImported = 5, kHand = 6, kCone = 7, kScene = 8 };
 
 // Figure joints, in this order: head top, chin, neck, left shoulder, elbow, wrist, right
 // shoulder, elbow, wrist, pelvis, left hip, knee, ankle, right hip, knee, ankle. "Left" is the
@@ -55,6 +56,11 @@ public:
     void refine();
     // Reads the vertices and faces of a Wavefront OBJ file. False when there's nothing to draw.
     bool loadObj(const std::string& text);
+    // Which place, person, or face kScene shows.
+    void setPlan(const ScenePlan& plan);
+    const ScenePlan& plan() const { return plan_; }
+    // A copy of what the 3D aid shows, to draw on: a figure as it's posed, a head, or the scene.
+    ModelScene toDrawOn(ModelShape shape) const;
     ModelShape shape() const { return shape_; }
     // Its surface, with the middle at zero and height 1, to draw on in 3D.
     void surface(std::vector<Vec3>& points, std::vector<Vec3>& normals, std::vector<uint32_t>& triangles) {
@@ -92,7 +98,11 @@ private:
     };
 
     void rebuild();
+    // Whether it's soft like skin, and whether it's built of flat walls.
+    bool fleshy() const;
+    bool built() const { return shape_ == ModelShape::kScene && !isPeople(plan_.kind); }
     void addHuman(HumanMesh mesh);
+    void addScene(SceneMesh mesh);
     void addSphere();
     void addBox(Vec3 half, float bevel);
     // Turns a profile, from the top down as pairs of radius and height, around the middle.
@@ -111,6 +121,7 @@ private:
     ModelShape shape_ = ModelShape::kFigure;
     int body_ = 0;
     HandPose hand_ = HandPose::kRelaxed;
+    ScenePlan plan_;
     float joints_[kFigureJoints * 3] = {};
     Vec3 middle_;          // What sits at the view's center, in the shape's own units.
     bool pinned_ = false;  // Keeps the middle still while the figure is posed, so its feet don't slide.
@@ -120,7 +131,7 @@ private:
 
     std::vector<Vec3> positions_;
     std::vector<Vec3> normals_;
-    std::vector<Vec3> local_;    // Each vertex on its unit shape, for construction lines.
+    std::vector<Vec3> local_;    // Each vertex on its unit shape, for construction lines. A scene keeps its tone in x.
     std::vector<float> open_;    // How much of its surroundings each vertex sees, 0 to 1.
     std::vector<uint8_t> part_;  // Which surface each vertex belongs to; surfaces meet at hard edges.
     std::vector<uint32_t> indices_;

@@ -215,7 +215,64 @@ static void testDraggedJointsFollowTheFinger() {
     assert(draw(scene, view) == posed);
 }
 
+void testScenesAreWholeAndRepeat() {
+    const ModelView view = centered();
+    for (int kind = 0; kind < kSceneKinds; ++kind) {
+        for (uint32_t seed = 1; seed <= 8; ++seed) {
+            for (const float far : {0.0f, 0.5f, 1.0f}) {
+                ScenePlan plan;
+                plan.kind = static_cast<SceneKind>(kind);
+                for (uint32_t& each : plan.seeds) each = seed;
+                plan.fantasy = far, plan.motion = far, plan.height = seed % 3 * 0.5f;
+                const SceneMesh town = buildScene(plan, seed == 1);
+                assert(!town.indices.empty() && town.indices.size() % 3 == 0);
+                assert(town.normals.size() == town.positions.size() && town.tones.size() == town.positions.size());
+                assert(town.parts.size() == town.positions.size());
+                assert(town.indices.size() / 3 < 400000);
+                for (const uint32_t index : town.indices) assert(index < town.positions.size());
+                for (const Vec3& p : town.positions) assert(std::isfinite(p.x + p.y + p.z) && length(p) < 600.0f);
+                for (const Vec3& n : town.normals) assert(std::fabs(length(n) - 1.0f) < 0.01f);
+            }
+        }
+    }
+    // The same plan is the same picture, and keeping the shape while rolling the roof isn't.
+    ModelScene scene;
+    scene.setShape(ModelShape::kScene);
+    ScenePlan plan;
+    scene.setPlan(plan);
+    const auto first = draw(scene, view);
+    plan.seeds[kSecondSeed] = 9;
+    scene.setPlan(plan);
+    assert(draw(scene, view) != first);
+    plan.seeds[kSecondSeed] = 1;
+    scene.setPlan(plan);
+    assert(draw(scene, view) == first);
+}
+
+// Keeping a person's body while the pose is rolled leaves their build alone, and feet reach the floor.
+void testPeopleStandAndKeep() {
+    for (uint32_t seed = 1; seed <= 20; ++seed) {
+        ScenePlan plan;
+        plan.kind = SceneKind::kPerson;
+        for (uint32_t& each : plan.seeds) each = seed;
+        plan.fantasy = seed % 3 * 0.5f;
+        const SceneMesh still = buildScene(plan, false);
+        float lowest = 1e9f;
+        for (size_t i = 0; i < still.positions.size(); ++i) {
+            if (still.parts[i] != 200) lowest = std::min(lowest, still.positions[i].y);
+        }
+        assert(std::fabs(lowest) < 0.01f);
+        plan.motion = 1.0f;
+        const SceneMesh moving = buildScene(plan, false);
+        float moved = 0.0f;
+        for (size_t i = 0; i < std::min(still.positions.size(), moving.positions.size()); i += 50) moved += length(still.positions[i] - moving.positions[i]);
+        assert(moved > 1.0f);
+    }
+}
+
 int main() {
+    testPeopleStandAndKeep();
+    testScenesAreWholeAndRepeat();
     testDraggedJointsFollowTheFinger();
     testEveryShapeDraws();
     testLightComesFromItsSide();

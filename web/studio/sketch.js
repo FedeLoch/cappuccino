@@ -7,6 +7,7 @@ import { markUnsaved } from "./artworks.js";
 import { selectTool } from "./bars.js";
 import { feltPressure, pressureTable, settingsFor, surfaceFor } from "./brush.js";
 import { activeLayer, addLayer, duplicateLayer, layerById, layers, recordStroke } from "./layers.js";
+import { applyScene } from "./model.js";
 import { say } from "./panels.js";
 import { app, loadPreference, savePreference, studioView } from "./state.js";
 import { hexToRgb } from "./strokes.js";
@@ -30,7 +31,8 @@ export const SKETCH_PENCILS = [
 ];
 
 const SURFACES = [[1, "sheet", "Sheet"], [5, "sheet_curved", "Curved sheet"], [2, "sphere", "Ball"], [3, "cylinder", "Cylinder"], [4, "cube", "Box"],
-  [6, "figure", "Figure"], [7, "head", "Head"]];
+  [6, "figure", "Figure"], [7, "head", "Head"], [8, "dice", "Your reference"]];
+const REFERENCE = 8;
 const HANDLE = 13;  // The surface's handles, in CSS pixels, and how close a touch has to be.
 const HANDLE_REACH = 24;
 
@@ -60,6 +62,7 @@ function showBar() {
   const button = (icon, title, on, click) => h("button", { className: on ? "icon on" : "icon", ariaLabel: title, title, innerHTML: ICONS[icon], onClick: click });
   bar.replaceChildren(h("div", { className: "pill-bar" },
     SURFACES.map(([shape, icon, title]) => button(icon, title, shape === current, () => {
+      if (shape === REFERENCE) applyScene();
       engine._cap_set_sketch_surface(shape);
       if (shape === 5) say("Draw a line. It becomes a sheet with that curve.");
       showBar();
@@ -114,6 +117,23 @@ export function addSketchLayer() {
     savePreference("sketchSeen", true);
     say("Draw on the sheet. Drag outside it to turn everything.", true);
   }
+}
+
+// A new 3D layer with your reference as its surface. The first one starts from the side you saw it.
+export function drawOnReference(yaw, pitch) {
+  const first = !layers().some((layer) => layer.sketch);
+  const count = layers().length;
+  addSketchLayer();
+  if (layers().length === count) return false;
+  applyScene();
+  engine._cap_set_sketch_surface(REFERENCE);
+  if (first) {
+    engine._cap_set_sketch_view(yaw, pitch);
+    keepView();
+  }
+  showBar();
+  queueCompose();
+  return true;
 }
 
 // Leaves the 3D layer hidden and works on a painted copy of it, so nothing is lost.

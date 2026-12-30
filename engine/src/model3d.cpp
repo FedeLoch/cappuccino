@@ -100,7 +100,7 @@ bool isHuman(ModelShape shape) {
     return shape == ModelShape::kFigure || shape == ModelShape::kHead || shape == ModelShape::kHand;
 }
 // Whether one side of it can shade another.
-bool castsOnItself(ModelShape shape) { return isHuman(shape) || shape == ModelShape::kImported; }
+bool castsOnItself(ModelShape shape) { return isHuman(shape) || shape == ModelShape::kImported || shape == ModelShape::kScene; }
 
 // Fills a square map with the nearest of the triangles, seen along one direction.
 void nearestAlong(const std::vector<Vec3>& points, const std::vector<uint32_t>& indices, int size, float reach,
@@ -148,6 +148,8 @@ int parseIndex(const std::string& token, size_t count) {
 
 }  // namespace
 
+bool ModelScene::fleshy() const { return isHuman(shape_) || (shape_ == ModelShape::kScene && isPeople(plan_.kind)); }
+
 const float* standardPose() { return kStandard; }
 
 ModelScene::ModelScene() {
@@ -167,6 +169,20 @@ void ModelScene::setBody(int body, HandPose hand) {
     if (isHuman(shape_) && (body != body_ || hand != hand_)) stale_ = true;
     body_ = body;
     hand_ = hand;
+}
+
+void ModelScene::setPlan(const ScenePlan& plan) {
+    plan_ = plan;
+    rough_ = true;  // Quick while a slider moves, until refine().
+    if (shape_ == ModelShape::kScene) stale_ = true;
+}
+
+ModelScene ModelScene::toDrawOn(ModelShape shape) const {
+    ModelScene scene = *this;
+    scene.setShape(shape);
+    // Light enough to follow a pencil.
+    if (shape == ModelShape::kScene) scene.setPlan(plan_);
+    return scene;
 }
 
 void ModelScene::setPose(const float* joints) {
@@ -204,7 +220,7 @@ void ModelScene::jointSpots(const ModelView& view, float* spots) {
 }
 
 void ModelScene::refine() {
-    if (rough_ && isHuman(shape_)) stale_ = true;
+    if (rough_ && (isHuman(shape_) || shape_ == ModelShape::kScene)) stale_ = true;
     rough_ = false;
 }
 
@@ -333,6 +349,14 @@ void ModelScene::addHuman(HumanMesh mesh) {
     indices_ = std::move(mesh.indices);
     local_.assign(positions_.size(), {});
     part_.assign(positions_.size(), 0);
+}
+
+void ModelScene::addScene(SceneMesh mesh) {
+    positions_ = std::move(mesh.positions);
+    normals_ = std::move(mesh.normals);
+    indices_ = std::move(mesh.indices);
+    part_ = std::move(mesh.parts);
+    for (const float tone : mesh.tones) local_.push_back({tone, 0, 0});
 }
 
 void ModelScene::addSphere() {
@@ -483,6 +507,9 @@ void ModelScene::rebuild() {
         case ModelShape::kImported:
             addImported();
             break;
+        case ModelShape::kScene:
+            addScene(buildScene(plan_, !rough_));
+            break;
     }
     fit();
     findOpenness();
@@ -509,7 +536,7 @@ void ModelScene::findOpenness() {
     open_.assign(positions_.size(), 1.0f);
     if (!castsOnItself(shape_)) return;
     const int views = rough_ ? 8 : indices_.size() > 300000 ? 14 : 36;
-    constexpr int kSize = 224;
+    const int kSize = shape_ != ModelShape::kScene ? 224 : rough_ ? 256 : 448;
     constexpr float kNear = 0.006f;
     float reach = 0.0f;
     for (const Vec3& point : positions_) reach = std::max(reach, length(point));
@@ -632,7 +659,7 @@ void ModelScene::render(const ModelView& view, int width, int height, uint8_t* r
     if (view.style == 0 && castsOnItself(shape_)) {
         std::vector<Projected> points;
         project(view, 1.0f, 0.0f, 0.0f, points);
-        shadow = shadowFrom(points, lightOf(view), std::clamp(static_cast<int>(view.size * 1.3f), 384, 1400));
+        shadow = shadowFrom(points, lightOf(view), std::clamp(static_cast<int>(view.size * 1.3f), 384, shape_ == ModelShape::kScene ? 2048 : 1400));
     }
     const int rows = std::max(8, kStripPixels / (boxWidth * scale * scale));
     for (int top = box[1]; top < box[3]; top += rows) {
@@ -658,7 +685,7 @@ void ModelScene::renderStrip(const ModelView& view, int scale, const ShadowMap& 
             static_cast<float>(top * scale - margin), points);
     const Vec3 light = lightOf(view);
     const bool imported = shape_ == ModelShape::kImported;
-    const bool human = isHuman(shape_);
+    const bool human = fleshy(), scene = shape_ == ModelShape::kScene, town = built();
 
     struct Spot {
         float w0, w1, w2;
@@ -728,7 +755,7 @@ void ModelScene::renderStrip(const ModelView& view, int scale, const ShadowMap& 
                 if (part_[indices_[front[side]]] != part_[indices_[front[index]]]) strength = std::max(strength, view.style == 0 ? 0.3f : 1.0f);
             }
             const float fold = 1.0f - dot(normal[sides[0]], normal[sides[1]]);
-            if (imported) strength = std::max(strength, ramp(0.25f, 0.45f, fold) * (view.style == 0 ? 0.5f : 1.0f));
+            if (imported || town) strength = std::max(strength, ramp(0.25f, 0.45f, fold) * (view.style == 0 ? 0.5f : 1.0f));
             if (human && shape_ != ModelShape::kFigure && view.style == 1 && normal[index].z > 0.35f) strength = std::max(strength, 0.8f * ramp(0.2f, 0.6f, fold));
         }
         return strength;
@@ -769,6 +796,10 @@ void ModelScene::renderStrip(const ModelView& view, int scale, const ShadowMap& 
                             for (int k = 0; k < 3; ++k) {
                                 const float shade = kDeep[k] + (kShadow[k] - kDeep[k]) * fill;
                                 color[k] = std::min(1.0f, shade + (kLit[k] - shade) * key + shine);
+                            }
+                            if (scene) {
+                                const float tone = 1.0f - (a.local.x * at.w0 + b.local.x * at.w1 + c.local.x * at.w2);
+                                for (float& value : color) value = std::min(1.0f, value * tone);
                             }
                             alpha = 1.0f;
                         }

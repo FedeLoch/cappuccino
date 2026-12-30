@@ -27,7 +27,7 @@ fi
 em++ "${OPT[@]}" -std=c++20 -Wall -Wextra \
     -I"$ENGINE" \
     web/src/web_api.cpp \
-    "$ENGINE/fill.cpp" "$ENGINE/liquify.cpp" "$ENGINE/human.cpp" "$ENGINE/human_data.cpp" "$ENGINE/model3d.cpp" "$ENGINE/papers.cpp" "$ENGINE/renderer.cpp" "$ENGINE/sketch3d.cpp" "$ENGINE/stroke.cpp" \
+    "$ENGINE/fill.cpp" "$ENGINE/liquify.cpp" "$ENGINE/human.cpp" "$ENGINE/human_data.cpp" "$ENGINE/model3d.cpp" "$ENGINE/papers.cpp" "$ENGINE/renderer.cpp" "$ENGINE/sketch3d.cpp" "$ENGINE/stroke.cpp" "$ENGINE/town.cpp" "$ENGINE/people.cpp" "$ENGINE/face.cpp" \
     -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 \
     -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB -sMAXIMUM_MEMORY=2GB \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createEngine -sENVIRONMENT=web \

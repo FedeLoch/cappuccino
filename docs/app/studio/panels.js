@@ -18,7 +18,7 @@ import {
   layerSlots, layers, newLayer, premultiplied, refreshLayers, revealActiveLayer, sayFull,
   setEditingMask, writeLayerPixels,
 } from "./layers.js";
-import { hideModel, openModel } from "./model.js";
+import { hideModel, openModel, openReference } from "./model.js";
 import { app, message, panel, panelBody } from "./state.js";
 import { openStickerPanel } from "./stickers.js";
 import { posesPanel } from "./study.js";
@@ -252,6 +252,10 @@ export function studyPanel() {
     gap(row("cube", "3D model", "Turn a figure, head, or shape to draw from", () => {
       closePanel();
       openModel();
+    })),
+    gap(row("town", "Build a reference", "Roll places, people, and faces to draw from", () => {
+      closePanel();
+      openReference();
     })),
     gap(row("timer", "Pose session", "Draw a new pose each time the clock runs out", () => {
       closePanel();

@@ -33,6 +33,7 @@ private val SKETCH_SURFACES = listOf(
     SketchSurfaceChoice(4, R.drawable.ic_cube, "Box"),
     SketchSurfaceChoice(6, R.drawable.ic_figure, "Figure"),
     SketchSurfaceChoice(7, R.drawable.ic_head, "Head"),
+    SketchSurfaceChoice(SCENE_SHAPE, R.drawable.ic_dice, "Your reference"),
 )
 
 internal val MainActivity.onSketch get() = activeLayer()?.sketch == true && !editingMask
@@ -78,10 +79,8 @@ internal fun MainActivity.showSketchBar() {
         )
         SKETCH_SURFACES.forEach { choice ->
             button(choice.icon, tr(choice.title), choice.shape == sketchShape) {
-                sketchShape = choice.shape
-                canvas.act { NativeEngine.setSketchSurface(it, choice.shape) }
+                pickSurface(choice.shape)
                 if (choice.shape == CURVED_SHEET) say(tr("Draw a line. It becomes a sheet with that curve."), long = true)
-                showSketchBar()
             }
         }
         addView(
@@ -110,6 +109,23 @@ internal fun MainActivity.showSketchBar() {
         showAtLocation(canvas, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, 0, dp(if (document.animation) 84 else 24))
         if (interfaceHidden) contentView.alpha = 0f
     }
+}
+
+internal fun MainActivity.pickSurface(shape: Int) {
+    sketchShape = shape
+    if (shape == SCENE_SHAPE) {
+        // Made on the 3D model's thread, so it waits for the plan it was just given.
+        applyScene()
+        modelRenderer.execute { canvas.act { NativeEngine.setSketchSurface(it, shape) } }
+    } else {
+        canvas.act { NativeEngine.setSketchSurface(it, shape) }
+    }
+    showSketchBar()
+}
+
+internal fun MainActivity.turnSketchTo(yaw: Float, pitch: Float) {
+    canvas.act { NativeEngine.setSketchView(it, yaw, pitch) }
+    keepSketchView(floatArrayOf(yaw, pitch))
 }
 
 /** Turns every 3D layer smoothly, then draws them sharp. */

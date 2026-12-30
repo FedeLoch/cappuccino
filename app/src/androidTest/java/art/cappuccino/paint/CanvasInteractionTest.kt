@@ -710,6 +710,68 @@ class CanvasInteractionTest {
     }
 
     @Test
+    fun aRolledReferenceLandsAndGoesBack() {
+        val layers = layerCount()
+        onStudio {
+            it.scenePlan = ScenePlan()
+            it.openReference()
+        }
+        settle()
+        assertEquals(layers + 1, layerCount())
+        fun picture(): List<Int> {
+            settle()
+            val shot = screenshot()
+            return (0 until 400).map { shot.getPixel((width * (it % 20 + 0.5f) / 20).toInt(), (height * (0.3f + 0.4f * (it / 20) / 20)).toInt()) }
+        }
+        // Without the panel, which covers a phone's canvas.
+        fun closed(change: (MainActivity) -> Unit): List<Int> {
+            onStudio {
+                change(it)
+                it.placeModel()
+            }
+            return picture().also { onStudio { studio -> studio.openReference() } }
+        }
+        val first = closed {}
+        assertEquals("opening it again should keep its layer", layers + 1, layerCount())
+        onStudio { it.sceneKeeps[1] = true }
+        val rolled = closed { it.rollScene() }
+        assertTrue("the dice should make another one", first != rolled)
+        onStudio { studio ->
+            assertEquals("the roof was kept", ScenePlan().seeds[1], studio.scenePlan.seeds[1])
+            studio.changeScene(studio.scenePlan.copy(seeds = studio.sceneRolls.removeLast()))
+        }
+        assertEquals("the previous roll should look the same", first, closed {})
+    }
+
+    @Test
+    fun everyKindOfReferenceShowsAndTakesAPencil() {
+        onStudio { it.openReference() }
+        for (kind in SCENE_KINDS.indices) {
+            onStudio {
+                it.changeScene(ScenePlan(kind = kind, fantasy = 0.6f, motion = 0.8f))
+                it.resetSceneView()
+                it.changeModel(now = true)
+            }
+            settle()
+        }
+        var reference = 0
+        var seen = 0f
+        onStudio {
+            reference = it.modelLayer
+            it.drawOnScene()
+        }
+        settle()
+        onStudio {
+            assertTrue("a 3D layer should open", it.activeLayer()!!.sketch)
+            assertFalse("the reference should wait hidden", it.layerById(reference)!!.visible)
+            assertEquals(SCENE_SHAPE, it.sketchShape)
+            it.canvasForTest.act { engine -> seen = NativeEngine.sketchView(engine)[0] }
+        }
+        settle()
+        assertEquals("it should open from the side the reference was seen", SCENE_KINDS.last().view[0], seen, 0.001f)
+    }
+
+    @Test
     fun aMovingModelLeavesNoCopyBehind() {
         onStudio {
             it.openModel(3)

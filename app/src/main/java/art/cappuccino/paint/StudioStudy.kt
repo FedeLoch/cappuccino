@@ -186,6 +186,12 @@ internal fun MainActivity.studyPanel(): View = column().apply {
         },
     )
     gapped(
+        actionRow(R.drawable.ic_town, tr("Build a reference"), tr("Roll places, people, and faces to draw from")) {
+            closePanel()
+            openReference()
+        },
+    )
+    gapped(
         actionRow(R.drawable.ic_timer, tr("Pose session"), tr("Draw a new pose each time the clock runs out")) {
             closePanel()
             showPanel("poses", posesPanel())

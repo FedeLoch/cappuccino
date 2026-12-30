@@ -90,7 +90,7 @@ struct Sketch {
     bool rest(Vec3 eye, Vec3& place, Vec3& normal) const;
 };
 
-enum class SketchShape { kSheet = 1, kBall = 2, kCylinder = 3, kBox = 4, kCurve = 5, kFigure = 6, kHead = 7 };
+enum class SketchShape { kSheet = 1, kBall = 2, kCylinder = 3, kBox = 4, kCurve = 5, kFigure = 6, kHead = 7, kScene = 8 };
 
 // The surface the pencil lands on.
 class SketchSurface {
@@ -99,7 +99,7 @@ public:
     void set(SketchShape shape, const SketchView& view, float wide);
     // A sheet bent along a line drawn on the canvas. False when the line is too short.
     bool bend(const std::vector<float>& line, const SketchView& view);
-    // A body or a head to draw on, as triangles, with its middle at zero and height 1.
+    // A body, a head, or a scene to draw on, as triangles, with its middle at zero and height 1.
     void setMesh(SketchShape shape, const std::vector<Vec3>& points, const std::vector<Vec3>& normals,
                  const std::vector<uint32_t>& triangles);
     SketchShape shape() const { return shape_; }
@@ -140,7 +140,7 @@ private:
     std::vector<Quad> quads_;
     std::vector<std::pair<int, int>> edges_;  // The lines that show it.
     std::vector<bool> rim_;                   // Which of those are its border.
-    std::vector<uint32_t> triangles_;  // Only a body or a head has these.
+    std::vector<uint32_t> triangles_;  // Only what setMesh() made has these.
     std::vector<Fold> folds_;
     std::vector<Slice> slices_;
     // The last lines of a body, since finding which ones are hidden takes a while.

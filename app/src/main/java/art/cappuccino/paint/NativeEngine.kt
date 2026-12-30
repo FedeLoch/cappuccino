@@ -190,6 +190,8 @@ object NativeEngine {
     // The 3D drawing aid. A view is yaw, pitch, lens, center x, center y, size, light direction,
     // light height, and style, as ModelView in model3d.h.
     external fun modelShape(shape: Int)
+    /** A place, a person, or a face from four [seeds], as ScenePlan. */
+    external fun modelScene(kind: Int, seeds: IntArray, fantasy: Float, motion: Float, height: Float)
     /** Whose body, 0 a woman's or 1 a man's, and how the hand model is posed, as HAND_POSES. */
     external fun modelBody(body: Int, hand: Int)
     external fun modelPose(joints: FloatArray)

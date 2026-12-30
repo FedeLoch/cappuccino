@@ -566,13 +566,15 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_setSketchSurface(J
         return;
     }
     // The same body and pose as the 3D aid, without changing it.
+    const auto kind = static_cast<cappuccino::SketchShape>(shape);
+    const cappuccino::ModelShape shown = kind == cappuccino::SketchShape::kHead    ? cappuccino::ModelShape::kHead
+                                        : kind == cappuccino::SketchShape::kScene ? cappuccino::ModelShape::kScene
+                                                                                  : cappuccino::ModelShape::kFigure;
     cappuccino::ModelScene scene;
     {
         const std::lock_guard<std::mutex> guard(modelLock());
-        scene = modelScene();
+        scene = modelScene().toDrawOn(shown);
     }
-    const auto kind = static_cast<cappuccino::SketchShape>(shape);
-    scene.setShape(kind == cappuccino::SketchShape::kHead ? cappuccino::ModelShape::kHead : cappuccino::ModelShape::kFigure);
     std::vector<cappuccino::Vec3> places, normals;
     std::vector<uint32_t> triangles;
     scene.surface(places, normals, triangles);
@@ -619,6 +621,21 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_sketchCancel(JNIEn
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelShape(JNIEnv*, jobject, jint shape) {
     const std::lock_guard<std::mutex> guard(modelLock());
     modelScene().setShape(static_cast<cappuccino::ModelShape>(shape));
+}
+
+// A house, a city, a person, or a face from four seeds, as ScenePlan in scene.h.
+JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelScene(JNIEnv* env, jobject, jint kind, jintArray seeds,
+                                                                         jfloat fantasy, jfloat motion, jfloat height) {
+    cappuccino::ScenePlan plan;
+    plan.kind = static_cast<cappuccino::SceneKind>(std::clamp<int>(kind, 0, cappuccino::kSceneKinds - 1));
+    jint values[4] = {1, 1, 1, 1};
+    env->GetIntArrayRegion(seeds, 0, 4, values);
+    for (int i = 0; i < 4; ++i) plan.seeds[i] = static_cast<uint32_t>(values[i]);
+    plan.fantasy = fantasy;
+    plan.motion = motion;
+    plan.height = height;
+    const std::lock_guard<std::mutex> guard(modelLock());
+    modelScene().setPlan(plan);
 }
 
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelBody(JNIEnv*, jobject, jint body, jint hand) {

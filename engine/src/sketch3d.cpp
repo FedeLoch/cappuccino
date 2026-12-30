@@ -607,6 +607,8 @@ void SketchSurface::setMesh(SketchShape shape, const std::vector<Vec3>& points, 
     for (size_t i = 0; i + 2 < triangles_.size(); i += 3) {
         const int corner[3] = {static_cast<int>(triangles_[i]), static_cast<int>(triangles_[i + 1]), static_cast<int>(triangles_[i + 2])};
         const int triangle = static_cast<int>(i / 3);
+        // The tip of a round part closes with triangles that have no room.
+        if (length(cross(points_[corner[1]] - points_[corner[0]], points_[corner[2]] - points_[corner[0]])) < 1e-8f) continue;
         float low = 1e9f, high = -1e9f;
         for (int k = 0; k < 3; ++k) {
             const int a = corner[k], b = corner[(k + 1) % 3];
@@ -635,6 +637,10 @@ void SketchSurface::setMesh(SketchShape shape, const std::vector<Vec3>& points, 
             if (count == 2) slices_.push_back({ends[0], ends[1], normalize(ways[0] + ways[1])});
         }
     }
+    // What's built of flat pieces shows by their edges instead, like the corners of a house.
+    if (open.size() * 6 < triangles_.size() / 3) return;
+    slices_.clear();
+    for (const auto& [edge, triangle] : open) slices_.push_back({points_[edge.first], points_[edge.second], normals_[edge.first]});
 }
 
 std::vector<float> SketchSurface::meshLines(const SketchView& view) const {

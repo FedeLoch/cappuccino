@@ -57,12 +57,17 @@ internal fun MainActivity.modelPictures(sheet: Int, titles: List<String>, select
 }
 
 /** Opens the 3D aid; [match] poses and places it from the figure guide. */
-internal fun MainActivity.openModel(shape: Int = modelShape, match: Boolean = false) {
+internal fun MainActivity.openModel(shape: Int = if (modelShape == SCENE_SHAPE) modelLast else modelShape, match: Boolean = false) {
     // Both draw with the one 3D model.
     endPoses(quiet = true)
     setEditingMask(false)
+    val scene = shape == SCENE_SHAPE
+    val switched = scene != (modelShape == SCENE_SHAPE)
+    if (scene && switched) modelLast = modelShape
+    if (scene) modelPosing = false
     modelShape = shape
-    if (modelView[5] == 0f) resetModelView()
+    if (modelView[5] == 0f || switched) resetModelView()
+    modelLayer = modelLayers[if (scene) 1 else 0]
     val chosen = shape
     modelRenderer.execute { NativeEngine.modelShape(chosen) }
     applyBody()
@@ -78,10 +83,11 @@ internal fun MainActivity.openModel(shape: Int = modelShape, match: Boolean = fa
 internal fun MainActivity.ensureModelLayer(): Boolean {
     if (modelLayer != 0 && activeLayer()?.id == modelLayer) return true
     val before = activeLayer()?.id
-    addLayer(tr("3D model"))
+    addLayer(tr(if (modelShape == SCENE_SHAPE) SCENE_KINDS[scenePlan.kind].title else "3D model"))
     val layer = activeLayer() ?: return false
     if (layer.id == before) return false
     modelLayer = layer.id
+    modelLayers[if (modelShape == SCENE_SHAPE) 1 else 0] = layer.id
     refreshLayers()
     return true
 }
@@ -142,6 +148,7 @@ internal fun MainActivity.drawModelLayer() {
 }
 
 internal fun MainActivity.resetModelView() {
+    if (modelShape == SCENE_SHAPE) return resetSceneView()
     modelView[0] = 0.4f
     modelView[1] = 0.12f
     modelView[2] = 0.35f
@@ -229,7 +236,14 @@ internal fun MainActivity.matchGuide() {
 }
 
 internal fun MainActivity.modelPanel(): View = column().apply {
-    addView(label(tr("3D model"), 16f))
+    val scene = modelShape == SCENE_SHAPE
+    addView(label(tr(if (scene) "Build a reference" else "3D model"), 16f))
+    if (scene) sceneControls(this) else shapeControls(this)
+    placingControls(this)
+}
+
+/** Which model it is, and how a body or a hand is posed. */
+private fun MainActivity.shapeControls(into: LinearLayout) = with(into) {
     gapped(
         tileGrid(
             modelShapes.map { (id, icon, title) ->
@@ -304,12 +318,25 @@ internal fun MainActivity.modelPanel(): View = column().apply {
             ),
         )
     }
+}
+
+/** Two controls that share a row. */
+internal fun MainActivity.sideBySide(into: LinearLayout, first: View, second: View) = into.addView(
+    LinearLayout(this).apply {
+        addView(first, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(second, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
+    },
+)
+
+/** How the model stands on the canvas and how it's lit. */
+private fun MainActivity.placingControls(into: LinearLayout) = with(into) {
+    val scene = modelShape == SCENE_SHAPE
     val hint = when {
         posing() -> tr("Drag a dot to pose the figure, or anywhere else to turn it.")
         modelMoving -> tr("Drag on the canvas to move it.")
         else -> tr("Drag on the canvas to turn it.")
     }
-    gapped(label(hint, 12f, MUTED_TEXT))
+    if (!scene) gapped(label(hint, 12f, MUTED_TEXT))
     gapped(
         segmented(
             listOfNotNull(tr("Turn"), tr("Move"), tr("Pose").takeIf { modelShape == 0 }),
@@ -326,14 +353,8 @@ internal fun MainActivity.modelPanel(): View = column().apply {
             modelView[index] = low + (high - low) * it / 100f
             changeModel()
         }
-    fun pair(first: View, second: View) = addView(
-        LinearLayout(context).apply {
-            addView(first, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(second, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
-        },
-    )
-    pair(slider(tr("Size"), 5, document.height * 0.1f, document.height * 1.6f), slider(tr("Perspective"), 2, 0f, 1f))
-    pair(slider(tr("Light from"), 6, 0f, (2 * PI).toFloat()), slider(tr("Light height"), 7, 0.1f, 1.45f))
+    sideBySide(this, slider(tr("Size"), 5, document.height * 0.1f, document.height * 1.6f), slider(tr("Perspective"), 2, 0f, 1f))
+    sideBySide(this, slider(tr("Light from"), 6, 0f, (2 * PI).toFloat()), slider(tr("Light height"), 7, 0.1f, 1.45f))
     gapped(
         segmented(listOf(tr("Shaded"), tr("Lines")), modelView[8].toInt()) {
             modelView[8] = it.toFloat()
@@ -352,6 +373,12 @@ internal fun MainActivity.modelPanel(): View = column().apply {
                     layer?.let(::deleteLayer)
                 },
             )
+            if (scene) {
+                addView(
+                    smallChip(tr("Draw on it in 3D")) { drawOnScene() },
+                    LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) },
+                )
+            }
             addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
             addView(smallChip(tr("Done"), true) { placeModel() })
         },

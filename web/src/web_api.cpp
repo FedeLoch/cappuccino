@@ -374,9 +374,11 @@ EMSCRIPTEN_KEEPALIVE void cap_settle_sketches() { renderer->settleSketches(); }
 EMSCRIPTEN_KEEPALIVE void cap_set_sketch_surface(int shape) {
     if (shape < static_cast<int>(cappuccino::SketchShape::kFigure)) return renderer->setSketchSurface(shape);
     // The same body and pose as the 3D aid, without changing it.
-    cappuccino::ModelScene scene = modelScene;
     const auto kind = static_cast<cappuccino::SketchShape>(shape);
-    scene.setShape(kind == cappuccino::SketchShape::kHead ? cappuccino::ModelShape::kHead : cappuccino::ModelShape::kFigure);
+    const cappuccino::ModelShape shown = kind == cappuccino::SketchShape::kHead    ? cappuccino::ModelShape::kHead
+                                        : kind == cappuccino::SketchShape::kScene ? cappuccino::ModelShape::kScene
+                                                                                  : cappuccino::ModelShape::kFigure;
+    cappuccino::ModelScene scene = modelScene.toDrawOn(shown);
     std::vector<cappuccino::Vec3> places, normals;
     std::vector<uint32_t> triangles;
     scene.surface(places, normals, triangles);
@@ -419,6 +421,20 @@ EMSCRIPTEN_KEEPALIVE void cap_model_drag(int joint, float x, float y) { modelSce
 
 EMSCRIPTEN_KEEPALIVE int cap_model_load_obj(const char* text, int length) {
     return modelScene.loadObj(std::string(text, static_cast<size_t>(length))) ? 1 : 0;
+}
+
+// What the town model shows: 0 a house, 1 a building, 2 a street, 3 a city. Each seed decides one
+// thing, as ScenePart in town.h.
+EMSCRIPTEN_KEEPALIVE void cap_model_scene(int kind, int first, int second, int third, int fourth, float fantasy, float motion,
+                                         float height) {
+    cappuccino::ScenePlan plan;
+    plan.kind = static_cast<cappuccino::SceneKind>(kind);
+    const int seeds[4] = {first, second, third, fourth};
+    for (int i = 0; i < 4; ++i) plan.seeds[i] = static_cast<uint32_t>(seeds[i]);
+    plan.fantasy = fantasy;
+    plan.motion = motion;
+    plan.height = height;
+    modelScene.setPlan(plan);
 }
 
 // Draws the model with the view in cap_points() and returns its premultiplied RGBA pixels.

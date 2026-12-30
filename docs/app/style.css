@@ -1243,3 +1243,8 @@ button:focus-visible, .slider:focus-visible { outline: 2px solid var(--accent); 
 }
 .layer-cube { flex: none; display: flex; margin: 0 4px; opacity: 0.7; }
 .layer-cube svg { width: 16px; height: 16px; }
+
+.scene-roll { display: flex; gap: 8px; align-items: center; }
+.scene-roll .chip { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; height: 40px; }
+.scene-roll .chip svg { width: 20px; height: 20px; }
+.scene-roll .icon:disabled { opacity: 0.3; }

@@ -99,6 +99,17 @@ class MainActivity : Activity(), ReferenceHost {
     internal val modelRequest = AtomicInteger()
     internal var modelShownRequest = 0
     internal var modelLayer = 0
+    /** A reference and a figure each keep a layer of their own. */
+    internal val modelLayers = IntArray(2)
+    internal var modelLast = 0
+    private var keptPlan: ScenePlan? = null
+    /** What the dice made last, also after closing the app. */
+    internal var scenePlan: ScenePlan
+        get() = keptPlan ?: ScenePlan.from(preferences.getString("reference", null)).also { keptPlan = it }
+        set(value) { keptPlan = value }
+    internal val sceneKeeps = BooleanArray(4)
+    /** Seeds you rolled away from, to go back to. */
+    internal val sceneRolls = ArrayDeque<List<Int>>()
     internal var modelLive = false
     internal var modelChanges = 0
     internal var modelTouching = false

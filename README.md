@@ -139,7 +139,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 ### Build your image
 
-- 3D layers: draw on a sheet, a curved sheet, a ball, a cylinder, a box, a figure, or a head, then drag outside it to turn everything. Seven 3D pencils, with the same textures as the brushes. Opacity, blend modes, masks, and order work as on any layer, and **Convert to 2D** makes a painted copy
+- 3D layers: draw on a sheet, a curved sheet, a ball, a cylinder, a box, a figure, a head, or a reference you rolled, then drag outside it to turn everything. Seven 3D pencils, with the same textures as the brushes. Opacity, blend modes, masks, and order work as on any layer, and **Convert to 2D** makes a painted copy
 - Layers with nine blend modes, multi-select, editable text, opacity, layer masks, clipping masks, transparency lock, and groups
 - Tap the name of the layer you're on to rename it in place. The list scrolls on its own, so the layer's tools stay in reach
 - Liquify: push, grow, shrink, and restore parts of a layer
@@ -147,6 +147,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 - Layer rows that slide: left to duplicate or delete, right to choose several, or hold and drag to move
 - A short looping demo of each tool when you hold it or rest the pen or mouse on it, in English and Spanish
 - Realistic 3D figures, heads, and hands to turn and draw from. Pick a pose, or drag the dots on the figure to make your own
+- Build a reference: roll the dice for houses, buildings, streets, cities, landscapes, people, lineups, and faces. Keep the parts you like, go from real to fantastic proportions and from still to dynamic, then turn it, light it, or draw on it in 3D
 - Speech balloons for text layers: speech, thought, shout, and caption, with a tail you point
 - Comic pages: ready-made panel layouts that keep your drawing inside them
 - Adjustment layers: hue, curves, levels, color balance, recolor, gradient map, depth fade, and time of day over everything below, or one layer. Change them whenever you like, paint on them to hide the effect, or merge them in
