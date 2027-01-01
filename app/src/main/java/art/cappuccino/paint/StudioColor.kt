@@ -223,7 +223,7 @@ internal fun MainActivity.colorChoices(): View = column().apply {
                     setColor(color)
                     show(color)
                 }
-                val picker = if (pickerMode == 1) LightnessPicker(context, canvas.brushColor, pick) else ColorPicker(context, canvas.brushColor, pick)
+                val picker = if (pickerMode == 1) LightnessPicker(context, canvas.brushColor, pick) else ColorPicker(context, canvas.brushColor, onPick = pick)
                 gapped(picker.apply { minimumHeight = dp(230) })
                 if (pickerMode == 1) gapped(label(tr("Every color on a row looks equally light."), 12f, MUTED_TEXT))
                 gapped(

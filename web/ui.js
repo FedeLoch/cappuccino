@@ -85,8 +85,8 @@ export function say(message, { long = false, look, color } = {}) {
 // --- Sheets ------------------------------------------------------------------------------------
 
 // A cream card floating over the page. Returns a function that closes it.
-export function sheet(content, { small = false } = {}) {
-  const card = h("div", { className: small ? "sheet small" : "sheet", role: "dialog", ariaModal: "true" }, content);
+export function sheet(content, { small = false, className = small ? "sheet small" : "sheet" } = {}) {
+  const card = h("div", { className, role: "dialog", ariaModal: "true" }, content);
   const shade = h("div", { className: "shade" }, card);
   const close = () => {
     shade.remove();

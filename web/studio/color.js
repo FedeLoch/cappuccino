@@ -1,6 +1,7 @@
 // Choosing, picking, and saving colors.
 
 import { confirmSheet, h, pixelRatio, toUi, uiScale } from "../ui.js";
+import { colorPicker, colorToHsv, hsvToColor } from "../picker.js";
 import { extractPalette } from "../references.js";
 import {
   LIGHT_MOODS, LIGHT_STEPS, fromOklch, lightBall, lightSteps, mixGrid, mostChroma, toOklch,
@@ -14,6 +15,8 @@ import { referencePalette } from "./references.js";
 import { STARTER_PALETTES, app, savePreference, studioView } from "./state.js";
 import { hexToRgb } from "./strokes.js";
 import { dpr, toCanvasX, toCanvasY } from "./view.js";
+
+export { colorToHsv, hsvToColor };
 
 let pickerMode = 0;  // 0 RGB, 1 by eye, 2 CMYK.
 let mixerColors = null;
@@ -52,33 +55,6 @@ export function printsDuller(hex) {
   const before = hexToRgb(hex);
   const after = hexToRgb(printedColor(hex));
   return Math.max(...before.map((value, index) => Math.abs(value - after[index]))) > DULLER_BY;
-}
-
-export function colorToHsv(hex) {
-  const [r, g, b] = hexToRgb(hex);
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const delta = max - min;
-  let hue = 0;
-  if (delta > 0) {
-    if (max === r) hue = ((g - b) / delta) % 6;
-    else if (max === g) hue = (b - r) / delta + 2;
-    else hue = (r - g) / delta + 4;
-    hue *= 60;
-    if (hue < 0) hue += 360;
-  }
-  return [hue, max === 0 ? 0 : delta / max, max];
-}
-
-export function hsvToColor([hue, saturation, value]) {
-  const chroma = value * saturation;
-  const part = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
-  const sector = Math.floor(hue / 60) % 6;
-  const [r, g, b] = [
-    [chroma, part, 0], [part, chroma, 0], [0, chroma, part],
-    [0, part, chroma], [part, 0, chroma], [chroma, 0, part],
-  ][sector].map((channel) => Math.round((channel + value - chroma) * 255));
-  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1).toUpperCase()}`;
 }
 
 export function luminance(hex) {
@@ -169,7 +145,7 @@ export function colorPanel() {
         }));
       });
     } else {
-      const picker = pickerMode === 1 ? lightnessPicker : colorPicker;
+      const picker = pickerMode === 1 ? lightnessPicker : (pick) => colorPicker(pick, app.color);
       body.append(gap(picker((value) => {
         setColor(value);
         show(value);
@@ -296,72 +272,6 @@ function holdToRun(element, run) {
     timer = setTimeout(run, 500);
   });
   for (const type of ["pointerup", "pointerleave", "pointercancel"]) element.addEventListener(type, () => clearTimeout(timer));
-}
-
-// A saturation and value square above a hue bar.
-function colorPicker(pick) {
-  const hsv = colorToHsv(app.color);
-  const element = h("canvas", { ariaLabel: "Color picker" });
-  const holder = h("div", { className: "picker" }, element);
-  const barHeight = 28;
-  const gapHeight = 12;
-  let draggingHue = false;
-  const draw = () => {
-    const width = holder.clientWidth;
-    const height = holder.clientHeight;
-    if (!width) return;
-    element.width = width * pixelRatio();
-    element.height = height * pixelRatio();
-    const c = element.getContext("2d");
-    c.scale(pixelRatio(), pixelRatio());
-    const square = height - barHeight - gapHeight;
-    let gradient = c.createLinearGradient(0, 0, width, 0);
-    gradient.addColorStop(0, "#FFFFFF");
-    gradient.addColorStop(1, hsvToColor([hsv[0], 1, 1]));
-    c.fillStyle = gradient;
-    c.fillRect(0, 0, width, square);
-    gradient = c.createLinearGradient(0, 0, 0, square);
-    gradient.addColorStop(0, "rgba(0,0,0,0)");
-    gradient.addColorStop(1, "#000000");
-    c.fillStyle = gradient;
-    c.fillRect(0, 0, width, square);
-    gradient = c.createLinearGradient(0, 0, width, 0);
-    for (let n = 0; n <= 6; n++) gradient.addColorStop(n / 6, hsvToColor([(n * 60) % 360, 1, 1]));
-    c.fillStyle = gradient;
-    c.fillRect(0, height - barHeight, width, barHeight);
-    c.strokeStyle = "#FFFFFF";
-    c.lineWidth = 2;
-    c.beginPath();
-    c.arc(hsv[1] * width, (1 - hsv[2]) * square, gapHeight * 0.7, 0, Math.PI * 2);
-    c.stroke();
-    c.beginPath();
-    c.arc(hsv[0] / 360 * width, height - barHeight / 2, gapHeight * 0.7, 0, Math.PI * 2);
-    c.stroke();
-  };
-  const move = (event) => {
-    const box = holder.getBoundingClientRect();
-    const square = box.height - (barHeight + gapHeight) * uiScale();
-    const x = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
-    if (draggingHue) {
-      hsv[0] = x * 359.9;
-    } else {
-      hsv[1] = x;
-      hsv[2] = 1 - Math.min(1, Math.max(0, (event.clientY - box.top) / square));
-    }
-    draw();
-    pick(hsvToColor(hsv));
-  };
-  holder.addEventListener("pointerdown", (event) => {
-    holder.setPointerCapture(event.pointerId);
-    const box = holder.getBoundingClientRect();
-    draggingHue = event.clientY - box.top > box.height - (barHeight + gapHeight) * uiScale();
-    move(event);
-  });
-  holder.addEventListener("pointermove", (event) => {
-    if (holder.hasPointerCapture(event.pointerId)) move(event);
-  });
-  requestAnimationFrame(draw);
-  return holder;
 }
 
 // Picks by lightness as the eye sees it, as LightnessPicker on Android: every color on a row looks

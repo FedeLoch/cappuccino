@@ -11,13 +11,18 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
 import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
 import android.text.format.DateUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
@@ -35,12 +40,17 @@ private const val SHEET_MARGIN = 32
 private const val PRESET_COLUMNS = 4
 private const val TWO_COLUMN_WIDTH = 620
 private const val PREVIEW_MAX_HEIGHT = 420
-private const val BOOK_WIDTH = 168
-private const val BOOK_HEIGHT = 224
-private const val SWATCH_SIZE = 34
+private const val BOOK_WIDTH = 176
+private const val BOOK_HEIGHT = 234
+private const val BOOK_SHEET_WIDTH = 640
+private const val BOOK_ROW_WIDTH = 560
+private const val LONGEST_NAME = 60
+private const val LABEL_EDGE = 0x242A1D16
+private const val LABEL_HINT = 0xB36B4226.toInt()
+private const val SWATCH_RING = 5
+private const val SWATCH_SIZE = 36 + SWATCH_RING * 2
+private const val PICKER_HEIGHT = BOOK_HEIGHT - 36 - 14
 private const val SMALL_SHEET_WIDTH = 440
-private const val SWATCH_COLUMNS = 6
-private const val DISABLED_ALPHA = 0.45f
 
 class CanvasPreset(val label: String, val width: Int, val height: Int, val tall: Boolean = false)
 
@@ -71,7 +81,7 @@ fun Context.fieldStyle(field: EditText, hintText: String) = field.apply {
 }
 
 /** A cream card floating over the page, used by the home screen's larger choices. */
-fun Activity.sheet(content: View): Dialog {
+fun Activity.sheet(content: View, widest: Int = SHEET_MAX_WIDTH): Dialog {
     val dialog = Dialog(this)
     dialog.setContentView(
         ScrollView(this).apply {
@@ -83,7 +93,7 @@ fun Activity.sheet(content: View): Dialog {
     dialog.window?.apply {
         setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         val available = resources.displayMetrics.widthPixels - dp(SHEET_MARGIN)
-        setLayout(min(dp(SHEET_MAX_WIDTH), available), ViewGroup.LayoutParams.WRAP_CONTENT)
+        setLayout(min(dp(widest), available), ViewGroup.LayoutParams.WRAP_CONTENT)
     }
     return dialog
 }
@@ -566,132 +576,150 @@ fun Activity.confirmSheet(title: String, message: String?, action: () -> Unit) {
     dialog.show()
 }
 
-/** Names a new sketchbook beside a cover that follows along as you choose. */
-fun Activity.newSketchbookSheet(firstColor: Int, create: (String, Int) -> Unit) {
+/** A sketchbook's shape: nearly square at the spine and round at the pages. */
+internal fun Context.bookShape(color: Int, spine: Int, pages: Int) = GradientDrawable().apply {
+    setColor(color)
+    val a = dp(spine).toFloat()
+    val b = dp(pages).toFloat()
+    cornerRadii = floatArrayOf(a, a, b, b, b, b, a, a)
+}
+
+/**
+ * A sketchbook beside the colors for its cover. A new one has no [name] yet: you write it on the
+ * label. [done] gets the name, which may be empty, and the color.
+ */
+fun Activity.bookSheet(heading: String, name: String?, first: Int, action: String, done: (String, Int) -> Unit) {
     lateinit var dialog: Dialog
-    var color = firstColor
-    val title = serif(tr("Untitled"), 20f).apply {
-        setTextColor(Color.WHITE)
-        maxLines = 4
+    lateinit var picker: ColorPicker
+    var color = first
+    val title = (if (name == null) EditText(this) else TextView(this)).apply {
+        typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+        textSize = 18f
+        setTextColor(ESPRESSO)
+        gravity = Gravity.CENTER
+        minimumHeight = 0
+        minHeight = 0
+        setPadding(dp(8), dp(10), dp(8), dp(10))
+        background = rounded(PAGE_CREAM, 4).apply { setStroke(dp(1), LABEL_EDGE) }
+        if (name == null) {
+            hint = tr("Name")
+            setHintTextColor(LABEL_HINT)
+            filters = arrayOf(InputFilter.LengthFilter(LONGEST_NAME))
+            // One line of text that wraps, so the keyboard shows Done instead of a new line. Without
+            // suggestions, no name gets a red underline on the cover.
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setHorizontallyScrolling(false)
+            maxLines = 5
+        } else {
+            text = name
+            maxLines = 5
+        }
     }
     val spine = View(this)
     val book = FrameLayout(this).apply {
-        addView(spine, FrameLayout.LayoutParams(dp(14), -1))
-        addView(
-            title,
-            FrameLayout.LayoutParams(-1, -2).apply {
-                setMargins(dp(28), dp(18), dp(14), dp(14))
-            },
-        )
+        addView(spine, FrameLayout.LayoutParams(dp(18), -1))
+        addView(title, FrameLayout.LayoutParams(-1, -2).apply { setMargins(dp(36), dp(44), dp(18), dp(14)) })
     }
     val swatches = ArrayList<View>()
     fun paint() {
-        val (cover, edge) = SKETCHBOOK_COLORS[color]
-        book.background = rounded(cover, 14)
-        spine.background = rounded(edge, 7)
+        val (cover, edge) = coverColors(color)
+        book.background = bookShape(cover, 6, 14).apply { if (isPaleCover(color)) setStroke(dp(1), LATTE) }
+        spine.background = bookShape(edge, 6, 0)
         swatches.forEachIndexed { index, swatch ->
             val (fill) = SKETCHBOOK_COLORS[index]
-            swatch.background = GradientDrawable().apply {
+            swatch.isSelected = index == color
+            // The chosen one has a ring in its own color, with a gap.
+            val dot = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) }
+            val ring = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(fill)
-                setStroke(dp(if (index == color) 3 else 1), if (index == color) ESPRESSO else OAT)
+                setStroke(dp(2), if (index == color) fill else Color.TRANSPARENT)
             }
+            swatch.background = LayerDrawable(arrayOf(ring, InsetDrawable(dot, dp(SWATCH_RING))))
         }
     }
-    val createButton = label(tr("Create"), 15f, Color.WHITE).apply {
-        gravity = Gravity.CENTER
-        minHeight = dp(44)
-        minWidth = dp(112)
-        setPadding(dp(20), 0, dp(20), 0)
-        background = rounded(ACCENT, 12)
-        alpha = DISABLED_ALPHA
-    }
-    val field = EditText(this)
-    fieldStyle(field, tr("Untitled"))
-    field.addTextChangedListener(object : TextWatcher {
-        override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
-        override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
-        override fun afterTextChanged(text: Editable?) {
-            val name = text.toString().trim()
-            title.text = name.ifEmpty { tr("Untitled") }
-            createButton.alpha = if (name.isEmpty()) DISABLED_ALPHA else 1f
+    fun choose(next: Int) {
+        color = next
+        if (title.hasFocus()) {
+            getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(title.windowToken, 0)
+            title.clearFocus()
         }
-    })
-    createButton.setOnClickListener {
-        val name = field.text.toString().trim()
-        if (name.isEmpty()) return@setOnClickListener
-        dialog.dismiss()
-        create(name, color)
+        paint()
     }
-    val wide = resources.displayMetrics.widthPixels / resources.displayMetrics.density >= TWO_COLUMN_WIDTH
-    val choices = LinearLayout(this).apply {
+    val colors = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        addView(label(tr("Name"), 13f, COCOA))
-        addView(field, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        addView(label(tr("Cover"), 13f, COCOA), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18) })
+        clipChildren = false
+        // Takes the focus back from the name once a color is chosen.
+        isFocusableInTouchMode = true
         addView(
-            GridLayout(context).apply {
-                columnCount = SWATCH_COLUMNS
-                SKETCHBOOK_COLORS.indices.forEach { index ->
+            LinearLayout(context).apply {
+                SKETCHBOOK_COLORS.forEachIndexed { index, (cover) ->
+                    if (index > 0) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
                     val swatch = View(context).apply {
                         contentDescription = tr("Cover color %1", index + 1)
                         setOnClickListener {
-                            color = index
-                            paint()
+                            choose(index)
+                            picker.show(cover)
                         }
                     }
                     swatches += swatch
-                    addView(
-                        swatch,
-                        GridLayout.LayoutParams().apply {
-                            width = dp(SWATCH_SIZE)
-                            height = dp(SWATCH_SIZE)
-                            setMargins(0, 0, dp(10), dp(10))
-                        },
-                    )
+                    addView(swatch, LinearLayout.LayoutParams(dp(SWATCH_SIZE), dp(SWATCH_SIZE)))
                 }
             },
-            LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) },
+            // The rings reach out, so the dots line up with the book and the picker.
+            LinearLayout.LayoutParams(-1, -2).apply { setMargins(-dp(SWATCH_RING), -dp(SWATCH_RING), -dp(SWATCH_RING), 0) },
         )
+        picker = ColorPicker(context, coverColors(first).first, round = 10) { choose(ownCover(it)) }
+        picker.contentDescription = tr("Your color")
+        addView(picker, LinearLayout.LayoutParams(-1, dp(PICKER_HEIGHT)).apply { topMargin = dp(14 - SWATCH_RING) })
     }
     paint()
+    fun finish() {
+        dialog.dismiss()
+        done(name ?: title.text.toString().trim(), color)
+    }
+    title.setOnEditorActionListener { _, key, _ ->
+        (key == EditorInfo.IME_ACTION_DONE).also { if (it) finish() }
+    }
+    val wide = resources.displayMetrics.widthPixels / resources.displayMetrics.density >= BOOK_ROW_WIDTH
     val content = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
+        clipChildren = false
+        clipToPadding = false
         setPadding(dp(24), dp(22), dp(24), dp(22))
         addView(
             LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(serif(tr("New sketchbook"), 26f), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(serif(heading, 26f), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(creamChip(tr("Cancel")) { dialog.dismiss() })
             },
         )
         addView(
             LinearLayout(context).apply {
+                clipChildren = false
                 orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
                 addView(
                     book,
-                    LinearLayout.LayoutParams(dp(BOOK_WIDTH), dp(BOOK_HEIGHT)).apply {
-                        gravity = Gravity.CENTER_HORIZONTAL
-                    },
+                    LinearLayout.LayoutParams(dp(BOOK_WIDTH), dp(BOOK_HEIGHT)).apply { gravity = Gravity.CENTER_HORIZONTAL },
                 )
                 addView(
-                    choices,
+                    colors,
                     LinearLayout.LayoutParams(if (wide) 0 else -1, -2, if (wide) 1f else 0f).apply {
-                        if (wide) marginStart = dp(24) else topMargin = dp(18)
+                        if (wide) marginStart = dp(28) else topMargin = dp(20)
                     },
                 )
             },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) },
         )
         addView(
-            createButton,
+            sheetButton(action, ACCENT) { finish() },
             LinearLayout.LayoutParams(-2, -2).apply {
                 gravity = Gravity.END
-                topMargin = dp(8)
+                topMargin = dp(18)
             },
         )
     }
-    dialog = sheet(content)
+    dialog = sheet(content, BOOK_SHEET_WIDTH)
     dialog.show()
 }
 

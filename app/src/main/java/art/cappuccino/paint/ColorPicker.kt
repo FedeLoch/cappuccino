@@ -13,8 +13,11 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.max
 
-/** A saturation and brightness square above a hue bar. */
-class ColorPicker(context: Context, color: Int, private val onPick: (Int) -> Unit) : View(context) {
+/**
+ * A saturation and brightness square above a hue bar. With [round], both have rounded corners, and
+ * the rings show over white too.
+ */
+class ColorPicker(context: Context, color: Int, private val round: Int = 0, private val onPick: (Int) -> Unit) : View(context) {
     private val hsv = FloatArray(3).also { Color.colorToHSV(color, it) }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -22,27 +25,47 @@ class ColorPicker(context: Context, color: Int, private val onPick: (Int) -> Uni
         strokeWidth = context.dp(2).toFloat()
         setColor(Color.WHITE)
     }
+    private val shade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dp(4).toFloat()
+        setColor(0x732A1D16)
+    }
+    private val corner = context.dp(round).toFloat()
     private val barHeight = context.dp(28).toFloat()
     private val gap = context.dp(12).toFloat()
     private var draggingHue = false
 
     private val squareHeight get() = height - barHeight - gap
 
+    /** Follows a color chosen elsewhere. */
+    fun show(color: Int) {
+        Color.colorToHSV(color, hsv)
+        invalidate()
+    }
+
+    private fun drawRing(canvas: Canvas, x: Float, y: Float) {
+        if (round > 0) canvas.drawCircle(x, y, gap * 0.7f, shade)
+        canvas.drawCircle(x, y, gap * 0.7f, ring)
+    }
+
+    /** Keeps a ring whole at the ends when the corners are round. */
+    private fun inside(at: Float, end: Float) = if (round > 0) at.coerceIn(gap, max(gap, end - gap)) else at
+
     override fun onDraw(canvas: Canvas) {
         val pure = Color.HSVToColor(floatArrayOf(hsv[0], 1f, 1f))
         val width = width.toFloat()
         paint.shader = LinearGradient(0f, 0f, width, 0f, Color.WHITE, pure, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, width, squareHeight, paint)
+        canvas.drawRoundRect(0f, 0f, width, squareHeight, corner, corner, paint)
         paint.shader = LinearGradient(
             0f, 0f, 0f, squareHeight, 0, Color.BLACK, Shader.TileMode.CLAMP,
         )
-        canvas.drawRect(0f, 0f, width, squareHeight, paint)
+        canvas.drawRoundRect(0f, 0f, width, squareHeight, corner, corner, paint)
         val hues = IntArray(7) { Color.HSVToColor(floatArrayOf(it * 60f, 1f, 1f)) }
         paint.shader = LinearGradient(0f, 0f, width, 0f, hues, null, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, height - barHeight, width, height.toFloat(), paint)
+        canvas.drawRoundRect(0f, height - barHeight, width, height.toFloat(), corner, corner, paint)
         paint.shader = null
-        canvas.drawCircle(hsv[1] * width, (1f - hsv[2]) * squareHeight, gap * 0.7f, ring)
-        canvas.drawCircle(hsv[0] / 360f * width, height - barHeight / 2f, gap * 0.7f, ring)
+        drawRing(canvas, inside(hsv[1] * width, width), inside((1f - hsv[2]) * squareHeight, squareHeight))
+        drawRing(canvas, inside(hsv[0] / 360f * width, width), height - barHeight / 2f)
     }
 
     @SuppressLint("ClickableViewAccessibility")

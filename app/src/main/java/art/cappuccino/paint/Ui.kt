@@ -45,15 +45,6 @@ const val PAGE_CREAM = 0xFFF1EFE8.toInt()
 const val OAT = 0xFFE3E0D6.toInt()
 const val COCOA = 0xFF6B4226.toInt()
 
-val SKETCHBOOK_COLORS = listOf(
-    0xFFD85A30.toInt() to 0xFF993C1D.toInt(),
-    0xFF1D9E75.toInt() to 0xFF0F6E56.toInt(),
-    0xFF534AB7.toInt() to 0xFF3C3489.toInt(),
-    0xFFBA7517.toInt() to 0xFF854F0B.toInt(),
-    0xFFD4537E.toInt() to 0xFF993556.toInt(),
-    0xFF378ADD.toInt() to 0xFF185FA5.toInt(),
-)
-
 fun Context.dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
 fun Context.rounded(color: Int, radiusDp: Int) = GradientDrawable().apply {

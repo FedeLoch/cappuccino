@@ -14,6 +14,8 @@ import { readPsd } from "./psd.js";
 import { LANGUAGES, language, saveLanguage, tr } from "./i18n.js";
 import { STARRED_FILTER, filterReferences, referenceBoards, referenceOptions, referencePreview } from "./references.js";
 import { THUMBNAIL_WIDTH, thumbnailHeight } from "./storage.js";
+import { SKETCHBOOK_COLORS, coverColors, isPaleCover, ownCover } from "./covers.js";
+import { colorPicker } from "./picker.js";
 import { wallLayout } from "./wall.js";
 
 const ALL = "all";
@@ -21,11 +23,6 @@ const HOLD_MS = 400;
 const DRAG_FROM = 6;
 const EDGE = 48;  // How near the end of the shelf a held artwork makes it scroll.
 const MAX_CANVAS_SIDE = 8192;
-// Cover and spine colors, from SKETCHBOOK_COLORS in Ui.kt.
-export const SKETCHBOOK_COLORS = [
-  ["#D85A30", "#993C1D"], ["#1D9E75", "#0F6E56"], ["#534AB7", "#3C3489"],
-  ["#BA7517", "#854F0B"], ["#D4537E", "#993556"], ["#378ADD", "#185FA5"],
-];
 const OAT = "#E3E0D6";
 const COCOA = "#6B4226";
 const ESPRESSO = "#2A1D16";
@@ -56,6 +53,64 @@ export function mascot() {
   } catch {
     return "COFFEE_DROP";
   }
+}
+
+// A sketchbook beside the colors for its cover. A new one has no name yet: you write it on the label.
+function bookSheet(heading, name, first, action, done) {
+  let color = first;
+  let close;
+  const label = name === null
+    ? h("textarea", { className: "book-label", rows: 1, maxLength: 60, spellcheck: false, placeholder: tr("Name"), ariaLabel: tr("Name") })
+    : h("div", { className: "book-label", translate: false }, name);
+  const spine = h("i");
+  const book = h("div", { className: "big-book" }, spine, label);
+  const choose = (next) => {
+    color = next;
+    paint();
+  };
+  const picker = colorPicker((hex) => choose(ownCover(hex)), coverColors(first)[0], { round: 10 });
+  const swatches = SKETCHBOOK_COLORS.map(([cover], index) => h("button", {
+    className: "cover-swatch", ariaLabel: `Cover color ${index + 1}`, style: { background: cover, color: cover },
+    onClick: () => {
+      choose(index);
+      picker.show(cover);
+    },
+  }));
+  const paint = () => {
+    const [cover, edge] = coverColors(color);
+    book.style.background = cover;
+    book.classList.toggle("pale", isPaleCover(color));
+    spine.style.background = edge;
+    swatches.forEach((swatch, index) => {
+      swatch.classList.toggle("on", index === color);
+      swatch.ariaPressed = String(index === color);
+    });
+  };
+  const finish = () => {
+    close();
+    done(name === null ? label.value.trim() : name, color);
+  };
+  paint();
+  const wide = viewWidth() >= 560;
+  close = sheet(h("div", { className: "sheet-body book-body" },
+    h("div", { className: "row" }, h("div", { className: "grow" }, serif(heading, 26)), creamChip("Cancel", false, () => close())),
+    h("div", { className: wide ? "book-row" : "book-row narrow" }, book,
+      h("div", { className: "book-colors" }, h("div", { className: "cover-swatches" }, swatches), picker)),
+    h("div", { className: "end gap18" }, sheetButton(action, finish))), { className: "sheet book-sheet" });
+  if (name !== null) return;
+  const grow = () => {
+    label.value = label.value.replace(/\n/g, " ");
+    label.style.height = "auto";
+    label.style.height = `${label.scrollHeight}px`;
+  };
+  label.addEventListener("input", grow);
+  label.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    finish();
+  });
+  grow();
+  label.focus();
 }
 
 export class Home {
@@ -212,11 +267,11 @@ export class Home {
   shelf(projects, artworks) {
     const books = this.books(projects, artworks).map((book) => {
       const [id, name, color, inside, project] = book;
-      const [cover, spine] = color === null ? [OAT, COCOA] : SKETCHBOOK_COLORS[color % SKETCHBOOK_COLORS.length];
+      const [cover, spine] = color === null ? [OAT, COCOA] : coverColors(color);
       const front = inside.find((art) => art.id === project?.cover) || inside[0];
       const picture = id === ALL
         ? h("span", { className: "book-pile" }, [inside[1], inside[0]].map((art) => h("span", {}, art && this.thumbnail(art, false))))
-        : h("span", { className: "book-cover", style: { background: cover } }, front && this.thumbnail(front, false),
+        : h("span", { className: color !== null && isPaleCover(color) ? "book-cover pale" : "book-cover", style: { background: cover } }, front && this.thumbnail(front, false),
           h("i", { style: { background: front && color !== null ? cover : spine } }));
       return this.bookButton(book, "book", picture, h("span", { className: "book-text" },
         h("span", { className: "book-name", translate: !project }, name),
@@ -233,7 +288,7 @@ export class Home {
     return h("div", { className: "small-shelf" }, this.books(projects, artworks).map((book) => {
       const [id, name, color, , project] = book;
       return this.bookButton(book, "small-book",
-        id !== ALL && h("i", { style: { background: color === null ? COCOA : SKETCHBOOK_COLORS[color % SKETCHBOOK_COLORS.length][0] } }),
+        id !== ALL && h("i", { style: { background: color === null ? COCOA : coverColors(color)[0] } }),
         h("span", { translate: !project }, name));
     }));
   }
@@ -781,55 +836,10 @@ export class Home {
   // --- Sketchbooks ---------------------------------------------------------------------------
 
   newSketchbook(count) {
-    let color = count % SKETCHBOOK_COLORS.length;
-    let close;
-    const title = serif("Untitled", 20);
-    title.classList.add("book-title");
-    const spine = h("span", { className: "big-spine" });
-    const book = h("div", { className: "big-book" }, spine, title);
-    const swatches = SKETCHBOOK_COLORS.map((_, index) => h("button", {
-      className: "cover-swatch", ariaLabel: `Cover color ${index + 1}`,
-      onClick: () => {
-        color = index;
-        paint();
-      },
-    }));
-    const paint = () => {
-      book.style.background = SKETCHBOOK_COLORS[color][0];
-      spine.style.background = SKETCHBOOK_COLORS[color][1];
-      swatches.forEach((swatch, index) => {
-        swatch.style.background = SKETCHBOOK_COLORS[index][0];
-        swatch.style.border = index === color ? `3px solid ${ESPRESSO}` : `1px solid ${OAT}`;
-      });
-    };
-    const create = sheetButton("Create", async () => {
-      const name = field.value.trim();
-      if (!name) return;
-      close();
-      const project = await this.store.createProject(name, color);
+    bookSheet("New sketchbook", null, count % SKETCHBOOK_COLORS.length, "Create", async (name, color) => {
+      const project = await this.store.createProject(name || tr("Untitled"), color);
       this.select(project.id);
     });
-    create.style.opacity = "0.45";
-    const field = h("input", {
-      className: "field gap6", placeholder: "Untitled",
-      onInput: () => {
-        const name = field.value.trim();
-        title.textContent = name || "Untitled";
-        create.style.opacity = name ? "1" : "0.45";
-      },
-    });
-    paint();
-    const wide = viewWidth() >= 620;
-    const body = h("div", { className: "sheet-body book-body" },
-      h("div", { className: "row" }, h("div", { className: "grow" }, serif("New sketchbook", 26)), creamChip("Cancel", false, () => close())),
-      h("div", { className: wide ? "row top gap18" : "column gap18" }, book,
-        h("div", { className: wide ? "grow book-choices" : "book-choices" },
-          h("div", { className: "label" }, "Name"), field,
-          h("div", { className: "label gap18" }, "Cover"),
-          h("div", { className: "swatch-grid gap8" }, swatches))),
-      h("div", { className: "end gap8" }, create));
-    close = sheet(body);
-    field.focus();
   }
 
   projectOptions(project) {
@@ -849,18 +859,10 @@ export class Home {
   }
 
   chooseCover(project) {
-    let close;
-    const body = h("div", { className: "sheet-body cover-body" }, serif("Change cover color", 24),
-      h("div", { className: "cover-grid gap14" }, SKETCHBOOK_COLORS.map(([cover, spine], index) => h("button", {
-        className: "cover-choice", ariaLabel: `Cover color ${index + 1}`,
-        style: { background: cover, outline: index === project.color % SKETCHBOOK_COLORS.length ? `3px solid ${ESPRESSO}` : "none" },
-        onClick: async () => {
-          close();
-          await this.store.recolorProject(project.id, index);
-          this.render();
-        },
-      }, h("span", { className: "cover-choice-spine", style: { background: spine } })))));
-    close = sheet(body);
+    bookSheet("Change cover color", project.name, project.color, "Save", async (_, color) => {
+      await this.store.recolorProject(project.id, color);
+      this.render();
+    });
   }
 
   // --- One artwork ---------------------------------------------------------------------------

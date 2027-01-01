@@ -137,4 +137,27 @@ class HomeTest {
         SystemClock.sleep(2500)
         made += id
     }
+
+    @Test
+    fun aCoverTakesAnyColor() {
+        home { home ->
+            home.onActivity { it.chooseCover(store.projects().single { project -> project.id == book.id }) }
+            SystemClock.sleep(600)
+            val picker = android.view.inspector.WindowInspector.getGlobalWindowViews().firstNotNullOf { root ->
+                ArrayList<View>().also { root.findViewsWithText(it, tr("Your color"), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION) }.firstOrNull()
+            }
+            val (x, y) = middle(picker)
+            val down = SystemClock.uptimeMillis()
+            touch(MotionEvent.ACTION_DOWN, down, x, y)
+            touch(MotionEvent.ACTION_UP, down, x, y)
+            val save = ArrayList<View>()
+            instrumentation.runOnMainSync {
+                picker.rootView.findViewsWithText(save, tr("Save"), View.FIND_VIEWS_WITH_TEXT)
+                save.single().performClick()
+            }
+            SystemClock.sleep(300)
+        }
+        val color = store.projects().single { it.id == book.id }.color
+        assertEquals(ownCover(coverColors(color).first), color)
+    }
 }

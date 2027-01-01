@@ -40,9 +40,6 @@ private const val SHELF_EDGE = 48 // How near the end of the shelf a held artwor
 private const val EMPTY_HEIGHT = 340
 private const val BOOK_ROUND = 14
 private const val SMALL_BOOK_ROUND = 18
-private const val COVER_COLUMNS = 3
-private const val COVER_ROW_WIDTH = 640
-private const val COVER_SIZE = 88
 
 /**
  * Home: the companion, a shelf with your sketchbooks, a wall with their artworks, and a bar to start
@@ -242,10 +239,10 @@ class GalleryActivity : Activity() {
         val covers = LinearLayout(this).apply { setPadding(dp(16), 0, dp(16), 0) }
         val names = LinearLayout(this).apply { setPadding(dp(20), dp(8), dp(20), dp(8)) }
         fun add(id: String, name: String, project: Project?, inside: List<ArtworkInfo>) {
-            val (color, dark) = project?.let { SKETCHBOOK_COLORS[it.color % SKETCHBOOK_COLORS.size] } ?: (OAT to COCOA)
+            val (color, dark) = project?.let { coverColors(it.color) } ?: (OAT to COCOA)
             val front = inside.firstOrNull { it.id == project?.cover } ?: inside.firstOrNull()
             val spine = if (project != null && front != null) color else dark
-            val picture = if (id == ALL) pile(inside) else bookCover(front, color, spine)
+            val picture = if (id == ALL) pile(inside) else bookCover(front, color, spine, pale = project != null && isPaleCover(project.color))
             val count = if (inside.size == 1) tr("1 artwork") else tr("%1 artworks", inside.size)
             val book = bookRow(picture, name, count).also { bookAction(it, id, name, project, small = false) }
             covers.addView(book, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(4) })
@@ -316,16 +313,8 @@ class GalleryActivity : Activity() {
         addView(label(name, 14f, ESPRESSO).apply { oneLine() })
     }
 
-    /** Nearly square at the spine and round at the pages. */
-    private fun bookShape(color: Int, spine: Int, pages: Int) = GradientDrawable().apply {
-        setColor(color)
-        val a = dp(spine).toFloat()
-        val b = dp(pages).toFloat()
-        cornerRadii = floatArrayOf(a, a, b, b, b, b, a, a)
-    }
-
-    private fun bookCover(front: ArtworkInfo?, color: Int, spine: Int) = FrameLayout(this).apply {
-        background = bookShape(color, 3, 7)
+    private fun bookCover(front: ArtworkInfo?, color: Int, spine: Int, pale: Boolean) = FrameLayout(this).apply {
+        background = bookShape(color, 3, 7).apply { if (pale) setStroke(dp(1), LATTE) }
         outlineProvider = object : android.view.ViewOutlineProvider() {
             // An outline needs one radius to clip, so this one is between the spine's and the pages'.
             override fun getOutline(view: View, outline: android.graphics.Outline) = outline.setRoundRect(0, 0, view.width, view.height, dp(5).toFloat())
@@ -385,8 +374,8 @@ class GalleryActivity : Activity() {
         if (named) addView(label(tr("New sketchbook"), 15f, ESPRESSO), LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
         pressable()
         setOnClickListener {
-            newSketchbookSheet(store.projects().size % SKETCHBOOK_COLORS.size) { name, color ->
-                select(store.createProject(name, color).id)
+            bookSheet(tr("New sketchbook"), null, store.projects().size % SKETCHBOOK_COLORS.size, tr("Create")) { name, color ->
+                select(store.createProject(name.ifEmpty { tr("Untitled") }, color).id)
             }
         }
     }
@@ -864,44 +853,11 @@ class GalleryActivity : Activity() {
         )
     }
 
-    /** Shows every cover color as a small sketchbook, ready to tap. */
-    internal fun chooseCover(project: Project) {
-        lateinit var dialog: android.app.Dialog
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(20), dp(22), dp(20))
-            addView(wordmark(tr("Change cover color"), 24f))
-            addView(
-                GridLayout(context).apply {
-                    columnCount = if (resources.displayMetrics.widthPixels >= dp(COVER_ROW_WIDTH)) SKETCHBOOK_COLORS.size else COVER_COLUMNS
-                    SKETCHBOOK_COLORS.forEachIndexed { index, (cover, spine) ->
-                        addView(
-                            FrameLayout(context).apply {
-                                background = rounded(cover, 10).apply {
-                                    if (index == project.color % SKETCHBOOK_COLORS.size) setStroke(dp(3), ESPRESSO)
-                                }
-                                contentDescription = tr("Cover color %1", index + 1)
-                                addView(View(context).apply { background = rounded(spine, 5) }, FrameLayout.LayoutParams(dp(9), -1))
-                                setOnClickListener {
-                                    store.recolorProject(project.id, index)
-                                    dialog.dismiss()
-                                    render()
-                                }
-                            },
-                            GridLayout.LayoutParams().apply {
-                                width = dp(COVER_SIZE)
-                                height = dp(COVER_SIZE * 4 / 5)
-                                setMargins(0, 0, dp(8), dp(8))
-                            },
-                        )
-                    }
-                },
-                LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(14) },
-            )
+    internal fun chooseCover(project: Project) =
+        bookSheet(tr("Change cover color"), project.name, project.color, tr("Save")) { _, color ->
+            store.recolorProject(project.id, color)
+            render()
         }
-        dialog = sheet(content)
-        dialog.show()
-    }
 
     private fun renderReferences() {
         root.addView(
