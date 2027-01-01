@@ -75,14 +75,16 @@ func card(_ file: String, _ width: Int, _ height: Int, background: String = crea
     print(file)
 }
 
-// The app icon, as ic_launcher_foreground.xml.
+// The app icon, as ic_launcher_foreground.xml: the coffee drop as it is in the app.
 func icon(_ size: Double) -> String {
     """
-    <g transform='translate(\(size / 2) \(size / 2 + size * 0.012)) scale(\(size / 132))'>
-      <path d='\(dropPath)' fill='\(cream)'/>
-      <circle cx='-21' cy='21' r='5' fill='#F3C9B2'/><circle cx='21' cy='21' r='5' fill='#F3C9B2'/>
-      <circle cx='-12' cy='13.5' r='5.5' fill='\(espresso)'/><circle cx='12' cy='13.5' r='5.5' fill='\(espresso)'/>
-      <path d='M-9,25Q0,34 9,25' fill='none' stroke='\(espresso)' stroke-width='4.5' stroke-linecap='round'/>
+    <defs><clipPath id='drop'><path d='\(dropPath)'/></clipPath></defs>
+    <g transform='translate(\(size / 2) \(size / 2 + size * 0.012)) scale(\(size / 132))' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'>
+      <path d='\(dropPath)' fill='\(cocoa)'/>
+      <path d='M-40,-60L40,-60L40,-15L24,-15Q17,-2 9,-12Q2,3 -7,-11Q-15,-3 -24,-15L-40,-15Z' fill='\(cream)' clip-path='url(#drop)'/>
+      <path d='\(dropPath)' fill='none' stroke='\(cream)'/>
+      <circle cx='-13' cy='14' r='4.5' fill='\(cream)'/><circle cx='13' cy='14' r='4.5' fill='\(cream)'/>
+      <path d='M6.93,28.5A8,7 0 0,1 -6.93,28.5' fill='none' stroke='\(cream)'/>
     </g>
     """
 }
