@@ -946,4 +946,62 @@ HumanMesh humanFace(const HumanShape& shape, const HumanPose& pose) {
     return mesh;
 }
 
+void humanRelax(std::vector<Vec3>& points, const std::vector<float>& soft, int passes) { relax(points, soft, passes); }
+void humanSplit(std::vector<Vec3>& points, std::vector<HumanForm::Face>& faces) { subdivide(points, faces); }
+
+HumanForm humanForm(const HumanShape& shape, const HumanPose& pose) {
+    Rest rest;
+    Person person;
+    makePerson(shape, pose, rest, person);
+    HumanForm form;
+    form.faces = facesWhere([](const Quad& q) { return q[0] < kSkinVertices; });
+    form.points.assign(person.points.begin(), person.points.begin() + kSkinVertices);
+    form.rests.assign(rest.points.begin(), rest.points.begin() + kSkinVertices);
+    form.tones.assign(person.tones.begin(), person.tones.begin() + kSkinVertices);
+    form.worn = std::move(person.worn);
+    constexpr int kFrom[HumanForm::kJoints] = {kPelvisAt, kSpineLow, kSpineHigh, kNeckAt, kHeadAt, kShoulderAt, kElbowAt, kWristAt, kHipAt, kKneeAt, kAnkleAt, kBallAt, kToeAt};
+    for (int i = 0; i < HumanForm::kJoints; ++i) form.joints[i] = rest.markers[kFrom[i]];
+    const auto along = [&](Vec3 p, int from) {
+        const Vec3 a = form.joints[from], b = form.joints[from + 1], c = form.joints[from + 2];
+        const float first = dot(p - a, b - a) / dot(b - a, b - a), second = dot(p - b, c - b) / dot(c - b, c - b);
+        // Half way around the joint, one takes over from the other.
+        const float later = ramp(-0.12f, 0.12f, (first - 1.0f) + second);
+        return first * (1.0f - later) + (1.0f + second) * later;
+    };
+    const uint8_t* weights = restWeights();
+    form.spots.resize(kSkinVertices);
+    for (int i = 0; i < kSkinVertices; ++i) {
+        HumanForm::Spot& spot = form.spots[i];
+        spot.rest = form.rests[i];
+        for (int k = 0; k < 4; ++k) {
+            const int bone = weights[i * 8 + k];
+            const float share = weights[i * 8 + k + 4] / 255.0f;
+            if (bone < kSideBones) {
+                if (bone == kHead) spot.head += share;
+                continue;
+            }
+            const int side = (bone - kSideBones) % kBonesPerSide;
+            if (side > kClavicle && side < kThighRoot) spot.arm += share;
+            if (side >= kHand && side < kThighRoot) spot.hand += share;
+            if (side >= kThighRoot) spot.leg += share;
+            if (side >= kFoot) spot.foot += share;
+        }
+        const Vec3 p{std::fabs(spot.rest.x), spot.rest.y, spot.rest.z};
+        spot.alongArm = along(p, HumanForm::kShoulder);
+        spot.alongLeg = along(p, HumanForm::kHip);
+    }
+    const Skeleton& bones = person.bones;
+    for (int which = 0; which < 2; ++which) {
+        const int base = kSideBones + which * kBonesPerSide;
+        form.elbows[which] = angleOf(inverse(bones.turns[base + kUpperArmEnd]) * bones.turns[base + kForearm]);
+        form.knees[which] = angleOf(inverse(bones.turns[base + kThighEnd]) * bones.turns[base + kShin]);
+    }
+    form.placed = [turns = bones.turns, places = bones.places, rests = bones.rests](HumanForm::Bone bone, int side, Vec3 p) {
+        constexpr int kSides[] = {0, 0, kThigh, kShin, kFoot};
+        const int which = bone == HumanForm::kHipsBone ? kPelvis : bone == HumanForm::kChestBone ? kChest : kSideBones + (side > 0 ? 0 : kBonesPerSide) + kSides[bone];
+        return places[which] + turn(turns[which], p - rests[which]);
+    };
+    return form;
+}
+
 }  // namespace cappuccino

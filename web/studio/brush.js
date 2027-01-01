@@ -14,7 +14,8 @@ import { luminance } from "./color.js";
 import {
   closePanel, gap, rerender, say, segmented, showPanel, mainChip, smallChip, toolSlider,
 } from "./panels.js";
-import { PAPERS, TEXT_COLOR, app, loadPreference, savePreference } from "./state.js";
+import { pickPhotoBrush } from "./photobrush.js";
+import { OWN_PAPER, PAPERS, TEXT_COLOR, app, loadPreference, savePreference } from "./state.js";
 import { SKETCH_PENCILS, onSketch } from "./sketch.js";
 import { brushTaper, hexToRgb, varietyRow } from "./strokes.js";
 
@@ -105,9 +106,17 @@ const SWATCH_SIZE = 128;
 const SMALLEST_GRAIN = 0.5;
 const BIGGEST_GRAIN = 3;
 
-// Paint on one of PAPERS, pressed harder toward the right, from the engine.
-function paperSwatch(paper) {
-  engine._cap_paper_swatch(paper, SWATCH_SIZE);
+// Puts a brush's own surface where the engine reads it.
+export const loadOwnPaper = (heights) => engine.HEAPU8.set(heights, engine._cap_own_paper());
+
+// Paint on one of PAPERS, or on the brush's own, pressed harder toward the right, from the engine.
+function paperSwatch(paper, own) {
+  if (paper === OWN_PAPER && own) {
+    loadOwnPaper(own);
+    engine._cap_own_paper_swatch(SWATCH_SIZE);
+  } else {
+    engine._cap_paper_swatch(paper, SWATCH_SIZE);
+  }
   return engine.HEAPU8.slice(tipPointer, tipPointer + SWATCH_SIZE * SWATCH_SIZE);
 }
 
@@ -147,6 +156,9 @@ export function brushPanel() {
   const body = h("div", { className: "column" },
     h("div", { className: "row header" },
       h("div", { className: "title grow" }, inSpace ? "3D pencils" : "Brushes"),
+      !inSpace && h("button", {
+        className: "icon", ariaLabel: "Brush from a photo", title: tr("Brush from a photo"), innerHTML: ICONS.camera, onClick: pickPhotoBrush,
+      }),
       !inSpace && h("button", {
         className: "icon", ariaLabel: "New brush", innerHTML: ICONS.add,
         onClick: () => openBrushEditor(null),
@@ -203,7 +215,7 @@ function brushTexture(kind) {
   const surface = surfaceFor(kind);
   return [
     gap(h("div", { className: "subtitle" }, kind.label)),
-    gap(pictureGrid(PAPERS, surface.paper, "papers", paperSwatch, (paper) => {
+    gap(pictureGrid(kind.ownPaper ? [...PAPERS, "Photo"] : PAPERS, surface.paper, "papers", (paper) => paperSwatch(paper, kind.ownPaper), (paper) => {
       changeSurface(kind, { paper });
       rerender();
     })),
@@ -404,7 +416,7 @@ function drawBrushPreview(element, kind, tint) {
   // The brush's paper, laid over the stroke; it shows less where the brush lets less grain through.
   const grain = h("canvas", { width: SWATCH_SIZE, height: SWATCH_SIZE });
   const image = new ImageData(SWATCH_SIZE, SWATCH_SIZE);
-  paperSwatch(kind.paper).forEach((alpha, i) => {
+  paperSwatch(kind.paper, kind.ownPaper).forEach((alpha, i) => {
     image.data[i * 4 + 3] = 255 - (255 - alpha) * kind.paperDepth * 0.85;
   });
   grain.getContext("2d").putImageData(image, 0, 0);
@@ -443,6 +455,13 @@ let draftTip = null;
 
 export async function loadCustomBrushes() {
   customBrushes = await app.store.customBrushes().catch(() => []);
+}
+
+export async function addOwnBrush(kind) {
+  await app.store.saveBrush(kind);
+  customBrushes = [...customBrushes.filter((other) => other.id !== kind.id), kind];
+  brushTab = "Mine";
+  brushPage = 0;
 }
 
 function deleteBrush(kind) {
@@ -547,10 +566,22 @@ const BRUSH_FORMAT = "cappuccino-brush";
 const BRUSH_FIELDS = ["minScale", "spacing", "flow", "pressureFlow", "hardness", "grain", "scatter", "sizeJitter",
   "angleJitter", "shadeJitter", "hueJitter", "strokeJitter", "taper", "wet", "paper", "paperDepth", "paperScale", "rough"];
 
+function base64(bytes) {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(text);
+}
+
+const fromBase64 = (text, length) => {
+  const bytes = text ? Uint8Array.from(atob(text), (ch) => ch.charCodeAt(0)) : null;
+  return bytes?.length === length ? bytes : null;
+};
+
 function exportBrush(kind) {
   const json = { format: BRUSH_FORMAT, version: 1, label: kind.label, size: kind.size, followStroke: !!kind.followStroke };
   for (const field of BRUSH_FIELDS) json[field] = kind[field] ?? 0;
-  if (kind.tip) json.tip = btoa(String.fromCharCode(...kind.tip));
+  if (kind.tip) json.tip = base64(kind.tip);
+  if (kind.ownPaper) json.ownPaper = base64(kind.ownPaper);
   const link = h("a", {
     href: URL.createObjectURL(new Blob([JSON.stringify(json)], { type: "application/json" })),
     download: `${tr(kind.label)}.cappbrush`,
@@ -567,13 +598,12 @@ function brushFromJson(text) {
     return null;
   }
   if (item?.format !== BRUSH_FORMAT) return null;
-  const tip = item.tip ? Uint8Array.from(atob(item.tip), (ch) => ch.charCodeAt(0)) : null;
   const kind = {
     id: crypto.randomUUID(), label: item.label || "Brush", size: item.size ?? 40, eraser: false, mode: "paint", custom: true,
-    tip: tip && tip.length === TIP_SIZE * TIP_SIZE ? tip : null, followStroke: !!item.followStroke,
+    tip: fromBase64(item.tip, TIP_SIZE * TIP_SIZE), ownPaper: fromBase64(item.ownPaper, 512 * 512), followStroke: !!item.followStroke,
   };
   for (const field of BRUSH_FIELDS) kind[field] = Number(item[field] ?? 0);
-  kind.paper = Math.min(PAPERS.length - 1, Math.max(0, Math.round(kind.paper)));
+  kind.paper = Math.min(kind.ownPaper ? OWN_PAPER : PAPERS.length - 1, Math.max(0, Math.round(kind.paper)));
   kind.paperDepth = Number(item.paperDepth ?? 0.8);
   kind.paperScale = Number(item.paperScale ?? 1);
   kind.minScale ||= 0.3;

@@ -9,7 +9,7 @@ import java.util.zip.ZipInputStream
 const val BRUSH_FORMAT = "cappuccino-brush"
 const val BRUSH_EXTENSION = "cappbrush"
 
-/** A brush as a small JSON file you can share: its settings, and its tip when it has one. */
+/** A brush as a small JSON file you can share: its settings, and its tip and surface when it has them. */
 fun brushJson(kind: BrushKind): String = JSONObject()
     .put("format", BRUSH_FORMAT)
     .put("version", 1)
@@ -35,6 +35,7 @@ fun brushJson(kind: BrushKind): String = JSONObject()
     .put("paperScale", kind.surface.scale.toDouble())
     .put("rough", kind.surface.rough.toDouble())
     .apply { kind.tip?.let { put("tip", Base64.getEncoder().encodeToString(it)) } }
+    .apply { kind.ownPaper?.let { put("ownPaper", Base64.getEncoder().encodeToString(it)) } }
     .toString()
 
 /** Reads a brush file as a brush of your own with [id], or null when it isn't one. */
@@ -42,17 +43,22 @@ fun brushFromJson(text: String, id: String): BrushKind? = runCatching {
     val item = JSONObject(text)
     if (item.optString("format") != BRUSH_FORMAT) return null
     fun number(name: String, fallback: Double = 0.0) = item.optDouble(name, fallback).toFloat()
+    fun bytes(name: String, size: Int) = item.optString(name).takeIf { it.isNotEmpty() }?.let { Base64.getDecoder().decode(it) }?.takeIf { it.size == size }
+    val ownPaper = bytes("ownPaper", OWN_PAPER_SIZE * OWN_PAPER_SIZE)
     BrushKind(
         id, item.optString("label", "Brush"),
         number("minScale", 0.3), number("spacing", 0.1).coerceAtLeast(0.02f), number("flow", 1.0),
         number("pressureFlow"), number("hardness", 1.0), number("grain"), number("size", 40.0),
-        tip = item.optString("tip").takeIf { it.isNotEmpty() }?.let { Base64.getDecoder().decode(it) }
-            ?.takeIf { it.size == BRUSH_TIP_SIZE * BRUSH_TIP_SIZE },
+        tip = bytes("tip", BRUSH_TIP_SIZE * BRUSH_TIP_SIZE),
         custom = true,
         scatter = number("scatter"), sizeJitter = number("sizeJitter"), angleJitter = number("angleJitter"),
         shadeJitter = number("shadeJitter"), hueJitter = number("hueJitter"), strokeJitter = number("strokeJitter"),
         followStroke = item.optBoolean("followStroke"), taper = number("taper"),
-        surface = BrushSurface(number("wet"), item.optInt("paper").coerceIn(PAPERS.indices), number("paperDepth", 0.8), number("paperScale", 1.0), number("rough")),
+        surface = BrushSurface(
+            number("wet"), item.optInt("paper").coerceIn(0, if (ownPaper != null) OWN_PAPER else PAPERS.lastIndex),
+            number("paperDepth", 0.8), number("paperScale", 1.0), number("rough"),
+        ),
+        ownPaper = ownPaper,
     )
 }.getOrNull()
 

@@ -337,17 +337,22 @@ private fun MainActivity.placingControls(into: LinearLayout) = with(into) {
         else -> tr("Drag on the canvas to turn it.")
     }
     if (!scene) gapped(label(hint, 12f, MUTED_TEXT))
-    gapped(
-        segmented(
-            listOfNotNull(tr("Turn"), tr("Move"), tr("Pose").takeIf { modelShape == 0 }),
-            if (posing()) 2 else if (modelMoving) 1 else 0,
-        ) {
-            modelMoving = it == 1
-            modelPosing = it == 2
-            rerender("model", ::modelPanel)
-            showPoseDots()
-        },
-    )
+    val drag = segmented(
+        listOfNotNull(tr("Turn"), tr("Move"), tr("Pose").takeIf { modelShape == 0 }),
+        if (posing()) 2 else if (modelMoving) 1 else 0,
+    ) {
+        modelMoving = it == 1
+        modelPosing = it == 2
+        rerender("model", ::modelPanel)
+        showPoseDots()
+    }
+    val look = segmented(listOf(tr("Shaded"), tr("Lines")), modelView[8].toInt()) {
+        modelView[8] = it.toFloat()
+        changeModel(now = true)
+        rerender("model", ::modelPanel)
+    }
+    // A reference has more to choose, so these two share a row there.
+    if (scene) sideBySide(this, drag, look) else gapped(drag)
     fun slider(name: String, index: Int, low: Float, high: Float) =
         toolSlider(name, ((modelView[index] - low) / (high - low) * 100).roundToInt().coerceIn(0, 100)) {
             modelView[index] = low + (high - low) * it / 100f
@@ -355,13 +360,7 @@ private fun MainActivity.placingControls(into: LinearLayout) = with(into) {
         }
     sideBySide(this, slider(tr("Size"), 5, document.height * 0.1f, document.height * 1.6f), slider(tr("Perspective"), 2, 0f, 1f))
     sideBySide(this, slider(tr("Light from"), 6, 0f, (2 * PI).toFloat()), slider(tr("Light height"), 7, 0.1f, 1.45f))
-    gapped(
-        segmented(listOf(tr("Shaded"), tr("Lines")), modelView[8].toInt()) {
-            modelView[8] = it.toFloat()
-            changeModel(now = true)
-            rerender("model", ::modelPanel)
-        },
-    )
+    if (!scene) gapped(look)
     gapped(
         LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL

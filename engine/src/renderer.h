@@ -63,10 +63,11 @@ struct BrushParams {
     bool alphaLock = false;
     bool smudge = false;
     float wet = 0.0f;         // How much the brush mixes with the paint under it, from 0 to 1.
-    int paper = 0;            // 0 none, 1 to 4 the papers in papers.h's first set, 5 to 8 the second.
+    int paper = 0;            // 0 none, 1 to 4 the papers in papers.h's first set, 5 to 8 the second, 9 ownPaper.
     float paperDepth = 0.0f;  // How much of the paper's grain shows, from 0 to 1.
     float paperScale = 1.0f;  // How big the grain is, where 1 is the paper's own size.
     float rough = 0.0f;       // How far the stroke's edge breaks up, from 0, clean, to 1.
+    std::vector<uint8_t> ownPaper;  // The heights of a surface that comes with the brush, kPaperSize on each side.
     std::vector<uint8_t> tip;  // Optional square grayscale tip, kTipSize on each side.
 };
 
@@ -351,8 +352,11 @@ private:
     GLint stampPaperKind_ = -1;
     GLint stampPaperDepth_ = -1;
     GLint stampUseClone_ = -1;
+    void useOwnPaper();
     GLuint paperTexture_ = 0;
     GLuint paperMoreTexture_ = 0;
+    GLuint ownPaperTexture_ = 0;
+    std::vector<uint8_t> ownPaper_;  // What ownPaperTexture_ holds.
     GLint stampPaperSet_ = -1;
     GLint stampPaperScale_ = -1;
     GLint stampRough_ = -1;

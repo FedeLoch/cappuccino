@@ -14,6 +14,7 @@
 
 #include "model3d.h"
 #include "papers.h"
+#include "photo.h"
 #include "renderer.h"
 
 using cappuccino::BrushParams;
@@ -32,6 +33,9 @@ Sample samples[kMaxSamples];
 Sample predicted[kMaxSamples];
 float points[kMaxPoints * 2];
 uint8_t tip[cappuccino::kTipSize * cappuccino::kTipSize];
+// The surface that comes with a brush, and a photo one is made from, kPhotoSize across in RGBA.
+uint8_t ownPaper[cappuccino::kPaperSize * cappuccino::kPaperSize];
+std::vector<uint8_t> photo;
 // A 3x3 row-major canvas-to-screen transform, as android.graphics.Matrix stores it.
 float view[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 // Screen pixels with y down to clip space, column-major.
@@ -191,6 +195,41 @@ EMSCRIPTEN_KEEPALIVE void cap_paper_swatch(int paper, int size) {
     if (size * size <= static_cast<int>(sizeof(tip))) cappuccino::paperSwatch(paper, size, tip);
 }
 
+// The surface a brush brings along, read when it paints on paper kOwnPaper.
+EMSCRIPTEN_KEEPALIVE uint8_t* cap_own_paper() { return ownPaper; }
+
+// The same picture as cap_paper_swatch, on cap_own_paper().
+EMSCRIPTEN_KEEPALIVE void cap_own_paper_swatch(int size) {
+    if (size * size <= static_cast<int>(sizeof(tip))) cappuccino::paperSwatch(ownPaper, size, tip);
+}
+
+// Where a photo goes, as RGBA cap_photo_size() across.
+EMSCRIPTEN_KEEPALIVE uint8_t* cap_photo() {
+    photo.resize(static_cast<size_t>(cappuccino::kPhotoSize) * cappuccino::kPhotoSize * 4);
+    return photo.data();
+}
+EMSCRIPTEN_KEEPALIVE int cap_photo_size() { return cappuccino::kPhotoSize; }
+
+// Turns cap_photo() into a surface in cap_own_paper().
+EMSCRIPTEN_KEEPALIVE void cap_photo_paper(int darkPaints) {
+    const std::vector<uint8_t> heights = cappuccino::photoPaper(cap_photo(), darkPaints != 0);
+    std::copy(heights.begin(), heights.end(), ownPaper);
+}
+
+// Cuts a tip from cap_own_paper() into cap_tip().
+EMSCRIPTEN_KEEPALIVE void cap_photo_tip(int stamp) {
+    const std::vector<uint8_t> cut = cappuccino::photoTip({ownPaper, ownPaper + sizeof(ownPaper)}, stamp != 0);
+    std::copy(cut.begin(), cut.end(), tip);
+}
+
+// Paints a stroke with cap_tip() on cap_own_paper() over cap_photo(), as width x height alphas.
+EMSCRIPTEN_KEEPALIVE void cap_stroke_picture(float diameter, float minScale, float spacing, float flow, float scatter, float sizeJitter,
+                                             float angleJitter, float depth, float scale, int width, int height) {
+    if (width * height > cappuccino::kPhotoSize * cappuccino::kPhotoSize * 4) return;
+    cappuccino::strokePicture({tip, tip + sizeof(tip)}, {ownPaper, ownPaper + sizeof(ownPaper)},
+                              {diameter, minScale, spacing, flow, scatter, sizeJitter, angleJitter, depth, scale}, width, height, cap_photo());
+}
+
 // Takes the same brush settings as NativeEngine.beginStroke on Android. The tip, when used, is
 // read from cap_tip().
 EMSCRIPTEN_KEEPALIVE void cap_begin_stroke(float diameter, float red, float green, float blue,
@@ -230,6 +269,7 @@ EMSCRIPTEN_KEEPALIVE void cap_begin_stroke(float diameter, float red, float gree
     brush.smudge = smudge != 0;
     brush.alphaLock = alphaLock != 0;
     if (useTip) brush.tip.assign(tip, tip + sizeof(tip));
+    if (paper == cappuccino::kOwnPaper) brush.ownPaper.assign(ownPaper, ownPaper + sizeof(ownPaper));
     renderer->beginStroke(brush);
 }
 
@@ -423,10 +463,10 @@ EMSCRIPTEN_KEEPALIVE int cap_model_load_obj(const char* text, int length) {
     return modelScene.loadObj(std::string(text, static_cast<size_t>(length))) ? 1 : 0;
 }
 
-// What the town model shows: 0 a house, 1 a building, 2 a street, 3 a city. Each seed decides one
-// thing, as ScenePart in town.h.
+// What a reference shows, and which type of it, as SceneKind and ScenePlan in scene.h. Each seed
+// decides one thing, as ScenePart there.
 EMSCRIPTEN_KEEPALIVE void cap_model_scene(int kind, int first, int second, int third, int fourth, float fantasy, float motion,
-                                         float height) {
+                                         float height, int type) {
     cappuccino::ScenePlan plan;
     plan.kind = static_cast<cappuccino::SceneKind>(kind);
     const int seeds[4] = {first, second, third, fourth};
@@ -434,6 +474,7 @@ EMSCRIPTEN_KEEPALIVE void cap_model_scene(int kind, int first, int second, int t
     plan.fantasy = fantasy;
     plan.motion = motion;
     plan.height = height;
+    plan.type = type;
     modelScene.setPlan(plan);
 }
 

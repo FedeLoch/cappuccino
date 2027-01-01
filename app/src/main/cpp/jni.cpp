@@ -10,6 +10,7 @@
 
 #include "model3d.h"
 #include "papers.h"
+#include "photo.h"
 #include "renderer.h"
 
 using cappuccino::Renderer;
@@ -20,6 +21,21 @@ namespace {
 Renderer* renderer(jlong handle) { return reinterpret_cast<Renderer*>(handle); }
 
 // The 3D drawing aid. There's one, shared by every artwork, since only one studio is open.
+constexpr size_t kPaperBytes = static_cast<size_t>(cappuccino::kPaperSize) * cappuccino::kPaperSize;
+
+// The bytes of an array, or none when there is no array.
+std::vector<uint8_t> toBytes(JNIEnv* env, jbyteArray array) {
+    std::vector<uint8_t> bytes(array == nullptr ? 0 : env->GetArrayLength(array));
+    if (!bytes.empty()) env->GetByteArrayRegion(array, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
+    return bytes;
+}
+
+jbyteArray fromBytes(JNIEnv* env, const std::vector<uint8_t>& bytes) {
+    jbyteArray out = env->NewByteArray(static_cast<jsize>(bytes.size()));
+    env->SetByteArrayRegion(out, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<const jbyte*>(bytes.data()));
+    return out;
+}
+
 cappuccino::ModelScene& modelScene() {
     static cappuccino::ModelScene scene;
     return scene;
@@ -431,12 +447,49 @@ JNIEXPORT jint JNICALL Java_art_cappuccino_paint_NativeEngine_pickColor(JNIEnv*,
 }
 
 JNIEXPORT jbyteArray JNICALL Java_art_cappuccino_paint_NativeEngine_paperSwatch(JNIEnv* env, jobject,
-                                                                                 jint paper, jint size) {
+                                                                                 jint paper, jint size, jbyteArray own) {
     std::vector<uint8_t> pixels(static_cast<size_t>(size) * size);
-    cappuccino::paperSwatch(paper, size, pixels.data());
-    jbyteArray out = env->NewByteArray(size * size);
-    env->SetByteArrayRegion(out, 0, size * size, reinterpret_cast<const jbyte*>(pixels.data()));
-    return out;
+    const std::vector<uint8_t> heights = paper == cappuccino::kOwnPaper ? toBytes(env, own) : std::vector<uint8_t>();
+    if (heights.size() == kPaperBytes) {
+        cappuccino::paperSwatch(heights.data(), size, pixels.data());
+    } else {
+        cappuccino::paperSwatch(paper, size, pixels.data());
+    }
+    return fromBytes(env, pixels);
+}
+
+// A square of a photo, cappuccino::kPhotoSize across, as a surface to paint on.
+JNIEXPORT jbyteArray JNICALL Java_art_cappuccino_paint_NativeEngine_photoPaper(JNIEnv* env, jobject, jintArray argb, jboolean darkPaints) {
+    std::vector<jint> colors(static_cast<size_t>(cappuccino::kPhotoSize) * cappuccino::kPhotoSize);
+    if (env->GetArrayLength(argb) != static_cast<jsize>(colors.size())) return nullptr;
+    env->GetIntArrayRegion(argb, 0, static_cast<jsize>(colors.size()), colors.data());
+    std::vector<uint8_t> rgba(colors.size() * 4);
+    for (size_t i = 0; i < colors.size(); ++i) {
+        const auto color = static_cast<uint32_t>(colors[i]);
+        rgba[i * 4] = color >> 16 & 0xFF;
+        rgba[i * 4 + 1] = color >> 8 & 0xFF;
+        rgba[i * 4 + 2] = color & 0xFF;
+        rgba[i * 4 + 3] = color >> 24;
+    }
+    return fromBytes(env, cappuccino::photoPaper(rgba.data(), darkPaints));
+}
+
+// A tip cut from such a surface: a piece of it with stamp, or a full shape with a broken edge.
+JNIEXPORT jbyteArray JNICALL Java_art_cappuccino_paint_NativeEngine_photoTip(JNIEnv* env, jobject, jbyteArray paper, jboolean stamp) {
+    const std::vector<uint8_t> heights = toBytes(env, paper);
+    return heights.size() == kPaperBytes ? fromBytes(env, cappuccino::photoTip(heights, stamp)) : nullptr;
+}
+
+// A wave painted with a tip on a surface, as width x height alphas.
+JNIEXPORT jbyteArray JNICALL Java_art_cappuccino_paint_NativeEngine_strokePicture(
+    JNIEnv* env, jobject, jbyteArray tip, jbyteArray paper, jfloat diameter, jfloat minScale, jfloat spacing, jfloat flow,
+    jfloat scatter, jfloat sizeJitter, jfloat angleJitter, jfloat depth, jfloat scale, jint width, jint height) {
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * height);
+    const std::vector<uint8_t> shape = toBytes(env, tip), heights = toBytes(env, paper);
+    if (!shape.empty() && heights.size() == kPaperBytes) {
+        cappuccino::strokePicture(shape, heights, {diameter, minScale, spacing, flow, scatter, sizeJitter, angleJitter, depth, scale}, width, height, pixels.data());
+    }
+    return fromBytes(env, pixels);
 }
 
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_beginStroke(
@@ -445,7 +498,7 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_beginStroke(
     jfloat grain, jboolean eraser, jboolean alphaLock, jboolean smudge, jfloat pressureGamma,
     jfloat scatter, jfloat sizeJitter, jfloat angleJitter, jfloat shadeJitter, jfloat hueJitter,
     jboolean followStroke, jfloat taper, jfloat wet, jint paper, jfloat paperDepth,
-    jfloat paperScale, jfloat rough, jbyteArray tip) {
+    jfloat paperScale, jfloat rough, jbyteArray tip, jbyteArray ownPaper) {
     cappuccino::BrushParams brush;
     brush.diameter = diameter;
     brush.color[0] = red;
@@ -473,11 +526,8 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_beginStroke(
     brush.paperDepth = paperDepth;
     brush.paperScale = paperScale;
     brush.rough = rough;
-    if (tip != nullptr) {
-        brush.tip.resize(env->GetArrayLength(tip));
-        env->GetByteArrayRegion(tip, 0, static_cast<jsize>(brush.tip.size()),
-                                reinterpret_cast<jbyte*>(brush.tip.data()));
-    }
+    brush.tip = toBytes(env, tip);
+    if (paper == cappuccino::kOwnPaper) brush.ownPaper = toBytes(env, ownPaper);
     renderer(handle)->beginStroke(brush);
 }
 
@@ -623,9 +673,9 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelShape(JNIEnv*
     modelScene().setShape(static_cast<cappuccino::ModelShape>(shape));
 }
 
-// A house, a city, a person, or a face from four seeds, as ScenePlan in scene.h.
+// A place, a tree, a person, or a thing from four seeds, as ScenePlan in scene.h.
 JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelScene(JNIEnv* env, jobject, jint kind, jintArray seeds,
-                                                                         jfloat fantasy, jfloat motion, jfloat height) {
+                                                                         jfloat fantasy, jfloat motion, jfloat height, jint type) {
     cappuccino::ScenePlan plan;
     plan.kind = static_cast<cappuccino::SceneKind>(std::clamp<int>(kind, 0, cappuccino::kSceneKinds - 1));
     jint values[4] = {1, 1, 1, 1};
@@ -634,6 +684,7 @@ JNIEXPORT void JNICALL Java_art_cappuccino_paint_NativeEngine_modelScene(JNIEnv*
     plan.fantasy = fantasy;
     plan.motion = motion;
     plan.height = height;
+    plan.type = type;
     const std::lock_guard<std::mutex> guard(modelLock());
     modelScene().setPlan(plan);
 }

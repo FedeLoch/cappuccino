@@ -1388,6 +1388,7 @@ Renderer::~Renderer() {
     glDeleteTextures(1, &tipTexture_);
     glDeleteTextures(1, &paperTexture_);
     glDeleteTextures(1, &paperMoreTexture_);
+    glDeleteTextures(1, &ownPaperTexture_);
     glDeleteTextures(1, &curvesTexture_);
     glDeleteFramebuffers(kSmudgeCopies, carryFbo_);
     glDeleteTextures(kSmudgeCopies, carryTexture_);
@@ -2820,7 +2821,7 @@ void Renderer::drawStamps(const std::vector<Stamp>& stamps, const float* matrix)
     glUniform1f(stampRoughSize_, 1100.0f * std::clamp(brush_.diameter / 90.0f, 0.3f, 3.0f));
     if (onPaper || brush_.grain > 0.0f || brush_.rough > 0.0f) {
         glActiveTexture(GL_TEXTURE0 + kPaperMoreUnit);
-        glBindTexture(GL_TEXTURE_2D, paperMoreTexture_);
+        glBindTexture(GL_TEXTURE_2D, brush_.paper == kOwnPaper ? ownPaperTexture_ : paperMoreTexture_);
         glActiveTexture(GL_TEXTURE0 + kPaperUnit);
         glBindTexture(GL_TEXTURE_2D, paperTexture_);
         glActiveTexture(GL_TEXTURE0);
@@ -3099,10 +3100,38 @@ void Renderer::setClone(bool on, float offsetX, float offsetY) {
     cloneOffset_[1] = offsetY;
 }
 
+// Puts a brush's own surface on the GPU, unless it's the one already there.
+void Renderer::useOwnPaper() {
+    std::vector<uint8_t> heights = std::move(brush_.ownPaper);
+    brush_.ownPaper.clear();
+    if (brush_.paper != kOwnPaper) return;
+    if (heights.size() != static_cast<size_t>(kPaperSize) * kPaperSize) {
+        brush_.paper = 0;
+        return;
+    }
+    if (heights == ownPaper_) return;
+    ownPaper_ = std::move(heights);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glActiveTexture(GL_TEXTURE0 + kPaperMoreUnit);
+    const bool fresh = ownPaperTexture_ == 0;
+    if (fresh) glGenTextures(1, &ownPaperTexture_);
+    glBindTexture(GL_TEXTURE_2D, ownPaperTexture_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, kPaperSize, kPaperSize, 0, GL_RED, GL_UNSIGNED_BYTE, ownPaper_.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+    if (fresh) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    }
+    glActiveTexture(GL_TEXTURE0);
+}
+
 void Renderer::beginStroke(const BrushParams& brush) {
     // A 3D layer takes strokes in space, never paint.
     if (!findLayer(activeLayer_) || isSketch(activeLayer_)) return;
     brush_ = brush;
+    useOwnPaper();
     std::fill(std::begin(carryReady_), std::end(carryReady_), false);
     if (!brush.tip.empty()) {
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);

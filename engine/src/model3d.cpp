@@ -723,6 +723,8 @@ void ModelScene::renderStrip(const ModelView& view, int scale, const ShadowMap& 
                 Vec3 n = normalize(a.normal * at.w0 + b.normal * at.w1 + c.normal * at.w2);
                 // Imported faces may wind either way, so a normal facing away is turned around.
                 if (imported && n.z < 0.0f) n = n * -1.0f;
+                // Leaves and cloth are thin, so they show their other side too.
+                if (scene && n.z < -0.15f) n = n * -1.0f;
                 normal[index] = n;
             }
         }

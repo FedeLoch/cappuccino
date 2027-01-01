@@ -2,6 +2,7 @@
 #include <cmath>
 #include <iterator>
 
+#include "clothes.h"
 #include "human.h"
 #include "scene.h"
 
@@ -418,6 +419,22 @@ SceneMesh buildPeople(const ScenePlan& plan, bool fine) {
     x -= 0.7f;
     for (Vec3& p : stage.mesh.positions) p.x -= x * 0.5f;
     stage.plate(deep * 1.25f, std::max(0.0f, x * 0.5f - deep * 0.55f));
+    return std::move(stage.mesh);
+}
+
+SceneMesh buildClothes(const ScenePlan& plan, bool fine) {
+    const Dice dice{plan, 0};
+    HumanShape shape = rollBody(dice);
+    rollFeatures(dice, kFirstSeed, kFirstSeed, shape);
+    rollExpression(dice, kSecondSeed, shape);
+    const Stance stance = rollPose(dice, kSecondSeed, kSecondSeed, false);
+    const HumanMesh mesh = dressed(humanForm(shape, stance.pose), plan, stance.lift < 0.05f, fine);
+    Stage stage;
+    constexpr float kHead = 2.1f;
+    const Room room = roomOf(mesh);
+    const Vec3 middle = (room.low + room.high) * 0.5f;
+    stage.add(mesh, {-middle.x, stance.lift * kHead * 0.55f - room.low.y, -middle.z}, 0);
+    stage.plate(std::min(std::max({(room.high.x - room.low.x) * 0.5f, (room.high.z - room.low.z) * 0.5f, 2.2f}) * 1.12f, 9.0f), 0);
     return std::move(stage.mesh);
 }
 

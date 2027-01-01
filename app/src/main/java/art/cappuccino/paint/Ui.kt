@@ -266,7 +266,7 @@ class BrushPreview(
 
     // The brush's paper, laid over the stroke; it shows less where the brush lets less grain through.
     private val grainBitmap = if (kind.surface.paper > 0) {
-        val grain = NativeEngine.paperSwatch(kind.surface.paper, GRAIN_SIZE)
+        val grain = NativeEngine.paperSwatch(kind.surface.paper, GRAIN_SIZE, kind.ownPaper)
         for (i in grain.indices) grain[i] = (255 - (255 - (grain[i].toInt() and 0xFF)) * kind.surface.depth * GRAIN_SHOWN).toInt().toByte()
         // In full color: an alpha-only bitmap draws as a stencil, which would keep the stroke whole.
         Bitmap.createBitmap(IntArray(grain.size) { (grain[it].toInt() and 0xFF) shl 24 }, GRAIN_SIZE, GRAIN_SIZE, Bitmap.Config.ARGB_8888)

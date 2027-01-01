@@ -58,22 +58,37 @@ let modelQueued = false;
 // A reference is a model of its own: what it shows, a seed for each thing the dice decides, and how
 // far it strays from real measures. As ScenePlan in scene.h.
 const SCENE = 8;
-const SCENE_KINDS = [
-  ["house", "House"], ["building", "Building"], ["street", "Street"], ["town", "City"],
-  ["landscape", "Nature"], ["figure", "Person"], ["people", "Lineup"], ["head", "Face"],
-];
 const BUILT = ["Shape", "Roof", "Windows", "Details"];
 const PEOPLE = ["Body", "Pose", "Face", "Hands"];
-const SCENE_PARTS = [BUILT, BUILT, BUILT, BUILT, ["Land", "Rocks", "Trees", "Details"], PEOPLE, PEOPLE, ["Head", "Features", "Expression", "Tilt"]];
-const FACE = 7;
-// Turn, tip, perspective, and size as a share of the canvas, to start each kind from.
-const SCENE_VIEWS = [
-  [0.55, 0.16, 0.45, 0.62], [0.55, 0.12, 0.6, 0.66], [0.08, 0.07, 0.95, 0.95], [0.55, 0.42, 0.5, 0.66],
-  [0.5, 0.32, 0.5, 0.7], [0.3, 0.08, 0.35, 0.68], [0.12, 0.06, 0.3, 0.66], [0.35, 0.05, 0.35, 0.6],
+const THING = ["Shape", "Parts", "Details"];
+// Icon, name, what each of its dice decides, its types, and the view to start from: turn, tip,
+// perspective, and size as a share of the canvas. In the engine's order, as SceneKind in scene.h.
+const SCENE_KINDS = [
+  ["house", "House", BUILT, [], [0.55, 0.16, 0.45, 0.62]],
+  ["building", "Building", BUILT, [], [0.55, 0.12, 0.6, 0.66]],
+  ["street", "Street", BUILT, [], [0.08, 0.07, 0.95, 0.95]],
+  ["town", "City", BUILT, [], [0.55, 0.42, 0.5, 0.66]],
+  ["landscape", "Scenery", ["Land", "Rocks", "Trees", "Details"], [], [0.5, 0.32, 0.5, 0.7]],
+  ["figure", "Person", PEOPLE, [], [0.3, 0.08, 0.35, 0.68]],
+  ["people", "Lineup", PEOPLE, [], [0.12, 0.06, 0.3, 0.66]],
+  ["head", "Face", ["Head", "Features", "Expression", "Tilt"], [], [0.35, 0.05, 0.35, 0.6]],
+  ["rocks", "Rocks", ["Shape", "Cracks", "Pile", "Details"], ["Boulder", "Slabs", "Basalt", "Cairn", "Arch", "Crystals", "River stones"], [0.5, 0.2, 0.45, 0.58]],
+  ["tree", "Tree", ["Trunk", "Branches", "Leaves", "Ground"], ["Oak", "Pine", "Palm", "Willow", "Birch", "Bare", "Windswept", "Baobab"], [0.4, 0.1, 0.45, 0.68]],
+  ["plant", "Plant", ["Shape", "Leaves", "Pot", "Details"], ["Cactus", "Flowers", "Mushrooms", "Fern", "Succulent", "Big leaves", "Bamboo"], [0.4, 0.2, 0.4, 0.58]],
+  ["lake", "Lake", ["Shore", "Land", "Trees", "Details"], ["Mountain lake", "Pond", "Island", "Waterfall", "River", "Cove"], [0.5, 0.45, 0.5, 0.7]],
+  ["clothes", "Clothes", ["Body", "Pose", "Clothes", "Folds"], ["Casual", "Coat", "Dress", "Skirt", "Robe", "Cape", "Sportswear"], [0.3, 0.08, 0.35, 0.68]],
+  ["still_life", "Still life", [...THING, "Arrangement"], ["Fruit", "Bottles", "Vases", "Tea", "Books", "Skull"], [0.45, 0.28, 0.5, 0.6]],
+  ["furniture", "Furniture", THING, ["Chair", "Armchair", "Table", "Bookshelf", "Bed", "Lamp", "Stool"], [0.6, 0.22, 0.45, 0.58]],
+  ["props", "Props", THING, ["Sword", "Shield", "Axe", "Chest", "Barrel", "Lantern", "Potion", "Crown"], [0.5, 0.2, 0.45, 0.56]],
 ];
+const FACE = 7;
+const CLOTHES = 12;
+const SCENE_GROUPS = [["Places", [0, 1, 2, 3]], ["Nature", [4, 11, 9, 10, 8]], ["People", [5, 6, 7, CLOTHES]], ["Things", [13, 14, 15]]];
+const groupOf = (kind) => SCENE_GROUPS.findIndex(([, kinds]) => kinds.includes(kind));
+const lastInGroup = SCENE_GROUPS.map(([, kinds]) => kinds[0]);
 const MOST_ROLLS_KEPT = 40;
 const scene = {
-  kind: 0, seeds: [11, 4, 7, 5], fantasy: 0, motion: 0, height: 0.35, ...loadPreference("reference", {}),
+  kind: 0, type: 0, seeds: [11, 4, 7, 5], fantasy: 0, motion: 0, height: 0.35, ...loadPreference("reference", {}),
 };
 const sceneKeeps = [false, false, false, false];
 const sceneRolls = [];  // Seeds you rolled away from, to go back to.
@@ -81,12 +96,12 @@ const layerOf = { scene: 0, model: 0 };
 let modelDoc = null;
 
 export function applyScene() {
-  engine._cap_model_scene(scene.kind, ...scene.seeds, scene.fantasy, scene.motion, scene.height);
+  engine._cap_model_scene(scene.kind, ...scene.seeds, scene.fantasy, scene.motion, scene.height, scene.type);
   savePreference("reference", scene);
 }
 
 function resetSceneView() {
-  const [yaw, pitch, lens, share] = SCENE_VIEWS[scene.kind];
+  const [yaw, pitch, lens, share] = SCENE_KINDS[scene.kind][4];
   const size = Math.min(app.canvasWidth, app.canvasHeight * 1.2) * share;
   modelView.splice(0, 9, yaw, pitch, lens, app.canvasWidth * 0.34, app.canvasHeight / 2, size, 0.95, 0.55, modelView[8]);
 }
@@ -113,7 +128,32 @@ function drawOnScene() {
   if (drawOnReference(yaw, pitch) && layer) editLayers(() => { layerById(layer.id).visible = false; }, { structural: false });
 }
 
+function pickSceneKind(kind) {
+  const before = SCENE_KINDS[scene.kind], now = SCENE_KINDS[kind];
+  const layer = layerById(modelLayer);
+  if (layer?.name === tr(before[1])) layer.name = tr(now[1]);
+  // What's kept is about other things in another kind.
+  if (now[2] !== before[2]) sceneKeeps.fill(false);
+  if (kind !== scene.kind) scene.type = 0;
+  lastInGroup[groupOf(scene.kind)] = scene.kind;
+  scene.kind = lastInGroup[groupOf(kind)] = kind;
+  applyScene();
+  resetSceneView();
+  changeModel(true);
+  rerender();
+}
+
+// Which one of its kind to roll. The dice decides with the first.
+function pickSceneType(type) {
+  scene.type = type;
+  applyScene();
+  changeModel(true);
+  rerender();
+}
+
 function scenePanel() {
+  const [, , parts, types] = SCENE_KINDS[scene.kind];
+  const group = groupOf(scene.kind);
   const change = (name, field) => toolSlider(name, Math.round(scene[field] * 100), (value) => {
     scene[field] = value / 100;
     applyScene();
@@ -121,20 +161,12 @@ function scenePanel() {
   });
   return h("div", { className: "column" },
     h("div", { className: "title" }, "Build a reference"),
-    gap(h("div", { className: "tile-grid" }, SCENE_KINDS.map(([icon, title], index) => h("button", {
-      className: index === scene.kind ? "icon-tile on" : "icon-tile", ariaLabel: title,
-      onClick: () => {
-        const layer = layerById(modelLayer);
-        if (layer?.name === tr(SCENE_KINDS[scene.kind][1])) layer.name = tr(title);
-        // What's kept is about other things in another kind.
-        if (SCENE_PARTS[index] !== SCENE_PARTS[scene.kind]) sceneKeeps.fill(false);
-        scene.kind = index;
-        applyScene();
-        resetSceneView();
-        changeModel(true);
-        rerender();
-      },
-    }, svg(icon), h("span", {}, title))))),
+    gap(segmented(SCENE_GROUPS.map(([name]) => name), group, (index) => pickSceneKind(lastInGroup[index]))),
+    gap(h("div", { className: "tile-grid scene-kinds" }, SCENE_GROUPS[group][1].map((kind) => h("button", {
+      className: kind === scene.kind ? "icon-tile on" : "icon-tile", ariaLabel: SCENE_KINDS[kind][1], onClick: () => pickSceneKind(kind),
+    }, svg(SCENE_KINDS[kind][0]), h("span", {}, SCENE_KINDS[kind][1]))))),
+    types.length > 0 && gap(h("div", { className: "chips wrap scene-types" },
+      ["Any", ...types].map((name, type) => smallChip(name, type === scene.type, () => pickSceneType(type))))),
     gap(h("div", { className: "scene-roll" },
       h("button", { className: "chip main", onClick: rollScene }, svg("dice"), h("span", {}, "Roll another")),
       h("button", {
@@ -147,13 +179,13 @@ function scenePanel() {
         },
       }, svg("undo")))),
     gap(h("div", { className: "small" }, "Keep what you like. The dice changes the rest.")),
-    gap(h("div", { className: "chips" }, SCENE_PARTS[scene.kind].map((name, index) => smallChip(name, sceneKeeps[index], () => {
+    gap(h("div", { className: "chips" }, parts.map((name, index) => smallChip(name, sceneKeeps[index], () => {
       sceneKeeps[index] = !sceneKeeps[index];
       rerender();
     })))),
     change("Proportions: from real to fantastic", "fantasy"),
     h("div", { className: "slider-pair" }, change(scene.kind === FACE ? "Calm to expressive" : "Still to dynamic", "motion"),
-      change(scene.kind === FACE ? "Round to long" : scene.kind > 4 ? "Slim to sturdy" : "Height", "height")),
+      change(scene.kind === FACE ? "Round to long" : group === 2 ? "Slim to sturdy" : "Height", "height")),
     ...placing());
 }
 
@@ -387,22 +419,24 @@ function placing() {
     modelView[index] = low + (high - low) * value / 100;
     changeModel();
   });
+  const drag = segmented(modelShape === 0 ? ["Turn", "Move", "Pose"] : ["Turn", "Move"], posing() ? 2 : modelMoving ? 1 : 0, (index) => {
+    modelMoving = index === 1;
+    modelPosing = index === 2;
+    rerender();
+    drawOverlay();
+  });
+  const look = segmented(["Shaded", "Lines"], modelView[8], (index) => {
+    modelView[8] = index;
+    changeModel(true);
+    rerender();
+  });
   return [
     modelShape !== SCENE && gap(h("div", { className: "small" }, posing() ? "Drag a dot to pose the figure, or anywhere else to turn it."
       : modelMoving ? "Drag on the canvas to move it." : "Drag on the canvas to turn it.")),
-    gap(segmented(modelShape === 0 ? ["Turn", "Move", "Pose"] : ["Turn", "Move"], posing() ? 2 : modelMoving ? 1 : 0, (index) => {
-      modelMoving = index === 1;
-      modelPosing = index === 2;
-      rerender();
-      drawOverlay();
-    })),
+    gap(modelShape === SCENE ? h("div", { className: "slider-pair" }, drag, look) : drag),
     h("div", { className: "slider-pair" }, slider("Size", 5, app.canvasHeight * 0.1, app.canvasHeight * 1.6), slider("Perspective", 2, 0, 1)),
     h("div", { className: "slider-pair" }, slider("Light from", 6, 0, Math.PI * 2), slider("Light height", 7, 0.1, 1.45)),
-    gap(segmented(["Shaded", "Lines"], modelView[8], (index) => {
-      modelView[8] = index;
-      changeModel(true);
-      rerender();
-    })),
+    modelShape !== SCENE && gap(look),
     gap(h("div", { className: "chips" },
       smallChip("Remove", false, () => {
         const layer = layerById(modelLayer);

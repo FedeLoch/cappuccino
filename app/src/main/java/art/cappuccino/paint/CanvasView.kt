@@ -106,7 +106,8 @@ internal fun beginEngineStroke(engine: Long, brush: BrushState) {
         kind.scatter, max(kind.sizeJitter, brush.surface.rough * ROUGH_SIZE_JITTER),
         max(kind.angleJitter, brush.surface.rough * ROUGH_ANGLE_JITTER), kind.stampShade(brush.variety), kind.stampHue(brush.variety),
         brush.follow ?: kind.followStroke, if (kind.mode == BrushMode.PAINT) brush.taper else 0f,
-        brush.surface.wet, brush.surface.paper, brush.surface.depth, brush.surface.scale, brush.surface.rough, brush.tip ?: kind.tip,
+        brush.surface.wet, if (brush.surface.paper == OWN_PAPER && kind.ownPaper == null) 0 else brush.surface.paper,
+        brush.surface.depth, brush.surface.scale, brush.surface.rough, brush.tip ?: kind.tip, kind.ownPaper,
     )
 }
 

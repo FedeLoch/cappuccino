@@ -255,6 +255,12 @@ export class ArtworkStore {
       const file = await readFile(this.root, name);
       if (file) entries.push([name, file]);
     }
+    for (const { id } of await this.customBrushes()) {
+      for (const name of [`brush-${id}.tip`, `brush-${id}.paper`]) {
+        const file = await readFile(this.root, name);
+        if (file) entries.push([name, file]);
+      }
+    }
     return writeZip(entries);
   }
 
@@ -286,9 +292,19 @@ export class ArtworkStore {
     const addedPalettes = json("palettes.json").filter((palette) => !palettes.some((p) => p.id === palette.id))
       .map((item) => ({ id: item.id, name: item.name, colors: item.colors.map(colorFromInt) }));
     await this.writePalettes([...palettes, ...addedPalettes]);
+    const brushes = await this.customBrushes();
+    const addedBrushes = json("brushes.json").filter((brush) => /^[\w-]+$/.test(brush.id) && !brushes.some((b) => b.id === brush.id));
+    for (const { id } of addedBrushes) {
+      for (const name of [`brush-${id}.tip`, `brush-${id}.paper`]) {
+        const entry = entries.find(([path]) => path === name);
+        if (entry) await writeFile(this.root, name, entry[1]);
+      }
+    }
+    if (addedBrushes.length) await this.writeBrushes([...brushes, ...addedBrushes]);
   }
 
-  // --- Your own brushes, in brushes.json with each tip in brush-<id>.tip, as on Android ----------
+  // --- Your own brushes, in brushes.json with each tip in brush-<id>.tip and each surface in
+  // brush-<id>.paper, as on Android
 
   async customBrushes() {
     const text = await readText(this.root, "brushes.json");
@@ -300,12 +316,15 @@ export class ArtworkStore {
     }
     const brushes = [];
     for (const item of items) {
-      const tipFile = await readFile(this.root, `brush-${item.id}.tip`);
+      const bytes = async (name) => {
+        const file = await readFile(this.root, name);
+        return file ? new Uint8Array(await file.arrayBuffer()) : null;
+      };
       brushes.push({
         id: item.id, label: item.label, minScale: item.minScale, spacing: item.spacing, flow: item.flow,
         pressureFlow: item.pressureFlow, hardness: item.hardness, grain: item.grain, size: item.size,
         eraser: false, mode: "paint", custom: true,
-        tip: tipFile ? new Uint8Array(await tipFile.arrayBuffer()) : null,
+        tip: await bytes(`brush-${item.id}.tip`), ownPaper: await bytes(`brush-${item.id}.paper`),
         scatter: item.scatter ?? 0, sizeJitter: item.sizeJitter ?? 0, angleJitter: item.angleJitter ?? 0,
         shadeJitter: item.shadeJitter ?? 0, hueJitter: item.hueJitter ?? 0, strokeJitter: item.strokeJitter ?? 0,
         followStroke: item.followStroke ?? false, taper: item.taper ?? 0, wet: item.wet ?? 0, paper: item.paper ?? 0,
@@ -326,11 +345,13 @@ export class ArtworkStore {
   async saveBrush(brush) {
     await this.writeBrushes([...(await this.customBrushes()).filter((other) => other.id !== brush.id), brush]);
     if (brush.tip) await writeFile(this.root, `brush-${brush.id}.tip`, brush.tip);
+    if (brush.ownPaper) await writeFile(this.root, `brush-${brush.id}.paper`, brush.ownPaper);
   }
 
   async deleteBrush(id) {
     await this.writeBrushes((await this.customBrushes()).filter((brush) => brush.id !== id));
     await remove(this.root, `brush-${id}.tip`);
+    await remove(this.root, `brush-${id}.paper`);
   }
 
   // --- Palettes, in palettes.json with colors as ARGB integers like Android ----------------------

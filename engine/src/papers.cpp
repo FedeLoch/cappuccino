@@ -129,18 +129,7 @@ std::vector<uint8_t> surfaceHeights(int kind) {
         }
         heights[i] = h;
     }
-    constexpr int kBins = 4096;
-    const auto [least, most] = std::minmax_element(heights.begin(), heights.end());
-    const float low = *least;
-    const float scale = (kBins - 1) / std::max(*most - low, 1e-6f);
-    std::vector<uint32_t> below(kBins, 0);
-    for (const float h : heights) ++below[static_cast<int>((h - low) * scale)];
-    for (int i = 1; i < kBins; ++i) below[i] += below[i - 1];
-    std::vector<uint8_t> out(count);
-    for (size_t i = 0; i < count; ++i) {
-        out[i] = static_cast<uint8_t>(below[static_cast<int>((heights[i] - low) * scale)] * 255.0f / count);
-    }
-    return out;
+    return spreadEvenly(heights);
 }
 
 using Surfaces = std::array<std::vector<uint8_t>, kPaperKinds>;
@@ -164,6 +153,22 @@ const Surfaces& surfaces() {
 
 }  // namespace
 
+std::vector<uint8_t> spreadEvenly(const std::vector<float>& heights) {
+    const size_t count = heights.size();
+    constexpr int kBins = 4096;
+    const auto [least, most] = std::minmax_element(heights.begin(), heights.end());
+    const float low = *least;
+    const float scale = (kBins - 1) / std::max(*most - low, 1e-6f);
+    std::vector<uint32_t> below(kBins, 0);
+    for (const float h : heights) ++below[static_cast<int>((h - low) * scale)];
+    for (int i = 1; i < kBins; ++i) below[i] += below[i - 1];
+    std::vector<uint8_t> out(count);
+    for (size_t i = 0; i < count; ++i) {
+        out[i] = static_cast<uint8_t>(below[static_cast<int>((heights[i] - low) * scale)] * 255.0f / count);
+    }
+    return out;
+}
+
 std::vector<uint8_t> paperHeights(int set) {
     std::vector<uint8_t> out(static_cast<size_t>(kPaperSize) * kPaperSize * 4);
     for (int channel = 0; channel < 4; ++channel) {
@@ -173,16 +178,18 @@ std::vector<uint8_t> paperHeights(int set) {
     return out;
 }
 
-void paperSwatch(int paper, int size, uint8_t* out) {
+void paperSwatch(const uint8_t* heights, int size, uint8_t* out) {
     for (int y = 0; y < size; ++y) {
         for (int x = 0; x < size; ++x) {
-            const float height = paper > 0 && paper <= kPaperKinds
-                                     ? surfaces()[paper - 1][(y % kPaperSize) * kPaperSize + x % kPaperSize] / 255.0f
-                                     : 1.0f;
+            const float height = heights ? heights[(y % kPaperSize) * kPaperSize + x % kPaperSize] / 255.0f : 1.0f;
             const float press = 0.25f + 0.6f * x / size;
             out[y * size + x] = static_cast<uint8_t>(std::clamp((height + press - 1.0f) * 4.0f + 0.5f, 0.0f, 1.0f) * 255.0f);
         }
     }
+}
+
+void paperSwatch(int paper, int size, uint8_t* out) {
+    paperSwatch(paper > 0 && paper <= kPaperKinds ? surfaces()[paper - 1].data() : nullptr, size, out);
 }
 
 }  // namespace cappuccino

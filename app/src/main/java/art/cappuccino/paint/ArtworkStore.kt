@@ -206,12 +206,17 @@ class ArtworkStore(context: Context) {
 
     private val brushesFile = File(root, "brushes.json")
 
-    fun customBrushes(): List<BrushKind> {
-        if (!brushesFile.exists()) return emptyList()
-        val array = JSONArray(brushesFile.readText())
+    fun customBrushes(): List<BrushKind> = readBrushes(root)
+
+    /** The brushes in [folder], this app's or one unpacked from a backup. */
+    private fun readBrushes(folder: File): List<BrushKind> {
+        val list = File(folder, brushesFile.name)
+        if (!list.exists()) return emptyList()
+        val array = JSONArray(list.readText())
         return (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
             val id = item.getString("id")
+            val ownPaper = File(folder, "brush-$id.paper").takeIf { it.exists() }?.readBytes()
             BrushKind(
                 id,
                 item.getString("label"),
@@ -222,7 +227,7 @@ class ArtworkStore(context: Context) {
                 item.getDouble("hardness").toFloat(),
                 item.getDouble("grain").toFloat(),
                 item.getDouble("size").toFloat(),
-                tip = File(root, "brush-$id.tip").takeIf { it.exists() }?.readBytes(),
+                tip = File(folder, "brush-$id.tip").takeIf { it.exists() }?.readBytes(),
                 custom = true,
                 scatter = item.optDouble("scatter", 0.0).toFloat(),
                 sizeJitter = item.optDouble("sizeJitter", 0.0).toFloat(),
@@ -231,11 +236,12 @@ class ArtworkStore(context: Context) {
                 hueJitter = item.optDouble("hueJitter", 0.0).toFloat(),
                 strokeJitter = item.optDouble("strokeJitter", 0.0).toFloat(),
                 surface = BrushSurface(
-                    item.optDouble("wet", 0.0).toFloat(), item.optInt("paper").coerceIn(PAPERS.indices), item.optDouble("paperDepth", 0.8).toFloat(),
+                    item.optDouble("wet", 0.0).toFloat(), item.optInt("paper").coerceIn(0, if (ownPaper != null) OWN_PAPER else PAPERS.lastIndex), item.optDouble("paperDepth", 0.8).toFloat(),
                     item.optDouble("paperScale", 1.0).toFloat(), item.optDouble("rough", 0.0).toFloat(),
                 ),
                 followStroke = item.optBoolean("followStroke"),
                 taper = item.optDouble("taper", 0.0).toFloat(),
+                ownPaper = ownPaper,
             )
         }
     }
@@ -272,12 +278,14 @@ class ArtworkStore(context: Context) {
         }
         writeAtomically(brushesFile, array.toString().toByteArray())
         brush.tip?.let { File(root, "brush-${brush.id}.tip").writeBytes(it) }
+        brush.ownPaper?.let { File(root, "brush-${brush.id}.paper").writeBytes(it) }
     }
 
     fun deleteBrush(id: String) {
         val remaining = customBrushes().filter { it.id != id }
         brushesFile.delete()
         File(root, "brush-$id.tip").delete()
+        File(root, "brush-$id.paper").delete()
         remaining.forEach(::saveBrush)
     }
 
@@ -1014,13 +1022,14 @@ class ArtworkStore(context: Context) {
         return written
     }
 
-    /** Packs all artworks, references, projects, and palettes into one zip file. */
+    /** Packs all artworks, references, projects, palettes, and brushes of your own into one zip file. */
     fun backup(output: OutputStream) {
         ZipOutputStream(output.buffered()).use { zip ->
             // Milestones go along. The versions kept automatically stay on this device.
             val milestones = versionsDir.listFiles().orEmpty().flatMap { it.listFiles().orEmpty().toList() }
                 .filter { File(it, MILESTONE).exists() }
-            (listOf(artworks, references, projectsFile, palettesFile, brushesFile, File(root, "fonts")) + milestones).forEach { item ->
+            val brushParts = root.listFiles { file -> file.name.startsWith("brush-") }.orEmpty()
+            (listOf(artworks, references, projectsFile, palettesFile, brushesFile, File(root, "fonts")) + brushParts + milestones).forEach { item ->
                 item.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.forEach { file ->
                     zip.putNextEntry(ZipEntry(file.relativeTo(root).path))
                     file.inputStream().use { it.copyTo(zip) }
@@ -1030,7 +1039,7 @@ class ArtworkStore(context: Context) {
         }
     }
 
-    /** Adds a backup's contents. Existing files are kept, and projects are combined. */
+    /** Adds a backup's contents. Existing files are kept, and projects, palettes, and brushes are combined. */
     fun restore(input: InputStream) {
         val incoming = File(root, "restore.tmp").apply {
             deleteRecursively()
@@ -1061,6 +1070,8 @@ class ArtworkStore(context: Context) {
         }
         writeProjects(existing + added)
         writePalettes(savedPalettes + addedPalettes)
+        val ownBrushes = customBrushes()
+        readBrushes(incoming).filter { brush -> ownBrushes.none { it.id == brush.id } }.forEach(::saveBrush)
         incoming.deleteRecursively()
     }
 

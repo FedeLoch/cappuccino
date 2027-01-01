@@ -10,12 +10,12 @@ import {
 } from "../app.js";
 import { markUnsaved } from "./artworks.js";
 import { fadeChrome } from "./bars.js";
-import { followsStroke, pressureGamma, settingsFor, shapeTipFor, surfaceFor } from "./brush.js";
+import { followsStroke, loadOwnPaper, pressureGamma, settingsFor, shapeTipFor, surfaceFor } from "./brush.js";
 import { colorToHsv, hsvToColor } from "./color.js";
 import { canvasToScreen, scheduleNap } from "./companion.js";
 import { checkPerspective } from "./guides.js";
 import { alphaLocked, recordStroke, undo } from "./layers.js";
-import { MAX_SMOOTHING, app, loadPreference, savePreference } from "./state.js";
+import { MAX_SMOOTHING, OWN_PAPER, app, loadPreference, savePreference } from "./state.js";
 import { cloneSource } from "./transform.js";
 import { dpr, queueCompose, toCanvasX, toCanvasY } from "./view.js";
 
@@ -81,6 +81,8 @@ export function beginStroke(kind, x = 0, y = 0) {
   const tip = shape || kind.tip;
   const surface = surfaceFor(kind);
   if (tip) engine.HEAPU8.set(tip, tipPointer);
+  const paper = surface.paper === OWN_PAPER && !kind.ownPaper ? 0 : surface.paper;
+  if (paper === OWN_PAPER) loadOwnPaper(kind.ownPaper);
   app.speedLevel = 0;
   app.speedLast = null;
   // Clone strokes copy from the ring; the first stroke after placing it fixes how far away it is.
@@ -99,7 +101,7 @@ export function beginStroke(kind, x = 0, y = 0) {
     kind.eraser ? kind.shadeJitter : Math.max(kind.shadeJitter, colorVariety(kind) * 0.1),
     kind.eraser ? kind.hueJitter : Math.max(kind.hueJitter, colorVariety(kind) * 0.25), tip ? 1 : 0, alphaLocked() ? 1 : 0, followsStroke(kind) ? 1 : 0,
     kind.mode === "paint" ? brushTaper(kind) : 0,
-    kind.mode === "paint" && !kind.eraser ? surface.wet : 0, surface.paper, surface.depth, surface.scale, surface.rough,
+    kind.mode === "paint" && !kind.eraser ? surface.wet : 0, paper, surface.depth, surface.scale, surface.rough,
   );
   app.strokeKind = kind;
   app.strokePath = kind.eraser ? null : [];

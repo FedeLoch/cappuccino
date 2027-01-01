@@ -107,8 +107,17 @@ object NativeEngine {
     external fun readComposite(handle: Long, width: Int, height: Int, pixels: ByteBuffer)
     external fun pickColor(handle: Long, x: Int, y: Int): Int
     external fun pickLayerColor(handle: Long, x: Int, y: Int): Int
-    /** A picture of paint on one of PAPERS, pressed harder toward the right: size x size alphas. */
-    external fun paperSwatch(paper: Int, size: Int): ByteArray
+    /** A picture of paint on one of PAPERS, or on a brush's [own], pressed harder toward the right: size x size alphas. */
+    external fun paperSwatch(paper: Int, size: Int, own: ByteArray? = null): ByteArray
+    /** The surface in a square photo, PHOTO_SIZE across: OWN_PAPER_SIZE x OWN_PAPER_SIZE heights that repeat. */
+    external fun photoPaper(argb: IntArray, darkPaints: Boolean): ByteArray?
+    /** A brush tip cut from such a [paper]: a [stamp] of it, or a full shape with a broken edge. */
+    external fun photoTip(paper: ByteArray, stamp: Boolean): ByteArray?
+    /** A wave painted with [tip] on [paper], without the canvas: width x height alphas. */
+    external fun strokePicture(
+        tip: ByteArray, paper: ByteArray, diameter: Float, minScale: Float, spacing: Float, flow: Float,
+        scatter: Float, sizeJitter: Float, angleJitter: Float, depth: Float, scale: Float, width: Int, height: Int,
+    ): ByteArray
     external fun beginStroke(
         handle: Long,
         diameter: Float,
@@ -138,6 +147,7 @@ object NativeEngine {
         paperScale: Float,
         rough: Float,
         tip: ByteArray?,
+        ownPaper: ByteArray? = null,
     )
     external fun drawFront(
         handle: Long,
@@ -190,8 +200,8 @@ object NativeEngine {
     // The 3D drawing aid. A view is yaw, pitch, lens, center x, center y, size, light direction,
     // light height, and style, as ModelView in model3d.h.
     external fun modelShape(shape: Int)
-    /** A place, a person, or a face from four [seeds], as ScenePlan. */
-    external fun modelScene(kind: Int, seeds: IntArray, fantasy: Float, motion: Float, height: Float)
+    /** A place, a person, or a thing from four [seeds], as ScenePlan. */
+    external fun modelScene(kind: Int, seeds: IntArray, fantasy: Float, motion: Float, height: Float, type: Int = 0)
     /** Whose body, 0 a woman's or 1 a man's, and how the hand model is posed, as HAND_POSES. */
     external fun modelBody(body: Int, hand: Int)
     external fun modelPose(joints: FloatArray)

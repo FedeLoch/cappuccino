@@ -50,6 +50,19 @@ class NewToolsTest {
     }
 
     @Test
+    fun brushFilesBringTheSurfaceFromAPhoto() {
+        val paper = ByteArray(OWN_PAPER_SIZE * OWN_PAPER_SIZE) { (it % 253).toByte() }
+        val brush = BrushKind("a", "Bark", 0.4f, 0.05f, 0.9f, 0.3f, 1f, 0f, 80f, surface = BrushSurface(paper = OWN_PAPER), ownPaper = paper)
+        val back = brushFromJson(brushJson(brush), "b")!!
+        assertEquals(OWN_PAPER, back.surface.paper)
+        assertArrayEquals(paper, back.ownPaper)
+        assertArrayEquals(paper, back.derived("erase-", eraser = true, BrushMode.PAINT).ownPaper)
+        // Without it, there's nothing for the number to point to.
+        val without = BrushKind("a", "Bark", 0.4f, 0.05f, 0.9f, 0.3f, 1f, 0f, 80f, surface = BrushSurface(paper = OWN_PAPER))
+        assertEquals(PAPERS.lastIndex, brushFromJson(brushJson(without), "b")!!.surface.paper)
+    }
+
+    @Test
     fun procreateSetsGiveOneBrushPerShape() {
         val zip = ByteArrayOutputStream().also { bytes ->
             ZipOutputStream(bytes).use { out ->

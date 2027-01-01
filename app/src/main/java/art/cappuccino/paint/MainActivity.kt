@@ -65,6 +65,8 @@ internal const val BARS_KEY = "bars"
 internal const val PICK_TIP = 45
 internal const val SAVE_BRUSH = 50
 internal const val PICK_BRUSH_FILE = 51
+internal const val PICK_BRUSH_PHOTO = 52
+internal const val TAKE_BRUSH_PHOTO = 53
 internal const val PICK_LAYER_IMAGE = 46
 private const val LIGHT_BALL_SIZE = 176
 internal const val POSE_TICK_MS = 200L
@@ -108,6 +110,8 @@ class MainActivity : Activity(), ReferenceHost {
         get() = keptPlan ?: ScenePlan.from(preferences.getString("reference", null)).also { keptPlan = it }
         set(value) { keptPlan = value }
     internal val sceneKeeps = BooleanArray(4)
+    /** The kind you were on in each group of them. */
+    internal val sceneLast = HashMap<Int, Int>()
     /** Seeds you rolled away from, to go back to. */
     internal val sceneRolls = ArrayDeque<List<Int>>()
     internal var modelLive = false
@@ -993,7 +997,7 @@ class MainActivity : Activity(), ReferenceHost {
         gapped(label(tr(active.label), 13f))
         val surface = canvas.surfaces[active.id] ?: active.surface
         gapped(
-            pictureGrid(PAPERS, surface.paper, 40, { NativeEngine.paperSwatch(it, dp(40)) }) { paper ->
+            pictureGrid(if (active.ownPaper != null) PAPERS + "Photo" else PAPERS, surface.paper, 40, { NativeEngine.paperSwatch(it, dp(40), active.ownPaper) }) { paper ->
                 changeSurface(active) { it.copy(paper = paper) }
                 rerender("brushes", ::brushPanel)
             },
@@ -1092,6 +1096,8 @@ class MainActivity : Activity(), ReferenceHost {
     }
 
     internal var exportingBrush: BrushKind? = null
+    /** The brush being made from a photo, while its panel is open. */
+    internal var photoBrush: PhotoBrush? = null
 
     internal val pickRingShowing get() = pickRing != null
     internal val stickerReady get() = stickerAlpha != null
@@ -1441,6 +1447,12 @@ class MainActivity : Activity(), ReferenceHost {
                 val saved = runCatching { contentResolver.openOutputStream(uri)!!.use { it.write(brushJson(brush).toByteArray()) } }.isSuccess
                 say(if (saved) tr("Brush saved") else tr("Couldn't save this brush"))
             }
+            return
+        }
+        if (requestCode == PICK_BRUSH_PHOTO || requestCode == TAKE_BRUSH_PHOTO) {
+            val taken = requestCode == TAKE_BRUSH_PHOTO
+            val uri = if (taken) takenPhoto() else data?.data
+            if (resultCode == RESULT_OK && uri != null) openPhotoBrush(uri, taken) else if (taken) discardTakenPhoto()
             return
         }
         if (requestCode == PICK_BRUSH_FILE) {

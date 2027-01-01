@@ -186,7 +186,7 @@ internal fun MainActivity.studyPanel(): View = column().apply {
         },
     )
     gapped(
-        actionRow(R.drawable.ic_town, tr("Build a reference"), tr("Roll places, people, and faces to draw from")) {
+        actionRow(R.drawable.ic_town, tr("Build a reference"), tr("Roll places, nature, people, and things to draw from")) {
             closePanel()
             openReference()
         },

@@ -21,6 +21,10 @@ class ReferencePlanTest {
     fun savedPlansReadBackAndBadOnesStartOver() {
         val plan = ScenePlan(7, listOf(999_999, 1, 20, 300), 0.25f, 1f, 0.6f)
         assertEquals(plan, ScenePlan.from(plan.text()))
+        val typed = ScenePlan(9, type = 4)
+        assertEquals(typed, ScenePlan.from(typed.text()))
+        // Saved before kinds had types.
+        assertEquals(plan, ScenePlan.from(plan.text().substringBeforeLast(" ")))
         for (bad in listOf(null, "", "1 2 3", "99 1 1 1 1 0 0 0", "0 a 1 1 1 0 0 0", "0 1 1 1 1 NaN 0 0")) {
             assertEquals(ScenePlan(), ScenePlan.from(bad))
         }

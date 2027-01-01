@@ -258,7 +258,7 @@ export function studyPanel() {
       closePanel();
       openModel();
     })),
-    gap(row("town", "Build a reference", "Roll places, people, and faces to draw from", () => {
+    gap(row("town", "Build a reference", "Roll places, nature, people, and things to draw from", () => {
       closePanel();
       openReference();
     })),

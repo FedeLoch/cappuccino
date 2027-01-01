@@ -97,6 +97,7 @@ internal fun MainActivity.brushPanel(): View = column().apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(label(if (inSpace) tr("3D pencils") else tr("Brushes"), 16f), LinearLayout.LayoutParams(0, -2, 1f))
             minimumHeight = dp(40)
+            if (!inSpace) addView(iconButton(R.drawable.ic_camera, tr("Brush from a photo")) { openPhotoSource() })
             if (!inSpace) addView(iconButton(R.drawable.ic_add, tr("New brush")) { openBrushEditor(null) })
         },
     )
@@ -280,7 +281,7 @@ internal fun MainActivity.draftBrush(source: BrushKind, name: String, shape: Flo
     angleJitter = shape.getOrElse(8) { 0f }, shadeJitter = shape.getOrElse(9) { 0f },
     hueJitter = shape.getOrElse(10) { 0f }, strokeJitter = shape.getOrElse(11) { 0f },
     followStroke = canvas.followChoices[source.id] ?: source.followStroke, taper = taperFor(source),
-    surface = canvas.surfaces[source.id] ?: source.surface,
+    surface = canvas.surfaces[source.id] ?: source.surface, ownPaper = source.ownPaper,
 )
 
 internal fun MainActivity.brushEditor(source: BrushKind, editing: Boolean): View = column().apply {

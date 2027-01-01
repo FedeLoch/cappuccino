@@ -122,6 +122,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 - Hold at the end of a stroke to snap it to a clean line, ellipse, or box. Lines lean toward your perspective guides
 - Live symmetry: left-right, top-bottom, four-way, or radial, with a center you can move. Smudge follows it too
 - Custom brushes with imported texture tips and scatter settings, favorites, a stabilizer, and a pressure curve for each brush
+- Brushes from a photo: point the camera at bark, a wall, or fabric, or pick a photo, and paint with its texture or stamp its shape. It can hand you the photo's colors too
 - Color dynamics: hue variation for each stamp and a slightly different color for each stroke, already on for Leaves, Grass, and Rocks
 - Hold at the end of a stroke to snap a clean shape, then drag its handles to adjust it
 - Every brush shape also works as an eraser
@@ -147,7 +148,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 - Layer rows that slide: left to duplicate or delete, right to choose several, or hold and drag to move
 - A short looping demo of each tool when you hold it or rest the pen or mouse on it, in English and Spanish
 - Realistic 3D figures, heads, and hands to turn and draw from. Pick a pose, or drag the dots on the figure to make your own
-- Build a reference: roll the dice for houses, buildings, streets, cities, landscapes, people, lineups, and faces. Keep the parts you like, go from real to fantastic proportions and from still to dynamic, then turn it, light it, or draw on it in 3D
+- Build a reference: roll the dice for places, nature, people, and things, from cities and lakes to trees, rocks, clothes, and furniture. Ask for a type, like an oak or a coat, or let it surprise you. Keep the parts you like, go from real to fantastic proportions and from still to dynamic, then turn it, light it, or draw on it in 3D
 - Speech balloons for text layers: speech, thought, shout, and caption, with a tail you point
 - Comic pages: ready-made panel layouts that keep your drawing inside them
 - Adjustment layers: hue, curves, levels, color balance, recolor, gradient map, depth fade, and time of day over everything below, or one layer. Change them whenever you like, paint on them to hide the effect, or merge them in

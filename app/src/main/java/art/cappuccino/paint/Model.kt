@@ -31,6 +31,10 @@ const val ROUGH_ANGLE_JITTER = 0.01f
 
 /** The surfaces a brush can catch on, in the engine's order. */
 val PAPERS = listOf("None", "Sketch", "Cold press", "Canvas", "Rough", "Laid", "Streaks", "Plaster", "Grunge")
+/** The surface a brush brings along, such as one from a photo, after PAPERS. */
+val OWN_PAPER = PAPERS.size
+/** How many pixels across it is, as kPaperSize in papers.h. */
+const val OWN_PAPER_SIZE = 512
 const val SMALLEST_GRAIN = 0.5f
 const val BIGGEST_GRAIN = 3f
 
@@ -47,7 +51,8 @@ data class BrushSurface(val wet: Float = 0f, val paper: Int = 0, val depth: Floa
         fun from(text: String?): BrushSurface? {
             val parts = text?.split(",")?.map { it.toFloatOrNull() ?: return null } ?: return null
             if (parts.size < 3) return null
-            return BrushSurface(parts[0], parts[1].toInt().coerceIn(PAPERS.indices), parts[2], parts.getOrElse(3) { 1f }, parts.getOrElse(4) { 0f })
+            val paper = parts[1].toInt().let { if (it == OWN_PAPER) it else it.coerceIn(PAPERS.indices) }
+            return BrushSurface(parts[0], paper, parts[2], parts.getOrElse(3) { 1f }, parts.getOrElse(4) { 0f })
         }
     }
 }
@@ -79,6 +84,8 @@ class BrushKind(
     val surface: BrushSurface = BrushSurface(),
     /** For the pencils of 3D layers, which one it is in the engine. -1 paints. */
     val sketch: Int = -1,
+    /** Its own surface, for OWN_PAPER: OWN_PAPER_SIZE x OWN_PAPER_SIZE heights. */
+    val ownPaper: ByteArray? = null,
 ) {
     val isTool get() = !isEraser && mode != BrushMode.PAINT
 
@@ -86,7 +93,7 @@ class BrushKind(
     fun derived(prefix: String, eraser: Boolean, as_: BrushMode) = BrushKind(
         "$prefix$id", label, minScale, spacing, flow, pressureFlow, hardness, grain, defaultSize, eraser, as_, tip, custom,
         scatter, sizeJitter, angleJitter, if (eraser) 0f else shadeJitter, if (eraser) 0f else hueJitter, 0f, followStroke, taper,
-        surface.copy(wet = 0f),
+        surface.copy(wet = 0f), ownPaper = ownPaper,
     )
 
     /**

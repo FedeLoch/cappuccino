@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include "vec3.h"
@@ -67,6 +69,32 @@ struct HumanPose {
 HumanMesh humanPerson(const HumanShape& shape, const HumanPose& pose, bool fine);
 // A bust of the same person, from the neck up.
 HumanMesh humanFace(const HumanShape& shape, const HumanPose& pose);
+
+// The same person before anything is drawn, for clothes to be made on.
+struct HumanForm {
+    using Face = std::array<uint32_t, 4>;
+    // Where a point of the skin sits on the body, whatever the pose.
+    struct Spot {
+        Vec3 rest;
+        float arm = 0, hand = 0, leg = 0, foot = 0, head = 0;  // How much of each it is, 0 to 1.
+        float alongArm = 0, alongLeg = 0;  // 0 at the shoulder or hip, 1 at the elbow or knee, 2 at the wrist or ankle.
+    };
+    enum Joint { kPelvis, kWaist, kRibs, kNeck, kHead, kShoulder, kElbow, kWrist, kHip, kKnee, kAnkle, kBall, kToe, kJoints };
+    enum Bone { kHipsBone, kChestBone, kThighBone, kShinBone, kFootBone };
+    std::vector<Vec3> points, rests;
+    std::vector<Spot> spots;
+    std::vector<float> tones;
+    std::vector<Face> faces;
+    HumanMesh worn;         // The eyes and brows.
+    Vec3 joints[kJoints];   // At rest, on the left side.
+    float elbows[2], knees[2];  // How far each bends, in radians.
+    // Where a point at rest goes with a bone. side is 1 for the left and -1 for the right.
+    std::function<Vec3(Bone, int side, Vec3 rest)> placed;
+};
+HumanForm humanForm(const HumanShape& shape, const HumanPose& pose);
+// Smooths the skin's points, each as much as [soft] says, and splits faces as the skin's are.
+void humanRelax(std::vector<Vec3>& points, const std::vector<float>& soft, int passes);
+void humanSplit(std::vector<Vec3>& points, std::vector<HumanForm::Face>& faces);
 
 // A whole figure about kHumanHeads heads tall, in head units. joints are kFigureJoints points as in
 // model3d.h: the way each bone points sets the pose, and the body keeps its own proportions.

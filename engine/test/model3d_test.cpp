@@ -219,12 +219,14 @@ static void testDraggedJointsFollowTheFinger() {
 void testScenesAreWholeAndRepeat() {
     const ModelView view = centered();
     for (int kind = 0; kind < kSceneKinds; ++kind) {
-        for (uint32_t seed = 1; seed <= 8; ++seed) {
+        for (uint32_t seed = 1; seed <= 9; ++seed) {
             for (const float far : {0.0f, 0.5f, 1.0f}) {
                 ScenePlan plan;
                 plan.kind = static_cast<SceneKind>(kind);
                 for (uint32_t& each : plan.seeds) each = seed;
                 plan.fantasy = far, plan.motion = far, plan.height = seed % 3 * 0.5f;
+                // The dice, and then each type in turn.
+                plan.type = kSceneTypes[kind] ? static_cast<int>(seed - 1) % (kSceneTypes[kind] + 1) : 0;
                 const SceneMesh town = buildScene(plan, seed == 1);
                 assert(!town.indices.empty() && town.indices.size() % 3 == 0);
                 assert(town.normals.size() == town.positions.size() && town.tones.size() == town.positions.size());
@@ -235,6 +237,17 @@ void testScenesAreWholeAndRepeat() {
                 for (const Vec3& n : town.normals) assert(std::fabs(length(n) - 1.0f) < 0.01f);
             }
         }
+    }
+    // Left to the dice, a kind isn't always the same type, and each type can be asked for.
+    for (int kind = 0; kind < kSceneKinds; ++kind) {
+        std::vector<size_t> sizes;
+        for (int type = 1; type <= kSceneTypes[kind]; ++type) {
+            ScenePlan plan;
+            plan.kind = static_cast<SceneKind>(kind), plan.type = type;
+            sizes.push_back(buildScene(plan, false).positions.size());
+        }
+        std::sort(sizes.begin(), sizes.end());
+        assert(std::unique(sizes.begin(), sizes.end()) == sizes.end());
     }
     // The same plan is the same picture, and keeping the shape while rolling the roof isn't.
     ModelScene scene;

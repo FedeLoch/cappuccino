@@ -12,12 +12,18 @@ namespace cappuccino {
 
 enum class SceneKind {
     kHouse = 0, kBuilding = 1, kStreet = 2, kCity = 3, kNature = 4, kPerson = 5, kLineup = 6, kFace = 7,
+    kRocks = 8, kTree = 9, kPlant = 10, kLake = 11, kClothes = 12, kStillLife = 13, kFurniture = 14, kProps = 15,
 };
-constexpr int kSceneKinds = 8;
+constexpr int kSceneKinds = 16;
+// How many types each kind comes in. Those without any have just the one.
+constexpr int kSceneTypes[kSceneKinds] = {0, 0, 0, 0, 0, 0, 0, 0, 7, 8, 7, 6, 7, 6, 7, 8};
 
 // What a seed decides. Each has its own, so you can keep one and roll the rest again.
 // Buildings: their shape, roof, windows, and details. Nature: land, rocks, trees, and details.
 // People: body, pose, face, and hands. A face: head, features, expression, and turn.
+// Rocks: shape, breaks, pile, and details. A tree: trunk, branches, leaves, and ground. A plant:
+// shape, leaves, pot, and details. A lake: shore, land, trees, and details. Clothes: body, pose,
+// clothes, and folds. Things: shape, parts, and details, and for a still life its arrangement.
 enum ScenePart { kFirstSeed = 0, kSecondSeed = 1, kThirdSeed = 2, kFourthSeed = 3 };
 
 struct ScenePlan {
@@ -26,9 +32,10 @@ struct ScenePlan {
     float fantasy = 0.0f;  // 0 keeps real measures, 1 makes them up. It's the same one all the way.
     float motion = 0.0f;   // 0 is still, 1 leans, bends, and acts.
     float height = 0.35f;  // How tall, or for people how sturdy, 0 to 1.
+    int type = 0;          // Which of its kSceneTypes, from 1. 0 leaves it to the first seed.
 };
 
-inline bool isPeople(SceneKind kind) { return kind >= SceneKind::kPerson; }
+inline bool isPeople(SceneKind kind) { return (kind >= SceneKind::kPerson && kind <= SceneKind::kFace) || kind == SceneKind::kClothes; }
 
 struct SceneMesh {
     std::vector<Vec3> positions;
@@ -41,6 +48,9 @@ struct SceneMesh {
 // Without [fine] it comes quicker, for while a slider moves.
 SceneMesh buildScene(const ScenePlan& plan, bool fine = true);
 SceneMesh buildPeople(const ScenePlan& plan, bool fine);
+SceneMesh buildClothes(const ScenePlan& plan, bool fine);
+SceneMesh buildGrowth(const ScenePlan& plan, bool fine);
+SceneMesh buildThings(const ScenePlan& plan, bool fine);
 
 // A steady roll from 0 to 1 for one thing a seed decides.
 inline float sceneRoll(uint32_t seed, uint32_t part, uint32_t key) {

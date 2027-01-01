@@ -18,6 +18,7 @@ export const MAX_ZOOM = 32;
 export const TEXT_COLOR = "#F1EFE8";
 // The papers a brush can catch on, in the engine's order.
 export const PAPERS = ["None", "Sketch", "Cold press", "Canvas", "Rough", "Laid", "Streaks", "Plaster", "Grunge"];
+export const OWN_PAPER = PAPERS.length;  // The surface a brush brings along, such as one from a photo.
 // Ways to look at the artwork, by the engine's number, and what each one is for.
 export const VIEW_CHECKS = [
   [0, "Color", ""],

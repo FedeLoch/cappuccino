@@ -744,6 +744,78 @@ class CanvasInteractionTest {
     }
 
     @Test
+    fun aPhotoBecomesABrushThatPaintsAndComesBackFromABackup() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // Dark bricks with light joints, red all over.
+        val photo = Bitmap.createBitmap(600, 400, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 400) {
+            for (x in 0 until 600) {
+                val joint = y % 60 < 10 || (x + y / 60 * 45) % 90 < 10
+                photo.setPixel(x, y, if (joint) Color.rgb(230, 170, 160) else Color.rgb(150, 40 + (x * 7 + y * 13) % 30, 30))
+            }
+        }
+        val file = java.io.File(context.cacheDir, "bricks.png")
+        file.outputStream().use { photo.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val store = ArtworkStore(context)
+        val palettes = store.palettes().map { it.id }.toSet()
+        onStudio { it.openPhotoBrush(android.net.Uri.fromFile(file)) }
+        fun ready(): Boolean {
+            var open = false
+            onStudio { open = it.photoBrush?.making == false }
+            return open
+        }
+        assertTrue("the photo should open", soon { ready() })
+        lateinit var brush: BrushKind
+        onStudio {
+            val made = it.photoBrush!!
+            assertTrue("the colors should come from the photo", made.colors.isNotEmpty() && made.colors.all { color -> Color.red(color) > Color.blue(color) })
+            made.name = "Bricks"
+            made.moveTo(0.9f, 0.5f)
+            made.stale = true
+            it.savePhotoBrush()
+            brush = it.canvasForTest.brushKind
+            it.canvasForTest.brushColor = Color.BLACK
+        }
+        assertEquals("Bricks", brush.label)
+        assertEquals(OWN_PAPER, brush.surface.paper)
+        settle()
+        val y = height * 0.5f
+        stroke(width * 0.3f, y, width * 0.7f, y)
+        settle()
+        assertTrue("the brush should paint", (0 until 20).any { hasInk(width * (0.35f + it * 0.015f), y) })
+
+        val backup = ByteArrayOutputStream()
+        store.backup(backup)
+        store.deleteBrush(brush.id)
+        assertTrue(store.customBrushes().none { it.id == brush.id })
+        store.restore(ByteArrayInputStream(backup.toByteArray()))
+        val back = store.customBrushes().single { it.id == brush.id }
+        assertEquals(OWN_PAPER, back.surface.paper)
+        assertTrue("its surface should come back", back.ownPaper.contentEquals(brush.ownPaper))
+        assertTrue("its tip should come back", back.tip.contentEquals(brush.tip))
+        store.deleteBrush(brush.id)
+        val kept = store.palettes().filter { it.id !in palettes }
+        assertEquals("Bricks", kept.single().name)
+        store.deletePalette(kept.single().id)
+        file.delete()
+    }
+
+    @Test
+    fun aReferenceCanBeAskedForByType() {
+        onStudio { it.openReference() }
+        for (kind in SCENE_KINDS.indices) {
+            for (type in 1..SCENE_KINDS[kind].types.size) {
+                onStudio { it.changeScene(ScenePlan(kind = kind, fantasy = 0.3f, motion = 0.5f, type = type)) }
+                SystemClock.sleep(150)
+            }
+        }
+        settle()
+        onStudio { it.placeModel() }
+        settle()
+        assertTrue("the last one should be on the canvas", (0 until 400).any { !isPaper(width * (0.05f + 0.9f * (it % 20) / 20), height * (0.3f + 0.4f * (it / 20) / 20)) })
+    }
+
+    @Test
     fun everyKindOfReferenceShowsAndTakesAPencil() {
         onStudio { it.openReference() }
         for (kind in SCENE_KINDS.indices) {

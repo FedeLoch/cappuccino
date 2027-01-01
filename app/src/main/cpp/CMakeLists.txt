@@ -12,7 +12,11 @@ add_library(cappuccino SHARED
     ${ENGINE_DIR}/human_data.cpp
     ${ENGINE_DIR}/model3d.cpp
     ${ENGINE_DIR}/papers.cpp
+    ${ENGINE_DIR}/photo.cpp
     ${ENGINE_DIR}/people.cpp
+    ${ENGINE_DIR}/clothes.cpp
+    ${ENGINE_DIR}/growth.cpp
+    ${ENGINE_DIR}/things.cpp
     ${ENGINE_DIR}/renderer.cpp
     ${ENGINE_DIR}/sketch3d.cpp
     ${ENGINE_DIR}/stroke.cpp
