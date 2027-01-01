@@ -38,7 +38,7 @@ import { drawSamples, viewPanel } from "./studio/guides.js";
 import { capture, fingersMiddle, finishPointer } from "./studio/input.js";
 import { layersPanel, recordStroke, redo, undo } from "./studio/layers.js";
 import { IDENTITY } from "./studio/matrix.js";
-import { importModel } from "./studio/model.js";
+import { importModel, surpriseReference } from "./studio/model.js";
 import {
   artworkPanel, closePanel, comingPanel, createPanel, fail, say, studyPanel, togglePanel,
 } from "./studio/panels.js";
@@ -737,6 +737,10 @@ app.home = new Home(homeView, {
   startPoseSession: async () => {
     await newArtwork(4096, 2732, tr("Pose session"), "");
     togglePanel("poses", posesPanel);
+  },
+  startSurprise: async (projectId) => {
+    await newArtwork(4096, 2732, tr("Untitled"), projectId);
+    surpriseReference();
   },
 });
 await app.home.render();

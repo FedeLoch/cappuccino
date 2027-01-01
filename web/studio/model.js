@@ -120,6 +120,20 @@ export function openReference() {
   openModel(SCENE);
 }
 
+// Something to draw that you didn't choose, sometimes real and sometimes not.
+export function surpriseReference() {
+  const any = (count) => Math.floor(Math.random() * count);
+  scene.kind = any(SCENE_KINDS.length);
+  scene.type = 0;
+  scene.seeds = scene.seeds.map(() => 1 + any(1e6));
+  scene.fantasy = any(2) * Math.random() * 0.7;
+  scene.motion = Math.random() * 0.8;
+  lastInGroup[groupOf(scene.kind)] = scene.kind;
+  sceneKeeps.fill(false);
+  resetSceneView();
+  openReference();
+}
+
 // Leaves the reference hidden and opens a 3D layer with it as the surface, seen from the same side.
 function drawOnScene() {
   const layer = layerById(modelLayer);

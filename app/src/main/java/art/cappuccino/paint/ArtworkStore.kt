@@ -177,14 +177,14 @@ class ArtworkStore(context: Context) {
         val array = JSONArray(file.readText())
         return (0 until array.length()).map {
             val item = array.getJSONObject(it)
-            Project(item.getString("id"), item.getString("name"), item.optInt("color"))
+            Project(item.getString("id"), item.getString("name"), item.optInt("color"), item.optString("cover"))
         }
     }
 
     private fun writeProjects(projects: List<Project>) {
         val array = JSONArray()
         projects.forEach {
-            array.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color))
+            array.put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.color).put("cover", it.cover))
         }
         writeAtomically(projectsFile, array.toString().toByteArray())
     }
@@ -202,6 +202,11 @@ class ArtworkStore(context: Context) {
 
     fun recolorProject(id: String, color: Int) {
         writeProjects(projects().map { if (it.id == id) it.copy(color = color) else it })
+    }
+
+    /** Puts one of its artworks on a sketchbook's cover. Until then it's the latest. */
+    fun chooseCover(id: String, artwork: String) {
+        writeProjects(projects().map { if (it.id == id) it.copy(cover = artwork) else it })
     }
 
     private val brushesFile = File(root, "brushes.json")

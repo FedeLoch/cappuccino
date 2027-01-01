@@ -1,11 +1,11 @@
-// The home screen, laid out like GalleryActivity on Android: the wordmark and buttons, a
-// greeting from the companion, the artwork to continue, your sketchbooks, and recent artworks.
+// The home screen, laid out like GalleryActivity on Android: the companion and the wordmark, a
+// shelf with your sketchbooks, a wall with their artworks, and a bar to start something new.
 // The sheets follow ArtworkSheets.kt.
 
 import { Companion, nextLook } from "./companion.js";
 import {
   viewHeight, viewWidth, accentChip, askSheet, choiceSheet, confirmSheet, creamChip, h, relativeTime, say, serif, sheet,
-  sheetButton, svg,
+  sheetButton, svg, toUi,
 } from "./ui.js";
 import { ArtworkStore, canChooseFolder } from "./storage.js";
 import { WARMUPS, WARMUP_GROUPS, warmupFor } from "./warmups.js";
@@ -14,10 +14,12 @@ import { readPsd } from "./psd.js";
 import { LANGUAGES, language, saveLanguage, tr } from "./i18n.js";
 import { STARRED_FILTER, filterReferences, referenceBoards, referenceOptions, referencePreview } from "./references.js";
 import { THUMBNAIL_WIDTH, thumbnailHeight } from "./storage.js";
+import { wallLayout } from "./wall.js";
 
 const ALL = "all";
-const NARROW = 600;
-const SEARCH_FROM = 6;
+const HOLD_MS = 400;
+const DRAG_FROM = 6;
+const EDGE = 48;  // How near the end of the shelf a held artwork makes it scroll.
 const MAX_CANVAS_SIDE = 8192;
 // Cover and spine colors, from SKETCHBOOK_COLORS in Ui.kt.
 export const SKETCHBOOK_COLORS = [
@@ -75,22 +77,61 @@ export class Home {
     if (this.selected !== ALL && this.selected !== "" && !projects.some((p) => p.id === this.selected)) this.selected = ALL;
     for (const url of this.urls) URL.revokeObjectURL(url);
     this.urls = [];
-    const page = h("div", { className: "home-page" });
-    page.append(this.header());
+    const shelf = this.shelf(projects, artworks);
+    const page = h("div", { className: "home-page" }, this.header(artworks.length > 0));
     if (this.app.waiting) page.append(this.folderNote());
-    if (this.selected === ALL) this.renderHome(page, projects, artworks);
-    else await this.renderSketchbook(page, projects, artworks);
-    this.root.replaceChildren(page);
+    page.append(shelf);
+    const references = this.selected !== ALL && this.showingReferences;
+    if (this.selected !== ALL) page.append(this.bookTabs(projects));
+    const kept = this.root.scrollTop, shelfKept = this.root.querySelector(".shelf")?.scrollLeft ?? 0;
+    if (references) await this.renderReferences(page, await this.store.references(this.selected).catch(() => []));
+    const small = this.smallShelf(projects, artworks);
+    this.root.replaceChildren(page, small, this.dock());
+    if (!references) this.renderWall(page, artworks);
+    this.root.scrollTop = kept;
+    shelf.scrollLeft = shelfKept;
+    // Once the shelf is out of sight, a thin one takes its place.
+    this.root.onscroll = () => small.classList.toggle("shown", shelf.getBoundingClientRect().bottom < small.offsetHeight);
+    this.root.onscroll();
   }
 
-  header() {
-    const narrow = viewWidth() < NARROW;
-    const buttons = h("div", { className: "home-buttons" },
-      creamChip("Backup", false, () => this.backupOptions()),
-      creamChip("Import PSD", false, () => this.pickPsd()),
-      accentChip("New artwork", () => this.showNewArtwork()));
-    return h("div", { className: narrow ? "home-header narrow" : "home-header" },
-      h("div", { className: "wordmark" }, "Cappuccino"), buttons);
+  header(search) {
+    const face = h("canvas", { className: "home-face" });
+    let companion = null;
+    // A tap brings the next one.
+    const change = h("button", {
+      className: "home-companion", ariaLabel: "Change your companion", title: "Change your companion",
+      onClick: () => {
+        const look = nextLook(mascot());
+        companion?.setLook(look);
+        companion?.cheer();
+        this.app.chooseCompanion(look);
+      },
+    }, face);
+    requestAnimationFrame(() => {
+      companion = new Companion(face, { look: mascot(), outline: COCOA });
+    });
+    const field = h("input", {
+      className: "field home-search", placeholder: "Search", value: this.searchText, hidden: !this.searchText,
+      onInput: () => {
+        this.searchText = field.value;
+        this.fillWall?.();
+      },
+    });
+    const find = h("button", {
+      className: "home-round", ariaLabel: "Search", title: "Search",
+      onClick: () => {
+        field.hidden = !field.hidden;
+        if (!field.hidden) field.focus();
+        else if (this.searchText) {
+          field.value = this.searchText = "";
+          this.fillWall?.();
+        }
+      },
+    }, svg("search", ESPRESSO));
+    return h("div", { className: "home-header" }, change, h("div", { className: "wordmark" }, "Cappuccino"), field,
+      search && !(this.selected !== ALL && this.showingReferences) && find,
+      h("button", { className: "home-round dots-button", ariaLabel: "More", title: "More", onClick: () => this.moreOptions() }, "···"));
   }
 
   // After a reload the browser asks again before letting the page into your folder.
@@ -107,29 +148,6 @@ export class Home {
           await this.render();
         }
       }));
-  }
-
-  greeting() {
-    const face = h("canvas", { className: "greeting-face" });
-    let companion = null;
-    // A tap brings the next one.
-    const change = h("button", {
-      className: "greeting-companion", ariaLabel: "Change your companion", title: "Change your companion",
-      onClick: () => {
-        const look = nextLook(mascot());
-        companion?.setLook(look);
-        companion?.cheer();
-        this.app.chooseCompanion(look);
-      },
-    }, face);
-    const hour = new Date().getHours();
-    const hello = hour < 12 ? "Good morning." : hour < 19 ? "Good afternoon." : "Good evening.";
-    const row = h("div", { className: "greeting" }, change,
-      h("div", {}, h("div", { className: "serif greeting-hello" }, hello), h("div", {}, "Ready for another layer?")));
-    requestAnimationFrame(() => {
-      companion = new Companion(face, { look: mascot(), outline: COCOA });
-    });
-    return row;
   }
 
   pickPsd() {
@@ -163,24 +181,233 @@ export class Home {
     warmupPicker(mascot(), warmupFor(topic, day, (kind) => practice.mastered(kind)), (warmup, level) => this.app.startWarmup(warmup, level));
   }
 
-  renderHome(page, projects, artworks) {
-    page.append(this.greeting());
-    const shelf = h("div", { className: "shelf" },
-      projects.map((project) => this.sketchbook(project.name, artworks.filter((a) => a.projectId === project.id).length,
-        project.color, () => this.select(project.id), () => this.projectOptions(project))),
-      this.sketchbook("Unsorted", artworks.filter((a) => !a.projectId).length, null, () => this.select("")),
-      h("button", { className: "new-book", onClick: () => this.newSketchbook(projects.length) }, "New sketchbook"));
-    const books = h("div", { className: "books" }, h("div", { className: "heading" }, "Your sketchbooks"), shelf,
-      h("div", { className: "heading practice-heading" }, "Practice"),
-      h("div", { className: "practice" },
-        this.practiceCard("rename", "Warm up", "Five easy minutes", () => this.offerWarmup()),
-        this.practiceCard("timer", "Pose session", "Figures, heads, and hands on a timer", () => this.app.startPoseSession())));
-    const portrait = viewHeight() > viewWidth();
-    const top = h("div", { className: portrait ? "home-top portrait" : "home-top" });
-    top.append(artworks[0] ? this.continueCard(artworks[0]) : this.firstCard());
-    top.append(books);
-    page.append(top);
-    if (artworks.length > 1) this.searchableGrid(page, artworks.slice(1), 220, "Recent");
+  // --- The shelf -----------------------------------------------------------------------------
+
+  // Every sketchbook as [id, name, color, artworks], with all of them first and the unsorted last.
+  books(projects, artworks) {
+    const inside = (id) => artworks.filter((art) => art.projectId === id);
+    const loose = inside("");
+    const books = [[ALL, "All", null, artworks], ...projects.map((p) => [p.id, p.name, p.color, inside(p.id), p])];
+    if (projects.length || loose.length) books.push(["", "Unsorted", null, loose]);
+    return books;
+  }
+
+  // Opens a sketchbook, and takes an artwork dropped on it.
+  bookButton([id, name, , , project], className, ...inside) {
+    const button = h("button", {
+      className: id === this.selected ? `${className} on` : className, ariaPressed: String(id === this.selected),
+      onClick: () => this.select(id),
+      onContextmenu: (event) => {
+        event.preventDefault();
+        if (project) this.projectOptions(project);
+      },
+    }, ...inside);
+    if (id !== ALL) {
+      button.dataset.book = id;
+      button.dataset.name = name;
+    }
+    return button;
+  }
+
+  shelf(projects, artworks) {
+    const books = this.books(projects, artworks).map((book) => {
+      const [id, name, color, inside, project] = book;
+      const [cover, spine] = color === null ? [OAT, COCOA] : SKETCHBOOK_COLORS[color % SKETCHBOOK_COLORS.length];
+      const front = inside.find((art) => art.id === project?.cover) || inside[0];
+      const picture = id === ALL
+        ? h("span", { className: "book-pile" }, [inside[1], inside[0]].map((art) => h("span", {}, art && this.thumbnail(art, false))))
+        : h("span", { className: "book-cover", style: { background: cover } }, front && this.thumbnail(front, false),
+          h("i", { style: { background: front && color !== null ? cover : spine } }));
+      return this.bookButton(book, "book", picture, h("span", { className: "book-text" },
+        h("span", { className: "book-name", translate: !project }, name),
+        h("span", { className: "book-count" }, inside.length === 1 ? "1 artwork" : `${inside.length} artworks`)));
+    });
+    const add = h("button", { className: "book", ariaLabel: "New sketchbook", title: "New sketchbook", onClick: () => this.newSketchbook(projects.length) },
+      h("span", { className: "book-cover book-add" }, svg("add", COCOA)),
+      !projects.length && h("span", { className: "book-text book-name" }, "New sketchbook"));
+    return h("div", { className: "shelf" }, books, add);
+  }
+
+  // Spines and names only, over the wall as it scrolls.
+  smallShelf(projects, artworks) {
+    return h("div", { className: "small-shelf" }, this.books(projects, artworks).map((book) => {
+      const [id, name, color, , project] = book;
+      return this.bookButton(book, "small-book",
+        id !== ALL && h("i", { style: { background: color === null ? COCOA : SKETCHBOOK_COLORS[color % SKETCHBOOK_COLORS.length][0] } }),
+        h("span", { translate: !project }, name));
+    }));
+  }
+
+  bookTabs(projects) {
+    const project = projects.find((p) => p.id === this.selected);
+    const show = (references) => {
+      this.showingReferences = references;
+      this.render();
+    };
+    return h("div", { className: "tabs" },
+      creamChip("Artworks", !this.showingReferences, () => show(false)),
+      creamChip("References", !!this.showingReferences, () => show(true)),
+      h("span", { className: "grow" }),
+      project && creamChip("Edit", false, () => this.projectOptions(project)));
+  }
+
+  // --- The wall ------------------------------------------------------------------------------
+
+  renderWall(page, artworks) {
+    const wall = h("div", { className: "wall" });
+    const inside = artworks.filter((art) => this.selected === ALL || art.projectId === this.selected);
+    page.append(wall);
+    if (!inside.length) {
+      wall.append(this.firstCard(artworks.length > 0));
+      return;
+    }
+    // Said once, since nothing on the wall shows it.
+    if (!localStorage.getItem("cappuccino.wallTip")) {
+      localStorage.setItem("cappuccino.wallTip", "true");
+      say("Hold an artwork to drop it on a sketchbook, or to see more.", { long: true });
+    }
+    const width = toUi(wall.getBoundingClientRect().width);
+    this.fillWall = () => {
+      const query = this.searchText.trim().toLowerCase();
+      const shown = inside.filter((art) => art.name.toLowerCase().includes(query));
+      const { tiles, spare, height } = wallLayout(shown.map((art) => art.width / art.height), width);
+      const place = (element, tile) => {
+        Object.assign(element.style, { left: `${tile.x}px`, top: `${tile.y}px`, width: `${tile.width}px`, height: `${tile.height}px` });
+        return element;
+      };
+      wall.style.height = `${height}px`;
+      wall.replaceChildren(...shown.map((art, index) => place(this.tile(art, index === 0 && !query, tiles[index].width), tiles[index])));
+      if (spare && !query) wall.append(place(this.blankCard(), spare));
+    };
+    this.fillWall();
+  }
+
+  // One artwork. A tap opens it. Held, it lifts to drop on a sketchbook, or shows its options.
+  tile(art, latest, width) {
+    const tile = h("div", {
+      className: latest ? "tile latest" : "tile", role: "button", tabIndex: 0, ariaLabel: art.name, translate: false,
+      onClick: () => this.app.openArtwork(art.id),
+      onKeydown: (event) => {
+        if (event.target === tile && event.key === "Enter") this.app.openArtwork(art.id);
+      },
+      onContextmenu: (event) => {
+        event.preventDefault();
+        if (!this.held) this.artworkOptions(art);
+      },
+    }, this.thumbnail(art, width > 260),
+    latest ? h("div", { className: "tile-continue" }, h("span", {}, tr("Continue")), h("b", {}, art.name))
+      : h("div", { className: "tile-name" }, art.name),
+    this.moreButton(art));
+    this.holdToMove(tile, art);
+    return tile;
+  }
+
+  holdToMove(tile, art) {
+    let start = null, timer = 0, scrolling = 0;
+    const finish = (event) => {
+      clearTimeout(timer);
+      clearInterval(scrolling);
+      start = null;
+      const held = this.held;
+      if (!held || held.art !== art) return;
+      held.picture.remove();
+      held.book?.classList.remove("over");
+      tile.classList.remove("lifted");
+      this.root.classList.remove("moving");
+      // The click that ends a hold shouldn't open the artwork.
+      setTimeout(() => {
+        this.held = null;
+      }, 50);
+      if (event.type === "pointercancel") return;
+      if (held.book) this.moveTo(art, held.book.dataset.book, held.book.dataset.name);
+      else if (!held.moved) this.artworkOptions(art);
+    };
+    const lift = (event) => {
+      const box = tile.getBoundingClientRect();
+      const size = Math.min(1, 130 / toUi(Math.max(box.width, box.height)));
+      const picture = h("img", {
+        className: "held-art", src: tile.querySelector("img").src, alt: "",
+        style: { width: `${toUi(box.width) * size}px`, height: `${toUi(box.height) * size}px` },
+      });
+      document.body.append(picture);
+      tile.classList.add("lifted");
+      this.root.classList.add("moving");
+      this.held = { art, picture, book: null, moved: false };
+      move(event);
+      scrolling = setInterval(() => this.scrollShelf(), 16);
+    };
+    const move = (event) => {
+      const { held } = this;
+      held.x = event.clientX;
+      held.y = event.clientY;
+      held.picture.style.left = `${toUi(event.clientX)}px`;
+      held.picture.style.top = `${toUi(event.clientY)}px`;
+      const book = document.elementsFromPoint(event.clientX, event.clientY).map((element) => element.closest("[data-book]")).find(Boolean);
+      const target = book && book.dataset.book !== art.projectId ? book : null;
+      if (target === held.book) return;
+      held.book?.classList.remove("over");
+      target?.classList.add("over");
+      held.book = target;
+      held.picture.classList.toggle("going", !!target);
+    };
+    tile.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || event.target.closest(".more") || this.held) return;
+      start = [event.clientX, event.clientY];
+      // A quick mouse could leave the artwork before the first move arrives.
+      if (event.pointerType === "mouse") tile.setPointerCapture(event.pointerId);
+      else timer = setTimeout(() => lift(event), HOLD_MS);
+    });
+    tile.addEventListener("pointermove", (event) => {
+      if (!start) return;
+      const far = toUi(Math.hypot(event.clientX - start[0], event.clientY - start[1])) > DRAG_FROM;
+      if (this.held?.art === art) {
+        this.held.moved ||= far;
+        move(event);
+      } else if (far && event.pointerType === "mouse") {
+        lift(event);
+        this.held.moved = true;
+      } else if (far) {
+        clearTimeout(timer);
+      }
+    });
+    tile.addEventListener("pointerup", finish);
+    tile.addEventListener("pointercancel", finish);
+    tile.addEventListener("touchmove", (event) => {
+      if (this.held) event.preventDefault();
+    }, { passive: false });
+    tile.addEventListener("dragstart", (event) => event.preventDefault());
+    tile.addEventListener("click", (event) => {
+      if (this.held) event.stopImmediatePropagation();
+    }, true);
+  }
+
+  // A held artwork near either end of the shelf brings the sketchbooks past it.
+  scrollShelf() {
+    const { held } = this;
+    if (!held) return;
+    const small = this.root.querySelector(".small-shelf");
+    const shelf = small.classList.contains("shown") ? small : this.root.querySelector(".shelf");
+    const box = shelf.getBoundingClientRect();
+    if (held.y < box.top || held.y > box.bottom) return;
+    if (held.x > box.right - EDGE) shelf.scrollLeft += 8;
+    else if (held.x < box.left + EDGE) shelf.scrollLeft -= 8;
+  }
+
+  async moveTo(art, id, name) {
+    await this.store.moveArtwork(art.id, id);
+    say(`Moved to ${id ? name : tr("Unsorted")}`);
+    await this.render();
+  }
+
+  // Ways to start, always at hand.
+  dock() {
+    const item = (icon, text, run) => h("button", { ariaLabel: text, title: text, onClick: run }, svg(icon), h("span", {}, text));
+    const create = item("add", "New artwork", () => this.showNewArtwork());
+    create.className = "main";
+    return h("div", { className: "dock" }, create,
+      item("rename", "Warm up", () => this.offerWarmup()),
+      item("timer", "Poses", () => this.app.startPoseSession()),
+      item("dice", "Surprise me", () => this.app.startSurprise(this.selected === ALL ? "" : this.selected)));
   }
 
   thumbnail(art, preview) {
@@ -203,88 +430,25 @@ export class Home {
     }, h("span", {}, "···"));
   }
 
-  continueCard(art) {
-    return h("div", {
-      className: "continue", role: "button", tabIndex: 0,
-      onClick: () => this.app.openArtwork(art.id),
-      onContextmenu: (event) => {
-        event.preventDefault();
-        this.artworkOptions(art);
-      },
-    }, this.thumbnail(art, true),
-    h("div", { className: "continue-label" }, h("div", {}, "Continue"), h("div", { className: "serif", translate: false }, art.name)),
-    this.moreButton(art));
-  }
-
-  // Takes the latest artwork's place until there is one.
-  firstCard() {
+  // Takes the wall's place until there's something to hang.
+  firstCard(others) {
     const face = h("canvas", { className: "first-face", ariaLabel: "Your companion" });
     requestAnimationFrame(() => new Companion(face, { look: mascot(), outline: COCOA }));
-    return h("button", { className: "continue first", onClick: () => this.showNewArtwork() }, face,
-      h("div", { className: "serif first-title" }, "Start your first artwork"),
+    return h("button", { className: "first", onClick: () => this.showNewArtwork() }, face,
+      h("div", { className: "serif first-title" }, others ? "Start your first artwork here." : "Start your first artwork"),
       h("div", {}, "A blank page, and good company."));
   }
 
-  practiceCard(icon, title, detail, open) {
-    return h("button", { className: "practice-card", ariaLabel: title, onClick: open },
-      h("span", { className: "practice-icon" }, svg(icon, "#D85A30")),
-      h("span", {}, h("span", { className: "practice-title" }, title), h("span", { className: "practice-detail" }, detail)));
-  }
-
-  sketchbook(name, count, color, open, options) {
-    const [cover, spine] = color === null ? [OAT, COCOA] : SKETCHBOOK_COLORS[color % SKETCHBOOK_COLORS.length];
-    const text = color === null ? ESPRESSO : "#FFFFFF";
-    return h("button", {
-      className: "book", ariaLabel: `Open ${name}`, style: { background: cover, color: text },
-      onClick: open,
-      onContextmenu: (event) => {
-        event.preventDefault();
-        options?.();
-      },
-    }, h("span", { className: "spine", style: { background: spine } }),
-    h("span", { className: "book-text" }, h("span", { className: "book-name", translate: name === "Unsorted" }, name),
-      h("span", { className: "book-count" }, count === 1 ? "1 artwork" : `${count} artworks`)));
+  blankCard() {
+    return h("button", { className: "tile blank", ariaLabel: "New artwork", onClick: () => this.showNewArtwork() },
+      svg("add", COCOA), h("span", {}, "A blank page, and good company."));
   }
 
   select(id) {
     this.selected = id;
     this.showingReferences = false;
+    this.root.scrollTop = 0;
     this.render();
-    window.scrollTo(0, 0);
-  }
-
-  async renderSketchbook(page, projects, artworks) {
-    const project = projects.find((p) => p.id === this.selected);
-    const [cover, spine] = project ? SKETCHBOOK_COLORS[project.color % SKETCHBOOK_COLORS.length] : [OAT, COCOA];
-    const text = project ? "#FFFFFF" : ESPRESSO;
-    const inside = artworks.filter((a) => a.projectId === this.selected);
-    const references = await this.store.references(this.selected).catch(() => []);
-    page.append(h("div", { className: "cover", style: { background: cover, color: text } },
-      h("span", { className: "cover-spine", style: { background: spine } }),
-      h("div", { className: "cover-text" },
-        h("div", { className: "serif cover-name", translate: !project }, project ? project.name : "Unsorted"),
-        h("div", {}, [
-          inside.length === 1 ? "1 artwork" : `${inside.length} artworks`,
-          references.length === 1 ? "1 reference" : `${references.length} references`,
-        ].join(" · "))),
-      project && creamChip("Edit", false, () => this.projectOptions(project)),
-      creamChip("Back", false, () => this.select(ALL))));
-    const show = (references) => {
-      this.showingReferences = references;
-      this.render();
-    };
-    page.append(h("div", { className: "tabs" },
-      creamChip("Artworks", !this.showingReferences, () => show(false)),
-      creamChip("References", !!this.showingReferences, () => show(true))));
-    if (this.showingReferences) {
-      await this.renderReferences(page, references);
-      return;
-    }
-    if (inside.length === 0) {
-      page.append(h("div", { className: "empty" }, "Start your first artwork here."));
-      return;
-    }
-    this.searchableGrid(page, inside, 240, null);
   }
 
   async renderReferences(page, all) {
@@ -341,59 +505,12 @@ export class Home {
     page.append(h("div", { className: "empty small-note" }, "Hold a reference to star, sort, move, or delete it."));
   }
 
-  // A grid with a quiet magnifier. The field only appears when asked for.
-  searchableGrid(page, artworks, cell, title) {
-    const grid = h("div", { className: "grid-cards", style: { gridTemplateColumns: `repeat(auto-fill, minmax(${cell}px, 1fr))` } });
-    const fill = () => {
-      const query = this.searchText.trim().toLowerCase();
-      grid.replaceChildren(...artworks.filter((a) => a.name.toLowerCase().includes(query)).map((art) => this.card(art)));
-    };
-    const field = h("input", {
-      className: "field search", placeholder: "Search", value: this.searchText, hidden: !this.searchText,
-      onInput: () => {
-        this.searchText = field.value;
-        fill();
-      },
-    });
-    if (title || artworks.length >= SEARCH_FROM) {
-      page.append(h("div", { className: "row heading-row" },
-        h("div", { className: "heading grow" }, title || ""),
-        artworks.length >= SEARCH_FROM && h("button", {
-          className: "search-button", ariaLabel: "Search",
-          onClick: () => {
-            field.hidden = !field.hidden;
-            if (!field.hidden) field.focus();
-            else {
-              field.value = "";
-              this.searchText = "";
-              fill();
-            }
-          },
-        }, svg("search", COCOA))));
-    }
-    page.append(field, grid);
-    fill();
-  }
-
-  card(art) {
-    return h("div", {
-      className: "card-art", role: "button", tabIndex: 0,
-      onClick: () => this.app.openArtwork(art.id),
-      onContextmenu: (event) => {
-        event.preventDefault();
-        this.artworkOptions(art);
-      },
-    }, h("div", { className: "card-image" }, this.thumbnail(art, false), this.moreButton(art)),
-    h("div", { className: "card-name", translate: false }, art.name),
-    h("div", { className: "card-time" }, relativeTime(art.updated)));
-  }
-
   // --- Where artworks are saved --------------------------------------------------------------
 
-  backupOptions() {
+  moreOptions() {
     const store = this.store;
     const note = store.folderName ? `Your artworks are saved in “${store.folderName}”.` : "Your artworks are saved in this browser.";
-    const choices = [];
+    const choices = [{ label: "Import PSD", icon: "gallery", run: () => this.pickPsd() }];
     if (canChooseFolder) {
       choices.push({
         label: store.folderName ? "Save artworks in another folder" : "Save artworks in a folder",
@@ -421,7 +538,7 @@ export class Home {
       { label: "Restore from a backup file", icon: "copy", run: () => this.restoreBackup() },
       { label: "Language", icon: "rename", run: () => this.chooseLanguage() },
     );
-    choiceSheet("Backup", choices, note);
+    choiceSheet("More", choices, note);
   }
 
   chooseLanguage() {
@@ -782,6 +899,10 @@ export class Home {
             this.render();
           },
         })))),
+      art.projectId && action("pin", "Use as cover", async () => {
+        await this.store.chooseCover(art.projectId, art.id);
+        this.render();
+      }),
       action("duplicate", "Duplicate", async () => {
         await this.store.duplicateArtwork(art.id);
         this.render();

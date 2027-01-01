@@ -6,7 +6,7 @@ A free, ad-free illustration app for Android tablets, with a small companion tha
 direction while you work. Your artwork stays on your device, and the interface stays out of your
 way until you need it.
 
-![Cappuccino home screen with an artwork and sketchbooks](docs/screenshots/home.jpg)
+![Cappuccino home screen with a shelf of sketchbooks over a wall of artworks](docs/screenshots/home.jpg)
 
 Cappuccino is in active development and hasn't had a public release yet.
 
@@ -208,7 +208,10 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 
 ### Work with references
 
+- A home screen with every artwork on one wall, in its own proportions, under a shelf of sketchbooks
+- Hold an artwork and drop it on a sketchbook to file it, or put it on the cover
 - Sketchbooks, each with its own reference library
+- Surprise me: a new artwork with a random 3D reference to draw
 - Star your best references, sort them into boards, filter by either, and move them between sketchbooks
 - A small tag on each thumbnail shows which block a reference belongs to
 - Floating references you can move, zoom, rotate, flip, gray out, or pin over your work for tracing. Double-tap one to fit the whole image again
@@ -245,7 +248,7 @@ can't recognize your subject or judge your style. Those decisions stay yours.
 ## Languages
 
 Cappuccino is available in English and Spanish. It follows your device language, and you can
-change it from the home screen under Backup, or from the `...` menu while drawing. To add a
+change it from the `...` menu on the home screen, or from the `...` menu while drawing. To add a
 language, add a table to `Translations.kt` and an entry to `Language`.
 
 ## Current limits

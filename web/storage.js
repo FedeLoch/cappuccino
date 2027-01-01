@@ -49,6 +49,8 @@ export function previewHeight(width, height) {
   return Math.max(1, Math.floor(PREVIEW_WIDTH * height / width));
 }
 
+const readProject = (item) => ({ id: item.id, name: item.name, color: item.color ?? 0, cover: item.cover ?? "" });
+
 export function variationLetter(index) {
   return index < 26 ? String.fromCharCode(65 + index) : variationLetter(Math.floor(index / 26) - 1) + String.fromCharCode(65 + index % 26);
 }
@@ -286,7 +288,7 @@ export class ArtworkStore {
     }
     const existing = await this.projects();
     const added = json("projects.json").filter((project) => !existing.some((p) => p.id === project.id))
-      .map((item) => ({ id: item.id, name: item.name, color: item.color ?? 0 }));
+      .map(readProject);
     await this.writeProjects([...existing, ...added]);
     const palettes = await this.palettes();
     const addedPalettes = json("palettes.json").filter((palette) => !palettes.some((p) => p.id === palette.id))
@@ -490,7 +492,7 @@ export class ArtworkStore {
     const text = await readText(this.root, "projects.json");
     if (!text) return [];
     try {
-      return JSON.parse(text).map((item) => ({ id: item.id, name: item.name, color: item.color ?? 0 }));
+      return JSON.parse(text).map(readProject);
     } catch {
       return [];
     }
@@ -512,6 +514,11 @@ export class ArtworkStore {
 
   async recolorProject(id, color) {
     await this.writeProjects((await this.projects()).map((p) => (p.id === id ? { ...p, color } : p)));
+  }
+
+  // Puts one of its artworks on a sketchbook's cover. Until then it's the latest.
+  async chooseCover(id, cover) {
+    await this.writeProjects((await this.projects()).map((p) => (p.id === id ? { ...p, cover } : p)));
   }
 
   async deleteProject(id) {

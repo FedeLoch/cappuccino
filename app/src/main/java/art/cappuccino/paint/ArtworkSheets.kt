@@ -705,6 +705,7 @@ fun Activity.artworkSheet(
     open: (String) -> Unit,
     rename: () -> Unit,
     move: () -> Unit,
+    cover: (() -> Unit)?,
     duplicate: () -> Unit,
     variation: () -> Unit,
     delete: () -> Unit,
@@ -755,6 +756,7 @@ fun Activity.artworkSheet(
         addView(View(context), LinearLayout.LayoutParams(-1, dp(6)))
         addView(action(R.drawable.ic_rename, tr("Rename"), run = rename))
         addView(action(R.drawable.ic_gallery, tr("Move to sketchbook"), run = move))
+        cover?.let { addView(action(R.drawable.ic_pin, tr("Use as cover"), run = it)) }
         addView(action(R.drawable.ic_duplicate, tr("Duplicate"), run = duplicate))
         addView(action(R.drawable.ic_palette, tr("Make a variation"), run = variation))
         addView(action(R.drawable.ic_trash, tr("Delete"), ACCENT, delete))

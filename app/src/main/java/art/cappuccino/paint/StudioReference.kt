@@ -103,6 +103,14 @@ internal data class ScenePlan(
     fun text() = (listOf(kind) + seeds + listOf(fantasy, motion, height, type)).joinToString(" ")
 
     companion object {
+        /** Something to draw that you didn't choose, sometimes real and sometimes not. */
+        fun surprise(random: Random = Random) = ScenePlan(
+            random.nextInt(SCENE_KINDS.size),
+            List(4) { random.nextInt(1, HIGHEST_SEED) },
+            if (random.nextBoolean()) random.nextFloat() * 0.7f else 0f,
+            random.nextFloat() * 0.8f,
+        )
+
         /** Reads what [text] wrote, or starts over when it isn't one. Older ones have no type. */
         fun from(text: String?): ScenePlan {
             val values = text?.split(" ")?.map { it.toFloatOrNull() ?: return ScenePlan() }
@@ -138,6 +146,13 @@ internal fun MainActivity.resetSceneView() {
 internal fun MainActivity.openReference() {
     applyScene()
     openModel(SCENE_SHAPE)
+}
+
+internal fun MainActivity.surpriseReference() {
+    scenePlan = ScenePlan.surprise()
+    sceneLast[groupOf(scenePlan.kind)] = scenePlan.kind
+    sceneKeeps.fill(false)
+    openReference()
 }
 
 internal fun MainActivity.changeScene(plan: ScenePlan) {

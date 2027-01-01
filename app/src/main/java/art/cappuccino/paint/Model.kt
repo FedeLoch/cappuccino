@@ -1043,7 +1043,8 @@ class ToolSettings(var diameter: Float, var opacity: Float = 1f, var stabilizer:
 fun findArtworks(artworks: List<ArtworkInfo>, query: String) =
     artworks.filter { it.name.contains(query.trim(), ignoreCase = true) }
 
-data class Project(val id: String, var name: String, var color: Int = 0)
+/** A sketchbook. [cover] is the artwork on its cover, or empty for the latest. */
+data class Project(val id: String, var name: String, var color: Int = 0, val cover: String = "")
 
 enum class Light(val label: String, val degrees: Int) {
     OFF("Off", 0),

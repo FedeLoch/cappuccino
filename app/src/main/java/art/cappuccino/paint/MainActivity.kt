@@ -456,6 +456,9 @@ class MainActivity : Activity(), ReferenceHost {
         if (intent.getBooleanExtra(EXTRA_POSES, false)) {
             canvas.post { if (!isDestroyed) togglePanel("poses", ::posesPanel) }
         }
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_SURPRISE, false)) {
+            canvas.post { if (!isDestroyed) surpriseReference() }
+        }
         window.insetsController?.apply {
             hide(WindowInsets.Type.systemBars())
             systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -1651,6 +1654,7 @@ class MainActivity : Activity(), ReferenceHost {
         const val EXTRA_SEED = "seed"
         const val EXTRA_LEVEL = "level"
         const val EXTRA_POSES = "poses"
+        const val EXTRA_SURPRISE = "surprise"
         private const val PANEL_OPEN_MS = 150L
 
         /** Opens a new artwork with the pose session ready to start. */
